@@ -16,3 +16,5 @@ mods/*/jsconfig.json
 .vale.ini
 .semgrep.yml
 .spectral.yaml
+
+.DS_Store
