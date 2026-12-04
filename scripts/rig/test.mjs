@@ -320,6 +320,29 @@ ok("targetPlatform on this machine");
   assert.equal(await countDrift(null, D, marker), 3, "2 changed + 1 gone");
   ok("countDrift: clean, then 2 edits + 1 delete");
 }
+{
+  // a lineage of 40,000 paths: one exec carrying them all outran the kernel's
+  // argv limit, the probe failed, and the failure read as "nothing drifted"
+  const D = `${ROOT}/wsDriftBigDst`;
+  fs.rmSync(D, { recursive: true, force: true });
+  fs.mkdirSync(D, { recursive: true });
+  const fat = {};
+  for (let i = 0; i < 40000; i++) fat["services/catalog-service/src/modules/feature-group-12/handler-" + i + ".ts"] = "0".repeat(64);
+  assert.ok(Object.keys(fat).reduce((n, r) => n + r.length + 1, 0) > 2097152, "the fixture is past what one exec's argv may carry");
+  assert.equal(await countDrift(null, D, { id: "x", manifest: fat }), 40000,
+    "a target holding none of 40,000 remembered files drifted in all 40,000");
+  // and when the count cannot be made it is null, never 0
+  if (process.getuid?.() !== 0) {
+    fs.mkdirSync(D + "/a", { recursive: true });
+    fs.writeFileSync(D + "/a/secret", "x\n");
+    fs.chmodSync(D + "/a/secret", 0o000);
+    const blocked = await countDrift(null, D, { id: "x", manifest: { "a/secret": "0".repeat(64) } });
+    fs.chmodSync(D + "/a/secret", 0o644);
+    assert.equal(blocked, null, "a file that cannot be hashed makes the count unknown (null), not 0");
+  }
+  fs.rmSync(D, { recursive: true, force: true });
+  ok("countDrift: 40,000 missing files are counted; an impossible count is null, not 0");
+}
 
 // --- probe robustness (增补十四): display probes never throw, "" normalizes ---
 {
@@ -336,8 +359,8 @@ ok("targetPlatform on this machine");
   ok("armed probe set survives a local (\"\") target");
   assert.equal(await readGitBranch("X", WS), ""); // unknown machine → caught
   ok("readGitBranch: rejecting exec → \"\"");
-  assert.equal(await countDrift("X", WS, { manifest: { "a.txt": "h0" } }), 0);
-  ok("countDrift: rejecting exec → 0");
+  assert.equal(await countDrift("X", WS, { manifest: { "a.txt": "h0" } }), null);
+  ok("countDrift: rejecting exec → null (never throws; 0 would read as \"nothing drifted\")");
 }
 
 // --- deterministic pack paths + both-ends sweep (addendum 18) ------------
