@@ -239,52 +239,55 @@ print(f"  {patched} personal layout(s) use my-tabs, {docked} docked, {pilled} pi
 # types a character. Bound in every personal layout that carries the panel
 # under its fixed id (the command needs the id). Herdr reloads keys.json
 # live, so the key works as soon as the script has run. An existing binding
-# at the key is the person's and is never touched.
+# at the key is the person's and is never touched. Neither is a keys.json
+# Herdr cannot load: it is left as it is and named below, since a rewrite
+# would drop every binding in it (Herdr's own rule for an edited keys file).
 key = "cmd-shift-b" if os.uname().sysname == "Darwin" else "alt-p"
 VAL = "layout.toggle:provider-menu-panel"
 kp = os.path.normpath(os.path.join(d, "..", "keys.json"))
-had_file = os.path.exists(kp)
-parsed = True
-try:
-    keys = json.load(open(kp))
-    if not isinstance(keys, dict):
-        raise ValueError("not an object")
-except Exception:
-    parsed = False
-    if had_file:
-        print("  ! keys.json did not parse — rewritten (its other bindings were unreadable)")
-    keys = {}
-kerr = os.path.normpath(os.path.join(d, "..", "keys.error"))
-moved = False
-leg = keys.get("layout:" + LEGACY)           # the package template's old section name
-if isinstance(leg, dict):
-    for k in [k for k, v in leg.items() if v == VAL]:
-        del leg[k]
-        moved = True
-    if not leg:
-        del keys["layout:" + LEGACY]
-bound = kept = 0
-for name in managed:
-    sec = keys.setdefault("layout:" + name, {})
-    if not isinstance(sec, dict):
-        print(f"  ! keys.json 'layout:{name}' is not an object — left alone")
-        continue
-    if key in sec and sec[key] != VAL:
-        kept += 1
-        continue
-    if sec.get(key) != VAL:
-        sec[key] = VAL
-        bound += 1
-if bound or moved:
-    json.dump(keys, open(kp, "w"), indent=2)
-if not parsed and had_file and os.path.exists(kerr):
-    os.remove(kerr)          # stale: the rewrite above heals what caused it
-msg = f"  key {key} -> {VAL}: bound in {bound} layout section(s)"
-if moved:
-    msg += ", moved out of the old layout:main-providers section"
-if kept:
-    msg += f", kept an existing binding of yours in {kept}"
-print(msg)
+keys = {}
+problem = None
+if os.path.exists(kp):
+    try:
+        keys = json.load(open(kp))
+        if not isinstance(keys, dict):
+            raise ValueError("not a JSON object")
+    except Exception as e:
+        problem = str(e) or e.__class__.__name__
+        keys = {}
+if problem is not None:
+    print(f"  ! keys.json left untouched — Herdr cannot load it ({problem}); every binding in it is still there")
+    print(f"    fix that error (Herdr writes keys.error when it rejects the file), then run this script again to bind {key}")
+    print(f"    by hand instead: \"{key}\": \"{VAL}\" in a \"layout:<name>\" section")
+else:
+    moved = False
+    leg = keys.get("layout:" + LEGACY)       # the package template's old section name
+    if isinstance(leg, dict):
+        for k in [k for k, v in leg.items() if v == VAL]:
+            del leg[k]
+            moved = True
+        if not leg:
+            del keys["layout:" + LEGACY]
+    bound = kept = 0
+    for name in managed:
+        sec = keys.setdefault("layout:" + name, {})
+        if not isinstance(sec, dict):
+            print(f"  ! keys.json 'layout:{name}' is not an object — left alone")
+            continue
+        if key in sec and sec[key] != VAL:
+            kept += 1
+            continue
+        if sec.get(key) != VAL:
+            sec[key] = VAL
+            bound += 1
+    if bound or moved:
+        json.dump(keys, open(kp, "w"), indent=2)
+    msg = f"  key {key} -> {VAL}: bound in {bound} layout section(s)"
+    if moved:
+        msg += ", moved out of the old layout:main-providers section"
+    if kept:
+        msg += f", kept an existing binding of yours in {kept}"
+    print(msg)
 EOF
 
 # --- 3. layout selection ------------------------------------------------------
@@ -373,8 +376,10 @@ try:
     keys = json.load(open(os.path.join(cfg, "keys.json")))
     if not isinstance(keys, dict):
         raise ValueError("not an object")
+    keys_loaded = True
 except Exception as e:
     keys = {}
+    keys_loaded = False
     print(f"  ! keys.json does not parse: {e}")
 
 def has_id(n, i):
@@ -398,7 +403,10 @@ for p in sorted(glob.glob(os.path.join(cfg, "layouts", "*.json"))):
     if has_id(doc, "provider-menu-panel") and (keys.get("layout:" + base) or {}).get(KEY) == VAL:
         sections.append(base)
 if not sections:
-    print(f"  ! the {KEY} binding is missing from keys.json (run this script again)")
+    if keys_loaded:
+        print(f"  ! the {KEY} binding is missing from keys.json (run this script again)")
+    else:
+        print(f"  ! the {KEY} binding is not added while keys.json does not load: fix the file, then run this script again")
 elif shown is not None and shown not in sections:
     print(f"  ! the binding covers {', '.join(sections)} but Herdr shows {shown!r} — switch with:")
     print("    herdr-app do layout.switch '{\"name\": \"%s\"}'" % sections[0])
