@@ -980,6 +980,7 @@ export default class ProviderMenu extends View {
         + (p.srcBranch && p.dstBranch && p.srcBranch !== p.dstBranch
           ? " (source on " + p.srcBranch + ", target on " + p.dstBranch + ")" : "")
         + " — copying overwrites the target's versions.", 8)))
+      .when(p.drift == null, el => el.child(line("Could not count how far the target drifted since the last copy — copying overwrites the target's versions all the same.", 8)))
       .when(!this.mBusy && this.mInput, el => el.child(div().pt(10)
         .child(Input.new(this.mInput).h(32).px(10).rounded(9).border_1().border_color(t.input).bg(t.background).text_size(12))))
       .when(!this.mBusy && this.mInput, el => el.child(line("First message to the resumed session — its history mentions the old machine, a note helps.", 4)))

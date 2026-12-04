@@ -579,26 +579,46 @@ export async function readGitBranch(machine, root) {
   } catch { return ""; }
 }
 
+/// Paths per exec are bounded by bytes, not by count: the kernel caps the
+/// whole argv (its strings and pointers) at 2MB, and 40k paths in one exec
+/// fail outright.
+const ARGV_BYTES = 256 * 1024;
+
 /// How far the target drifted from the last copy's baseline: files whose
 /// hash no longer matches the marker plus files the marker remembers that
 /// are gone. Feeds the confirm dialog's honest sentence — the copy then
 /// overwrites them (the parking-spot rule, now said out loud with a count).
+/// Null when the count cannot be made, and the dialog says that instead:
+/// a failure that reads as 0 tells the person nothing will be overwritten.
 export async function countDrift(machine, root, marker) {
-  // Same deal as readGitBranch: a number for the drift sentence, 0 when it
-  // cannot be told — never throws.
+  // Same deal as readGitBranch: a number for the drift sentence — here null
+  // when it cannot be told — never throws.
   try {
     const on = machine === "" ? null : machine;
     const rels = Object.keys(marker?.manifest ?? {});
     if (!rels.length) return 0;
-    const gone = (await exec("sh", ["-c",
-      'cd "$1" 2>/dev/null || exit 0; shift;'
-      + ' for f do [ -e "$f" ] || printf "%s\\n" "$f"; done; exit 0',
-      "sh", root, ...rels], { on })).stdout.split("\n").filter(Boolean);
-    const goneSet = new Set(gone);
-    const here = rels.filter(r => !goneSet.has(r));
+    const gone = new Set();
+    for (let i = 0; i < rels.length;) {
+      const batch = [root];
+      let bytes = Buffer.byteLength(root) + 1;
+      while (i < rels.length) {
+        const b = Buffer.byteLength(rels[i]) + 1;
+        if (batch.length > 1 && bytes + b > ARGV_BYTES) break;
+        batch.push(rels[i]);
+        bytes += b;
+        i++;
+      }
+      const r = await exec("sh", ["-c",
+        'cd "$1" 2>/dev/null || exit 0; shift;'
+        + ' for f do [ -e "$f" ] || printf "%s\\n" "$f"; done; exit 0',
+        "sh", ...batch], { on });
+      if (r.code !== 0) return null;
+      for (const rel of r.stdout.split("\n").filter(Boolean)) gone.add(rel);
+    }
+    const here = rels.filter(rel => !gone.has(rel));
     const hashes = here.length ? await hashRels(on, root, here) : {};
-    let drift = gone.length;
+    let drift = gone.size;
     for (const rel of here) if (hashes[rel] !== marker.manifest[rel]) drift++;
     return drift;
-  } catch { return 0; }
+  } catch { return null; }
 }
