@@ -660,3 +660,68 @@ ok("targetPlatform on this machine");
   assert.ok(!flat.includes('"models"'), "catalog JSON never rides the command line");
   ok("AC1: launch synthesizes, stages pre-spawn, threads the pointer end to end");
 }
+
+// --- installer: keys.json is only ever added to -----------------------------
+{
+  const cp = await import("node:child_process");
+  // Section 2 of the installer runs alone against a scratch app home, on a
+  // PATH that holds python3 only: no herdr-app, so the test needs no install.
+  const section = fs.readFileSync(ROOT + "/../p1-install.sh", "utf8")
+    .match(/python3 - "\$CFG\/layouts" <<'EOF'\n([\s\S]*?)\nEOF\n/);
+  assert.ok(section, "the installer's layout section is found");
+  const py3 = cp.spawnSync("python3", ["-c", "import sys; print(sys.executable)"]).stdout.toString().trim();
+  assert.ok(py3, "python3 is needed to test the installer");
+  const BIN = ROOT + "/installBin", CFG = ROOT + "/cfgInstall";
+  const KEY = process.platform === "darwin" ? "cmd-shift-b" : "alt-p";
+  const VAL = "layout.toggle:provider-menu-panel";
+  // one personal layout that carries the panel, and the app showing it
+  const run = (keysText, before) => {
+    fs.rmSync(CFG, { recursive: true, force: true });
+    fs.mkdirSync(BIN, { recursive: true });
+    fs.rmSync(BIN + "/python3", { force: true });
+    fs.symlinkSync(py3, BIN + "/python3");
+    fs.mkdirSync(CFG + "/layouts", { recursive: true });
+    fs.writeFileSync(CFG + "/layouts/personal.json", JSON.stringify({ children: [
+      { id: "provider-menu-panel", type: "block", content: { mod: "provider-menu" } }] }));
+    fs.writeFileSync(CFG + "/shared.json", '{"layout": "personal"}');
+    if (keysText !== null) fs.writeFileSync(CFG + "/keys.json", keysText);
+    if (before) before();
+    const r = cp.spawnSync(py3, ["-", CFG + "/layouts"], { input: section[1] + "\n", encoding: "utf8",
+      env: { PATH: BIN, HOME: CFG, USER: "rig" } });
+    assert.equal(r.status, 0, "the layout section exits 0\n" + r.stderr);
+    return r.stdout;
+  };
+  const keys = () => fs.existsSync(CFG + "/keys.json") ? fs.readFileSync(CFG + "/keys.json", "utf8") : null;
+
+  // a keys.json with a syntax error: the app rejects it (keys.error); the
+  // person's bindings are all still in the file
+  const broken = '{"cmd-t": "tabs.new",\n "cmd-w": "tabs.close",\n "ctrl-shift-x": "workspace.close",}';
+  let out = run(broken, () => fs.writeFileSync(CFG + "/keys.error", "trailing comma"));
+  assert.equal(keys(), broken, "a keys.json that does not parse is left byte for byte");
+  assert.ok(fs.existsSync(CFG + "/keys.error"), "the app's keys.error is not removed while the file still fails");
+  assert.match(out, /keys\.json[^\n]*left untouched/, "the run says the file was left untouched:\n" + out);
+  assert.ok(!/rewritten|bound in/.test(out), "nothing is claimed rewritten or bound:\n" + out);
+
+  // a keys.json that parses but is not an object: the person's file all the same
+  const odd = "[1, 2]";
+  out = run(odd);
+  assert.equal(keys(), odd, "a keys.json that is not a JSON object is left byte for byte");
+  assert.match(out, /left untouched/);
+  ok("installer: a keys.json the app cannot load is left untouched and said so");
+
+  // a readable keys.json: the binding is added next to the person's own
+  const plain = JSON.stringify({ "cmd-t": "tabs.new", "layout:personal": { "cmd-w": "tabs.close" } });
+  out = run(plain);
+  assert.deepEqual(JSON.parse(keys()), { "cmd-t": "tabs.new", "layout:personal": { "cmd-w": "tabs.close", [KEY]: VAL } },
+    "the toggle binding is added and the other bindings stay");
+  const mine = JSON.stringify({ "cmd-t": "tabs.new", "layout:personal": { [KEY]: "workspace.toggle" } });
+  out = run(mine);
+  assert.deepEqual(keys() && JSON.parse(keys()), JSON.parse(mine), "a binding of the person's own at the key is kept");
+  assert.match(out, /kept an existing binding of yours in 1/, out);
+  out = run(null);
+  assert.deepEqual(keys() && JSON.parse(keys()), { "layout:personal": { [KEY]: VAL } }, "a missing keys.json gets only the toggle binding");
+  ok("installer: a readable keys.json gains the toggle binding and loses nothing");
+
+  fs.rmSync(BIN, { recursive: true, force: true });
+  fs.rmSync(CFG, { recursive: true, force: true });
+}
