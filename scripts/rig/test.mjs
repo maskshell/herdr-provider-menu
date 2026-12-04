@@ -31,7 +31,7 @@ const {
   buildManifest, markerManifest, readMarker, writeMarker, targetGate,
   transferPlan, runTransfer, placeClaudeSession, placeCodexSession,
   recodeCodexMeta, resumeArgs, targetPlatform, excludedPresent, defaultPrompt,
-  planWantsPack, verifyCopied, readGitBranch, countDrift, packPath, cleanupPacks,
+  planWantsPack, verifyCopied, readGitBranch, countDrift, packPath, cleanupPacks, splitText,
 } = await import("./migrate.js");
 
 let n = 0;
@@ -659,6 +659,65 @@ ok("targetPlatform on this machine");
   assert.equal(staged.models[0].use_responses_lite, false);
   assert.ok(!flat.includes('"models"'), "catalog JSON never rides the command line");
   ok("AC1: launch synthesizes, stages pre-spawn, threads the pointer end to end");
+}
+
+// --- text chunks: counted in quoted bytes, cut at code points ---------------
+{
+  // The kernel caps one argv string at 131,072 bytes. Counted in UTF-16 units,
+  // 64K of a CJK-dense transcript quoted to ~192KB: the write failed after the
+  // workspace had already been copied.
+  const CAP = 131072, UNIT = 64 * 1024;
+  const quotedBytes = (s) => Buffer.byteLength("'" + s.replace(/'/g, "'\\''") + "'");
+  const whole = (text, pieces) => {
+    assert.equal(pieces.join(""), text, "the pieces put the text back together");
+    for (const p of pieces) {
+      assert.ok(quotedBytes(p) <= UNIT, "a piece quotes to at most 64KB, got " + quotedBytes(p));
+      assert.ok(Buffer.byteLength(p) < CAP, "a piece is one argv string's worth");
+      assert.ok(p.isWellFormed(), "no piece holds half a code point");
+    }
+  };
+  const cjk = "公理设计".repeat(40000);                              // 160K chars, 480KB
+  const cjkPieces = splitText(cjk);
+  whole(cjk, cjkPieces);
+  assert.ok(cjkPieces.length >= 8 && cjkPieces[0].length * 3 <= UNIT, "CJK pieces are cut by bytes, ~21K chars each");
+  ok("splitText: CJK text is cut by quoted bytes, not by string length");
+
+  // an astral character straddles unit 65536, where a count of units made its cut
+  const edge = "a".repeat(UNIT - 1) + "😀" + "b".repeat(UNIT - 2) + "𝔘" + "c".repeat(10);
+  const edgePieces = splitText(edge);
+  whole(edge, edgePieces);
+  assert.ok(edgePieces.length >= 2 && edgePieces.filter(p => p.includes("😀")).length === 1,
+    "the astral character rides in one piece (a count of units split it at 65536)");
+  ok("splitText: a surrogate pair is never cut in two");
+
+  const quotes = "'".repeat(UNIT + 10);                             // each one grows to 4 bytes in quotes
+  whole(quotes, splitText(quotes));
+  assert.deepEqual(splitText(""), [""]);
+  assert.deepEqual(splitText("x"), ["x"]);
+  ok("splitText: quoting overhead is counted; empty and tiny texts are one piece");
+
+  // through the real shell: a CJK-dense codex rollout lands whole
+  const cjkLine = JSON.stringify({ t: "公理设计分析报告的功能需求与设计矩阵".repeat(6) + " plain ascii " + "中文会话记录的内容".repeat(2) });
+  const rollout = JSON.stringify({ payload: { cwd: WS, session_id: "cjk", runtime_workspace_roots: [WS] } })
+    + "\n" + (cjkLine + "\n").repeat(1400);
+  assert.ok(rollout.length > 65536 && Buffer.byteLength(rollout.slice(0, 65536)) > CAP,
+    "the fixture is one the unit-counted cut could not write");
+  fs.mkdirSync(A + "/.codex/sessions/2026/11/24/", { recursive: true });
+  fs.writeFileSync(A + "/.codex/sessions/2026/11/24/rollout-cjk.jsonl", rollout);
+  await placeCodexSession("A", { rel: "./2026/11/24/rollout-cjk.jsonl" }, "B", DST);
+  const landed = fs.readFileSync(B + "/.codex/sessions/2026/11/24/rollout-cjk.jsonl", "utf8");
+  assert.equal(landed, recodeCodexMeta(rollout, DST), "the rollout lands byte for byte, recoded as before");
+  assert.equal(JSON.parse(landed.split("\n")[0]).payload.cwd, DST);
+  ok("placeCodexSession: a CJK-dense rollout is placed whole (was: write failed)");
+
+  // and a lineage marker whose manifest is CJK paths
+  const fat = {};
+  for (let i = 0; i < 600; i++) fat["项目目录/模块名称/子模块/源代码文件/".repeat(10) + i + ".ts"] = "0".repeat(64);
+  const bigMarker = { id: newId(), manifest: fat };
+  assert.ok(Buffer.byteLength(JSON.stringify(bigMarker).slice(0, 65536)) > CAP, "the marker's first 64K units outrun one argv string");
+  await writeMarker("B", DST + "/cjk-marker", bigMarker);
+  assert.deepEqual(await readMarker("B", DST + "/cjk-marker"), bigMarker);
+  ok("writeMarker: a marker of CJK paths is written and reads back equal (was: write failed)");
 }
 
 // --- installer: keys.json is only ever added to -----------------------------
