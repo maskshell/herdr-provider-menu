@@ -267,14 +267,42 @@ async function writeB64(machine, path, b64, mode) {
     await exec("sh", ["-c", 'chmod "$2" "$1"', "sh", path, mode], { on: machine });
 }
 
+/// One quoted text chunk, counted in BYTES of its quoted form. The kernel
+/// caps a single argv string at MAX_ARG_STRLEN (131,072 on 4KB pages), and
+/// the sh -c script is one string: counted in UTF-16 units, 64K of CJK
+/// quoted to ~192KB and the write failed (review B1).
+const TEXT_CHUNK = 64 * 1024;
+
+/// Cut text into pieces whose shell-quoted form is at most TEXT_CHUNK bytes.
+/// Counted per code point, so a surrogate pair is never cut in two (each
+/// half would land as U+FFFD). Exported for tests.
+export function splitText(text) {
+  const pieces = [];
+  let start = 0, bytes = 0, i = 0;
+  while (i < text.length) {
+    const cp = text.codePointAt(i);
+    // what it costs inside shellQuote: an apostrophe grows to '\'' (4 bytes)
+    const cost = cp === 39 ? 4 : cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    if (2 + bytes + cost > TEXT_CHUNK) {   // the 2: the quotes shellQuote wraps around
+      pieces.push(text.slice(start, i));
+      start = i;
+      bytes = 0;
+    }
+    bytes += cost;
+    i += cp > 0xFFFF ? 2 : 1;
+  }
+  pieces.push(text.slice(start));
+  return pieces;
+}
+
 /// Write text to one file on a machine in quoted chunks (any bytes except
-/// NUL; JSON transcripts qualify). 64KB keeps the quoted argv well under
-/// MAX_ARG_STRLEN even with doubling escapes.
+/// NUL; JSON transcripts qualify), each under MAX_ARG_STRLEN once quoted.
 async function writeTextChunked(machine, path, text) {
-  for (let i = 0; i === 0 || i < text.length; i += 64 * 1024) {
+  const pieces = splitText(text);
+  for (let i = 0; i < pieces.length; i++) {
     const r = await exec("sh", ["-c",
       'd=${1%/*}; [ "$d" = "$1" ] || mkdir -p "$d";'
-      + ' printf %s ' + shellQuote(text.slice(i, i + 64 * 1024)) + (i === 0 ? ">" : ">>") + ' "$1"',
+      + ' printf %s ' + shellQuote(pieces[i]) + (i === 0 ? ">" : ">>") + ' "$1"',
       "sh", path], { on: machine });
     if (r.code !== 0) throw new Error("write failed: " + path + " (" + (r.stderr || "exit " + r.code) + ")");
   }
