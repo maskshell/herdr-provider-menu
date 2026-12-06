@@ -1,0 +1,35 @@
+{
+  "outcome_axis_respected": true,
+  "verdict": "process axis converged (no blockers)",
+  "review_rounds": [
+    { "round": 1, "blockers": 3, "warnings": 4, "nits": 1, "summary": "novel-1 gate-formula divergence (move flow), novel-2 agent-menu false invariant, novel-3 rig twin hard-exit vs deferred sync; plus notify slot, shim shared() hardwire, ungrounded merge claim, sandbox observability split." },
+    { "round": 2, "blockers": 1, "warnings": 2, "nits": 0, "summary": "all nine round-1 fixes verified real; remaining: D1 stale compatibility sentence (novel-10), stale notify mentions in §1/D9 (novel-11), §9 move row sandbox observability (novel-12)." },
+    { "round": 3, "blockers": 0, "warnings": 0, "nits": 2, "summary": "all four round-2 fixes verified against revised text and code claims; bookkeeping nits only (novel-14 plan-model T4.scope lag, novel-15 agent-menu cross-half row attribution)." }
+  ],
+  "findings": [
+    {
+      "defect_id": "novel-14",
+      "severity": "nit",
+      "kind": "gap",
+      "location": "docs/arch-carry-path-audit.plan-model.json T4.scope vs docs/arch-carry-path-audit.md §10 T4 DoD",
+      "evidence": "The doc's T4 DoD carves out the move row (T7 real machine, T4 code-level assertion), but the plan-model's T4.scope parenthetical omitted it. dod_ref resolves to the corrected §10 table which wins under the conflict rule — queue summary lagged the authoritative DoD.",
+      "suggestion": "Sync the plan-model T4.scope parenthetical to the §10 wording."
+    },
+    {
+      "defect_id": "novel-15",
+      "severity": "nit",
+      "kind": "gap",
+      "location": "docs/arch-carry-path-audit.md §9 agent-menu row vs §10 T4 DoD / T7 scope",
+      "evidence": "The agent-menu row's cross half is not sandbox-observable (single-machine sandbox) yet fell inside T4's walk partition by the letter; its behavior is pinned in T3's rig (twin-identical code, cross A→B launch) and the UI path by T7's real-machine round.",
+      "suggestion": "Note in §9 that the behavior-level pin lives in T3's rig with the UI path covered by the generic real-machine round."
+    },
+    {
+      "defect_id": "novel-16",
+      "severity": "coverage",
+      "kind": "coverage",
+      "location": "review scope",
+      "evidence": "Verification across all three rounds was static: no rig run, no shim modification, no sandbox walk executed. Execution-dependent claims (injectable store default, launch-notice fake-dst observability, T7 real-machine observations incl. move cross form, /hooks session level, merge-semantics measurement) are routed to T3/T7 DoDs with the ADR 13 pending-marker precedent.",
+      "suggestion": "None (disclosure)."
+    }
+  ]
+}
