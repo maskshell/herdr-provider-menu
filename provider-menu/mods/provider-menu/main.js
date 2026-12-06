@@ -755,11 +755,12 @@ export default class ProviderMenu extends View {
         await writeMarker(src, m.root, { v: 1, id, at: Date.now(), manifest: markerManifest(manifest) });
         await writeMarker(dst, m.target.dir, { v: 1, id, at: Date.now(), manifest: markerManifest(manifest) });
         this.xstat = "placing the session…"; cx.notify();
-        if (m.app === "codex") await placeCodexSession(src, m.session, dst, m.target.dir);
+        let resumeId = m.session.uuid ?? m.session.id;
+        if (m.app === "codex") resumeId = await placeCodexSession(src, m.session, dst, m.target.dir);
         else await placeClaudeSession(src, m.session, dst, m.target.dir);
         const space = spaces().find(s => s.active);
         const prompt = (m.prompt ?? "").trim() || "continue";
-        const argv = await launchArgv(m.provider, resumeArgs(m.app, m.session.uuid ?? m.session.id, prompt), dst, m.app, src);
+        const argv = await launchArgv(m.provider, resumeArgs(m.app, resumeId, prompt), dst, m.app, src);
         run("tab.new", { name: HARNESS[m.app].title + " (" + m.provider.name + ")", space: space?.id, argv });
         setShared(MOVE, null);
         openOverlay({ mod: "provider-menu", kind: "dialog", width: 520, height: 250, props: { mode: "moved", address: m.address ?? "", name: m.src === "" ? "this machine" : m.src, provider: m.provider.name } });

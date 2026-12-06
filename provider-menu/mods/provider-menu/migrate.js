@@ -483,13 +483,33 @@ export async function placeClaudeSession(srcMachine, session, dstMachine, dstRoo
   }
 }
 
+/// The session id a codex rollout's session_meta line carries
+/// (payload.session_id; null when absent). The copy keeps the id as-is —
+/// the resume argv is what needs it, and findCodexSession only returns the
+/// path, so this is where the id is actually in hand.
+function codexSessionIdOf(rolloutText) {
+  const nl = rolloutText.indexOf("\n");
+  try {
+    const meta = JSON.parse(nl === -1 ? rolloutText : rolloutText.slice(0, nl));
+    const payload = meta?.payload && typeof meta.payload === "object" ? meta.payload : meta;
+    return typeof payload.session_id === "string" && payload.session_id ? payload.session_id : null;
+  } catch { return null; }
+}
+
 /// Place a codex session on the target: read the rollout as text, rewrite
 /// its first line for the target root, write it at the same relative path.
+/// Returns the session id the copy carries — the caller builds the resume
+/// argv from it. Throws when the rollout has no usable session id: the
+/// session file itself is placed, but a resume without an id is exactly
+/// the broken argv this used to produce silently.
 export async function placeCodexSession(srcMachine, session, dstMachine, dstRoot) {
   const text = await readTextFile(session.rel.replace(/^\./, ".codex/sessions"), { on: srcMachine });
   if (text == null) throw new Error("read failed: the session rollout");
   const abs = (await machineHome(dstMachine)) + "/.codex/sessions/" + session.rel.replace(/^\.\//, "");
   await writeTextChunked(dstMachine, abs, recodeCodexMeta(text, dstRoot));
+  const id = codexSessionIdOf(text);
+  if (!id) throw new Error("the copied codex rollout carries no session id — the copy is complete but the resume step cannot be built");
+  return id;
 }
 
 /// Rewrite a codex rollout's first line for the target root: cwd and
@@ -556,7 +576,8 @@ export function defaultPrompt(dir, platform, excluded) {
 /// The extra argv that turns a normal provider launch into the resumed one.
 /// claude: --resume <uuid> <prompt> (a prompt is required — a bare --resume
 /// can refuse on some tail states, measured 2026-11-24). codex: the resume
-/// subcommand shape, pending its rig check.
+/// subcommand shape, rig-checked; the id is threaded from the copied
+/// rollout's session_meta by placeCodexSession.
 export function resumeArgs(app, id, prompt) {
   const text = String(prompt ?? "").trim() || "continue";
   return app === "codex" ? ["resume", id, text] : ["--resume", id, text];
