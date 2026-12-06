@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, run, shared, setShared, window, checking, props, openOverlay, closeOverlay, knownAgents, layout, agents, panes, hc, exec } from "herdr";
-import { readProviders, launchArgv, handoffAvailable, machinePlatform, EXTRA, RC, SRC, MCP, MCPONLY, HARNESS, cardNote } from "./providers.js";
+import { readProviders, launchArgv, handoffAvailable, machinePlatform, EXTRA, RC, SRC, MCP, MCPONLY, HOOKS, HARNESS, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
 
 /// A degraded synthesis still launches — this names WHY, so the panel note
 /// reads as information, not as a failure (Pi review: probe-miss and
@@ -97,6 +97,13 @@ export default class ProviderMenu extends View {
       this.bDst = typeof p.dst === "string" ? p.dst : "";
       this.handle = cx.focus_handle();
       this.handle.focus();
+      // The carry-audit line (ADR 14 D8) on this overlay's own context.
+      this.bAudit = { loading: true };
+      cx.spawn(async cx => {
+        try { this.bAudit = { note: auditNote(await launchAudit(p.provider, this.bDst, this.bSrc, this.bApp), this.bDst) }; }
+        catch (e) { this.bAudit = { error: "carry audit unavailable: " + String(e?.message ?? e) }; }
+        cx.notify();
+      });
       return;
     }
     if (props()?.mode === "windows") {
@@ -122,6 +129,25 @@ export default class ProviderMenu extends View {
       this.dialog = true;
       this.handle = cx.focus_handle();
       this.handle.focus();
+      // The live carry preview (ADR 14 D8) runs on THIS overlay's own
+      // context — overlay instances share nothing with the panel instance,
+      // so the panel cannot fill this state for it (sandbox-pass lesson).
+      // The per-harness source comes from shared(SRC), which the panel writes.
+      this.preview = { loading: true };
+      cx.spawn(async cx => {
+        try {
+          const dst = spaces().find(s => s.active)?.machine ?? "";
+          const out = {};
+          let same = true;
+          for (const app of Object.keys(HARNESS)) {
+            const src = (shared(SRC) ?? {})[app] ?? dst;
+            const r = await carryPreview(src, dst, app);
+            if (r) { out[app] = r; same = false; }
+          }
+          this.preview = { ...out, sameMachine: same, loading: false };
+        } catch (e) { this.preview = { error: String(e?.message ?? e), loading: false }; }
+        cx.notify();
+      });
       return;
     }
     // The move confirmation (T12): the staged session + target + provider
@@ -341,8 +367,9 @@ export default class ProviderMenu extends View {
         const info = {};
         const argv = await launchArgv(p, [], space?.machine ?? null, app, src, info);
         run("tab.new", { name: HARNESS[app].title + " (" + p.name + ")", space: space?.id, argv });
-        if (info.degraded)
-          this.notice = degradedNote(p, info.degraded);
+        const notes = [info.degraded ? degradedNote(p, info.degraded) : "", auditNote(info.audit, space?.machine ?? "")].filter(Boolean).join(" — ");
+        if (notes)
+          this.notice = notes;
       } catch (e) {
         this.launchNote = String(e?.message ?? e);
       }
@@ -485,19 +512,32 @@ export default class ProviderMenu extends View {
           .when(!on, el => el.bg(t.dim))));
   }
 
-  /// Opt-in per-machine MCP carry (T11): a launch into ANOTHER machine also
-  /// takes the cc-switch MCP servers enabled here for that harness — Claude
-  /// and Codex each carry their own set (one shared pool, per-harness flags).
-  /// Same-machine launches never carry (the live config already has the
-  /// set). The row carries three controls, so — unlike rc — the row itself
-  /// is not clickable: the pill toggles, "only mine" narrows to the strict
-  /// form (that session uses just the carried set), "?" opens the long-form
-  /// help (no tooltips in the SDK; the dialog is the established surface).
+  /// The 26×15 carry switch pill shared by the mcp and hooks controls: off =
+  /// bordered track with the knob left, on = accent track, knob right. The
+  /// click handler flips one key of one shared() map (per-TARGET machine).
+  carryTrack(id, on, flip) {
+    const t = theme();
+    return h_flex().id(id).w(26).h(15).rounded(7).items_center().px(1).cursor_pointer()
+      .when(on, el => el.bg(t.accent).justify_end())
+      .when(!on, el => el.border_1().border_color(t.input))
+      .on_click((_e, cx) => flip(cx))
+      .child(div().w(11).h(11).rounded(5)
+        .when(on, el => el.bg(t.surface))
+        .when(!on, el => el.bg(t.dim)));
+  }
+
+  /// The carry row (T11 + hooks policy): the mcp pill toggles the MCP carry,
+  /// "only mine" narrows to the strict form, the hooks pill toggles whether
+  /// the card's own hooks ride a cross-machine launch (default OFF — the
+  /// card's hooks point at the source machine's files). Same-machine
+  /// launches never carry either. "?" opens the long-form help (no tooltips
+  /// in the SDK; the dialog is the established surface).
   mcpRow() {
     const t = theme();
     const machine = spaces().find(s => s.active)?.machine ?? "";
     const on = Boolean((shared(MCP) ?? {})[machine]);
     const only = Boolean((shared(MCPONLY) ?? {})[machine]);
+    const hooksOn = Boolean((shared(HOOKS) ?? {})[machine]);
     return h_flex().id("mcp").h(26).px(6).gap(8).items_center().rounded(6)
       .hover(s => s.bg(t.raised))
       .child(div().text_size(10.5).text_color(on ? t.foreground : t.dim).child("mcp"))
@@ -509,40 +549,65 @@ export default class ProviderMenu extends View {
           .when(!only, s => s.border_1().border_color(t.input))
           .when(only, s => s.child(div().text_size(9.5).text_color(t.surface).child("✓"))))
         .child(div().text_size(10.5).text_color(only ? t.foreground : t.dim).child("only mine"))))
+      .child(div().text_size(10.5).text_color(hooksOn ? t.foreground : t.dim).child("hooks"))
+      .child(this.carryTrack("hooks-track", hooksOn, cx => { const all = shared(HOOKS) ?? {}; all[machine] = !all[machine]; setShared(HOOKS, all); cx.notify(); }))
       .child(div().flex_1())
       .child(h_flex().id("mcp-help").h(18).px(6).items_center().rounded(6).cursor_pointer()
         .hover(s => s.bg(t.selected))
-        .on_click(() => openOverlay({ mod: "provider-menu", kind: "dialog", width: 520, height: 380, props: { mode: "mcp" } }))
+        .on_click(() => openOverlay({ mod: "provider-menu", kind: "dialog", width: 520, height: 440, props: { mode: "mcp" } }))
         .child(div().text_size(10).text_color(t.dim).child("?")))
-      .child(h_flex().id("mcp-track").w(26).h(15).rounded(7).items_center().px(1).cursor_pointer()
-        .when(on, el => el.bg(t.accent).justify_end())
-        .when(!on, el => el.border_1().border_color(t.input))
-        .on_click((_e, cx) => { const all = shared(MCP) ?? {}; all[machine] = !all[machine]; setShared(MCP, all); cx.notify(); })
-        .child(div().w(11).h(11).rounded(5)
-          .when(on, el => el.bg(t.surface))
-          .when(!on, el => el.bg(t.dim))));
+      .child(this.carryTrack("mcp-track", on, cx => { const all = shared(MCP) ?? {}; all[machine] = !all[machine]; setShared(MCP, all); cx.notify(); }));
   }
 
-  /// The "?" help for the mcp row: what carries, what stays, what "only
-  /// mine" means, and where the tokens go — the same facts DESIGN.md §T11
-  /// records, in panel-sized sentences.
+  /// The "?" help for the carry row: what carries, what stays, what "only
+  /// mine" and the hooks switch mean, where the tokens go, and the live
+  /// path preview (computed by this overlay instance itself — its
+  /// constructor spawns it; the same facts DESIGN.md §T11 + ADR 14 record,
+  /// in panel-sized sentences).
   mcpDialog() {
     const t = theme();
     const p = props() ?? {};
     const line = (text, pt) => div().pt(pt).text_size(11.5).text_color(t.dim).child(text);
+    const pv = this.preview;
+    const cut = s => String(s).length > 40 ? String(s).slice(0, 39) + "…" : s;
+    const previewBlock = () => {
+      if (!pv || pv.loading) return line("Reading the shown lists…", 10);
+      if (pv.error) return div().pt(10).text_size(11.5).text_color(t.blocked).child("Could not compute the path preview: " + pv.error);
+      if (pv.sameMachine) return line("Launches from this list stay on this machine — nothing carries.", 10);
+      // D8: the mcp half words itself by the target's switch state (definite
+      // when on, conditional when off); the hooks half is the would-carry
+      // picture either way, by design.
+      const mcpOn = Boolean((shared(MCP) ?? {})[spaces().find(s => s.active)?.machine ?? ""]);
+      const out = [];
+      for (const app of Object.keys(HARNESS)) {
+        const a = pv[app];
+        if (!a) continue;
+        out.push(line(HARNESS[app].title + ": " + a.cards + " launchable " + (a.cards === 1 ? "card" : "cards") + ", " + a.withHooks + " with hooks"
+          + mcpPreviewWords(a.mcpCount, a.mcpFindings, mcpOn)
+          + ". " + a.counts.total + " path " + (a.counts.total === 1 ? "finding" : "findings") + (a.counts.missingDst ? ", " + a.counts.missingDst + " missing on the target" : "")
+          + (a.counts.missingSrc ? ", " + a.counts.missingSrc + " already missing at home" : "") + (a.counts.indeterminate ? ", " + a.counts.indeterminate + " unknown" : "") + ".", 6));
+        for (const f of a.findings.slice(0, 8))
+          out.push(line("  " + f.where + (f.token ? " — " + cut(f.token) : "")
+            + (f.dstExists === false ? " (missing on the target)" : f.srcExists === false ? " (missing at home)" : (f.dstExists === null || f.srcExists === null) ? " (unknown)" : ""), 4));
+        if (a.findings.length > 8) out.push(line("  and " + (a.findings.length - 8) + " more…", 4));
+      }
+      return v_flex().pt(10).gap(1).children(out);
+    };
     return v_flex().id("provider-mcp").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
       .w_full().min_h(0).p(18).gap(2).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child("MCP carry-over"))
+        .child(div().flex_1().text_size(15).font_semibold().child("Carry-over"))
         .child(this.escChip(p)))
       .child(div().pt(8).text_size(12.3)
-        .child("When on, a launch into another machine also carries the MCP servers cc-switch has enabled here for that agent. Claude and Codex keep separate sets."))
+        .child("When mcp is on, a launch into another machine also carries the MCP servers cc-switch has enabled here for that agent. Claude and Codex keep separate sets."))
       .child(line("Launches on this machine never carry: its own cc-switch has already written them into the live config.", 8))
       .child(line("The target keeps its own MCP definitions; carried ones are added, and on the same name the carried definition wins for that session.", 8))
       .child(line("Only mine: that session uses just the carried set — the target's own MCP servers stay off for it.", 8))
-      .child(line("MCP definitions can hold tokens in their env. They travel the same RAM-only handoff as credentials; where the target has no /dev/shm they ride the launch command itself, and the cross-machine dialog asks first.", 8))
-      .child(h_flex().pt(16).gap(8).justify_end()
+      .child(line("hooks: off by default for cross-machine launches — the card's hooks point at this machine's files. The hooks switch carries them as-is, riding the session's settings.", 8))
+      .child(line("MCP definitions and settings blobs can hold tokens in their env. They travel the same RAM-only handoff as credentials; where the target has no /dev/shm they ride the launch command itself, and the cross-machine dialog asks first. The path audit names env keys, never values.", 8))
+      .child(previewBlock())
+      .child(h_flex().pt(14).gap(8).justify_end()
         .child(h_flex().id("pm-ok").h(30).px(12).items_center().rounded(8)
           .border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground).cursor_pointer()
           .on_click(() => closeOverlay(p.overlay)).child("OK")));
@@ -760,8 +825,11 @@ export default class ProviderMenu extends View {
         else await placeClaudeSession(src, m.session, dst, m.target.dir);
         const space = spaces().find(s => s.active);
         const prompt = (m.prompt ?? "").trim() || "continue";
-        const argv = await launchArgv(m.provider, resumeArgs(m.app, resumeId, prompt), dst, m.app, src);
+        const info = {};
+        const argv = await launchArgv(m.provider, resumeArgs(m.app, resumeId, prompt), dst, m.app, src, info);
         run("tab.new", { name: HARNESS[m.app].title + " (" + m.provider.name + ")", space: space?.id, argv });
+        const mvNote = auditNote(info.audit, dst || "this machine");
+        if (mvNote) this.notice = mvNote;
         setShared(MOVE, null);
         openOverlay({ mod: "provider-menu", kind: "dialog", width: 520, height: 250, props: { mode: "moved", address: m.address ?? "", name: m.src === "" ? "this machine" : m.src, provider: m.provider.name } });
       } catch (e) {
@@ -1080,7 +1148,11 @@ export default class ProviderMenu extends View {
           const argv = await launchArgv(this.bProvider, [], space?.machine ?? null, this.bApp, this.bSrc, info);
           closeOverlay(p.overlay);
           run("tab.new", { name: HARNESS[this.bApp].title + " (" + this.bProvider.name + ")", space: space?.id, argv });
-          if (info.degraded) this.notice = degradedNote(this.bProvider, info.degraded);
+          // No notice write here: this closure runs on the closing borrow
+          // overlay, whose render never shows the panel's notice line — a
+          // write lands nowhere (D8 amended; outer review round 1, W3).
+          // The dialog's own audit line made the same disclosure before
+          // the user confirmed, which is the better point anyway.
         } catch (e) {
           this.bNote = String(e?.message ?? e);
           cx.notify();
@@ -1110,6 +1182,9 @@ export default class ProviderMenu extends View {
         .child("The credential (and any carried MCP definitions) travels in the launch command. Herdr's core on " + name(this.bDst) + " records that command in its state file terminals.json. The record stays after the terminal closes; nothing cleans it automatically. Live sessions also show the command in /proc."))
       .child(div().pt(8).text_size(11.5).text_color(t.dim)
         .child("To keep a credential off a machine, launch from that machine's own database instead."))
+      .when(this.bAudit?.loading, el => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child("Reading the carry audit…")))
+      .when(this.bAudit?.note, el => el.child(div().pt(6).text_size(11.5).text_color(t.foreground).child(this.bAudit.note)))
+      .when(this.bAudit?.error, el => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child(this.bAudit.error)))
       .when(this.bNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.bNote)))
       .child(h_flex().pt(16).gap(8).justify_end()
         .child(btn("bd-cancel", "Cancel", false, cx => closeOverlay(p.overlay)))

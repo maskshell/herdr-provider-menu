@@ -356,7 +356,7 @@ const claudeHarness = {
     if (state === "stripped") delete settings.hooks;
     if (info)
       info.audit = await carryAudit(state === "same-machine" ? null
-        : { settings, servers: { ...(settings.mcpServers && typeof settings.mcpServers === "object" && !Array.isArray(settings.mcpServers) ? settings.mcpServers : {}), ...(mcp ? mcp.servers : {}) } },
+        : claudeAuditPayload(settings, mcp),
         machine, src, state === "same-machine" ? "same-machine" : (hadHooks ? state : "absent"));
     const tail = extra.map(shellQuote).join(" ");
     const unset = UNSET.map(u => "-u " + shellQuote(u)).join(" ");
@@ -1151,6 +1151,7 @@ export function auditNote(audit, dst) {
 /// odd output) -> null per candidate: "unknown", never a wrong answer and
 /// never a throw into the launch path.
 export async function checkPaths(machine, candidates) {
+  if (machine === "") machine = null; // the panel's local spelling (shared(SRC), space machine) reads like the launch's
   const list = Array.isArray(candidates) ? candidates : [];
   if (!list.length) return [];
   let homeDir = null;
@@ -1200,6 +1201,87 @@ async function carryAudit(payload, machine, src, label) {
     where: f.where, kind: f.kind, token: f.token,
     srcExists: srcFlags[f.cand] ?? null, dstExists: dstFlags[f.cand] ?? null,
   })), label);
+}
+
+/// The claude audit payload's server merge (D4): the blob's own embedded
+/// mcpServers (hand-written into a provider's settings) plus the carried
+/// set — both travel, the carried one wins on the same name (ADR 11's
+/// precedence spirit). One spelling for launch and pre-launch alike.
+function claudeAuditPayload(settings, mcp) {
+  return { settings, servers: {
+    ...(settings.mcpServers && typeof settings.mcpServers === "object" && !Array.isArray(settings.mcpServers) ? settings.mcpServers : {}),
+    ...(mcp ? mcp.servers : {}) } };
+}
+
+/// The per-launch audit without launching (D8's borrow line): exactly what
+/// info.audit will say for this provider on this pair, policy included
+/// (stripped hooks make no findings here either). null when same-machine.
+/// Advisory; throws only on read failures — callers render that honestly.
+export async function launchAudit(provider, machine, src, app) {
+  if (sameMachine(machine, src)) return null;
+  const mcp = await mcpContext(machine, src, app);
+  if (app === "codex")
+    return carryAudit({ settings: null, servers: mcp ? mcp.servers : null }, machine, src, undefined);
+  const settings = JSON.parse(JSON.stringify(provider.settings ?? {}));
+  const state = hooksState(machine, src, Boolean((shared(HOOKS) ?? {})[machine ?? ""]));
+  const had = !!(settings.hooks && typeof settings.hooks === "object" && !Array.isArray(settings.hooks) && Object.keys(settings.hooks).length);
+  if (state === "stripped") delete settings.hooks;
+  return carryAudit(claudeAuditPayload(settings, mcp), machine, src, state === "same-machine" ? "same-machine" : (had ? state : "absent"));
+}
+
+/// Dialog-time projection (D8): what a launch from `src` onto `dst` would
+/// carry for one app — every launchable card's path slots (hooks included
+/// regardless of the strip switch: the preview is the would-carry picture)
+/// plus each blob's embedded mcpServers and the carried MCP set, with both
+/// ends' existence batches. `where` labels gain the card name — they are
+/// display lines, not the info.audit contract. null when same-machine; the
+/// caller renders the nothing-carries sentence. Throws on read failure.
+export async function carryPreview(src, dst, app) {
+  if (src === "") src = null; // the panel stores local as "" (shared(SRC)); read like the launch path does
+  if (sameMachine(src, dst)) return null;
+  const cards = (await readProviders(src ?? null, app)).filter(c => c.launchable !== false);
+  const mcpSet = await readMcps(src ?? null, app);
+  const finds = [], cands = [];
+  const add = (r, prefix) => {
+    for (const f of r.findings) {
+      cands.push(r.candidates[f.cand]);
+      finds.push({ ...f, where: prefix + " · " + f.where, cand: cands.length - 1 });
+    }
+  };
+  let withHooks = 0;
+  for (const c of cards) {
+    const h = c.settings?.hooks;
+    if (h && typeof h === "object" && Object.keys(h).length) withHooks++;
+    add(slotFindings(c.settings ?? null, null), c.name);
+    const embedded = c.settings?.mcpServers;
+    if (embedded && typeof embedded === "object" && !Array.isArray(embedded))
+      add(slotFindings(null, embedded), c.name);
+  }
+  const setFinds = finds.length;
+  add(slotFindings(null, Object.keys(mcpSet).length ? mcpSet : null), "carried mcp");
+  let srcFlags = [], dstFlags = [];
+  if (cands.length)
+    [srcFlags, dstFlags] = await Promise.all([checkPaths(src ?? null, cands), checkPaths(dst ?? null, cands)]);
+  const findings = finds.map(f => ({
+    where: f.where, kind: f.kind, token: f.token,
+    srcExists: srcFlags[f.cand] ?? null, dstExists: dstFlags[f.cand] ?? null }));
+  const counts = {
+    total: findings.length,
+    missingSrc: findings.filter(f => f.srcExists === false).length,
+    missingDst: findings.filter(f => f.dstExists === false).length,
+    indeterminate: findings.filter(f => f.srcExists === null || f.dstExists === null).length };
+  return { cards: cards.length, withHooks, mcpCount: Object.keys(mcpSet).length, mcpFindings: finds.length - setFinds, findings, counts };
+}
+
+/// The mcp clause of the Carry-over preview's summary line (D8): definite
+/// counts with the target's mcp switch on, the conditional form with it
+/// off (the preview data itself is the same would-carry picture either
+/// way — only the words claim carriage). Empty when nothing would carry.
+export function mcpPreviewWords(count, finds, on) {
+  if (!count) return "";
+  const serv = count === 1 ? "server" : "servers";
+  return on ? ", " + count + " carried MCP " + serv
+    : ", and with mcp on it would carry " + count + " MCP " + serv + ", " + finds + " path " + (finds === 1 ? "finding" : "findings");
 }
 
 // ---------------------------------------------------------------------------

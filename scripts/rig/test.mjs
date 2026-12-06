@@ -1025,3 +1025,113 @@ ok("targetPlatform on this machine");
   assert.ok(ls.hooks && ls.hooks.PreToolUse, "launchSettings output keeps hooks; the delete happens in launch only");
   ok("launchSettings: pure of the policy (D2 seam pinned directly)");
 }
+
+// --- T4 providers side: carryPreview (dialog projection) + launchAudit (borrow line) ---
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  const { spawnSync } = await import("node:child_process");
+
+  // seed a minimal cc-switch db on A (the mod's readonly queries are the contract:
+  // providers(name, category, settings_config, meta, is_current, sort_index, app_type),
+  // settings(key, value), mcp_servers(name, server_config, enabled_claude, enabled_codex))
+  fs.mkdirSync(A + "/.cc-switch", { recursive: true });
+  const DB = A + "/.cc-switch/cc-switch.db";
+  fs.rmSync(DB, { force: true });
+  const sql = `CREATE TABLE providers (name TEXT, category TEXT, settings_config TEXT, meta TEXT, is_current INTEGER, sort_index INTEGER, app_type TEXT);
+CREATE TABLE settings (key TEXT, value TEXT);
+CREATE TABLE mcp_servers (name TEXT, server_config TEXT, enabled_claude INTEGER, enabled_codex INTEGER);
+INSERT INTO providers VALUES ('Rig A', 'custom', '${JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: "sk-a", CLAUDE_CONFIG: "~/extra-a" }, hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "bash ~/hooks/x.sh" }] }] } }).replace(/'/g, "''")}', '{}', 1, 0, 'claude');
+INSERT INTO providers VALUES ('Rig B', 'custom', '${JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: "sk-b" } }).replace(/'/g, "''")}', '{}', 0, 1, 'claude');
+INSERT INTO providers VALUES ('Rig C', 'custom', '${JSON.stringify({ auth: { OPENAI_API_KEY: "sk-c" }, config: "model_provider = \"rig\"\n[model_providers.rig]\nbase_url = \"https://rig.example/v1\"\nwire_api = \"responses\"\n" }).replace(/'/g, "''")}', '{}', 1, 0, 'codex');
+INSERT INTO mcp_servers VALUES ('fs', '${JSON.stringify({ command: "node", args: ["~/servers/fs.js"] }).replace(/'/g, "''")}', 1, 0);
+INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", args: ["~/servers/chat.py"] }).replace(/'/g, "''")}', 0, 1);`;
+  const seed = spawnSync("sqlite3", [DB, sql]);
+  assert.equal(seed.status, 0, "seed db: " + seed.stderr);
+  // the preview's hooks fixture lives here (round-1 review N4: not an earlier group's residue)
+  fs.mkdirSync(A + "/hooks", { recursive: true });
+  fs.writeFileSync(A + "/hooks/x.sh", "exit 0\n");
+  fs.mkdirSync(L + "/hooks", { recursive: true });
+  fs.writeFileSync(L + "/hooks/x.sh", "exit 0\n");
+  // the same db on the local home — the ""-spelled source (shared(SRC)'s local
+  // spelling, round-1 review W2) must read it through the same queries
+  fs.mkdirSync(L + "/.cc-switch", { recursive: true });
+  fs.rmSync(L + "/.cc-switch/cc-switch.db", { force: true });
+  const seedLocal = spawnSync("sqlite3", [L + "/.cc-switch/cc-switch.db", sql]);
+  assert.equal(seedLocal.status, 0, "seed local db: " + seedLocal.stderr);
+
+  assert.equal(await prov.carryPreview("A", "A", "claude"), null, "same machine: nothing to project");
+  const pv = await prov.carryPreview("A", "B", "claude");
+  assert.equal(pv.cards, 2, "both launchable cards counted");
+  assert.equal(pv.withHooks, 1, "one card carries hooks");
+  assert.equal(pv.mcpCount, 1, "the enabled carried server counted");
+  assert.equal(pv.mcpFindings, 1, "the carried set's own findings counted (the conditional clause's J)");
+  const ws = pv.findings.map(f => f.where);
+  assert(ws.some(w => w.startsWith("Rig A · hooks.PreToolUse")), ws.join(" | "));
+  assert(ws.some(w => w === "Rig A · env.CLAUDE_CONFIG"), "blob env slot rides the preview");
+  assert(ws.some(w => w === "carried mcp · mcpServers.fs.args[0]"), ws.join(" | "));
+  const hookPv = pv.findings.find(f => f.where.startsWith("Rig A · hooks"));
+  assert.equal(hookPv.srcExists, true, "~/hooks/x.sh exists in homeA");
+  assert.equal(hookPv.dstExists, false, "and not in homeB — the preview names it pre-toggle");
+  assert(!JSON.stringify(pv).includes("sk-a") && !JSON.stringify(pv).includes("sk-b"), "no tokens in the projection");
+  ok("carryPreview: cards+hooks+mcp aggregate, both ends checked, display labels, env-safe");
+
+  // D8: the summary line's mcp clause words itself by the target's switch state
+  assert.equal(prov.mcpPreviewWords(0, 0, true), "", "nothing would carry: empty clause");
+  assert.equal(prov.mcpPreviewWords(1, 2, true), ", 1 carried MCP server", "definite when on, singular");
+  assert.equal(prov.mcpPreviewWords(2, 3, false), ", and with mcp on it would carry 2 MCP servers, 3 path findings", "conditional when off");
+  assert.equal(prov.mcpPreviewWords(1, 1, false), ", and with mcp on it would carry 1 MCP server, 1 path finding", "singular finding");
+  ok("mcpPreviewWords: switch-state wording per D8");
+
+  // the panel stores the local machine as "" in shared(SRC) — the preview must
+  // read it the way the launch does (round-1 review W2), not fail the exec contract
+  const pvLocal = await prov.carryPreview("", "B", "claude");
+  assert.equal(JSON.stringify(pvLocal.findings), JSON.stringify(pv.findings), 'src "" reads the local machine like the launch path');
+  ok("carryPreview: local-spelled source normalizes");
+
+  // codex leg across (round-1 review: only the same-machine null had been observed)
+  const pvCodex = await prov.carryPreview("A", "B", "codex");
+  assert.equal(pvCodex.cards, 1, "the codex card counted");
+  assert.equal(pvCodex.withHooks, 0, "codex cards carry no hook slots");
+  assert.equal(pvCodex.mcpCount, 1, "the codex-enabled carried server counted");
+  assert(pvCodex.findings.every(f => f.where.startsWith("carried mcp · ")), "codex findings come from the carried set alone");
+  assert(!JSON.stringify(pvCodex).includes("sk-c"), "no codex tokens in the projection");
+  ok("carryPreview: codex leg across (carried set only)");
+
+  // a dead source machine throws — the dialog renders that honestly (never silence)
+  await assert.rejects(() => prov.carryPreview("nope", "B", "claude"), /unknown machine nope/, "read failure throws, dialog renders it");
+  ok("carryPreview: read failure is a throw, not a silent empty");
+
+  // the dst leg spells local as "" too (space machine) — existence must resolve, not degrade (round-2 W2)
+  const pvDstLocal = await prov.carryPreview("A", "", "claude");
+  const hookLocal = pvDstLocal.findings.find(f => f.where.startsWith("Rig A · hooks"));
+  assert.equal(hookLocal.dstExists, true, "~/hooks/x.sh exists locally: dst '' resolves like the launch's null");
+  assert(pvDstLocal.findings.every(f => f.dstExists !== null), "no dst unknowns left in the local-spelled preview");
+  const cpSpell = await prov.checkPaths("", ["/etc/hosts", "/nonexistent-herdr-x"]);
+  assert.deepEqual(cpSpell, await prov.checkPaths(null, ["/etc/hosts", "/nonexistent-herdr-x"]), 'checkPaths: "" and null are the same machine');
+  ok("checkPaths/carryPreview: local-spelled target resolves");
+
+  // launchAudit's codex branch mirrors the codex launch payload (round-2 nit)
+  const codexCard = (await prov.readProviders("A", "codex")).find(c => c.name === "Rig C");
+  const laCodex = await prov.launchAudit(codexCard, "B", "A", "codex");
+  assert.equal("hooks" in laCodex, false, "codex audit carries no hooks field");
+  assert(laCodex.findings.every(f => f.where.startsWith("mcpServers.")), "codex borrow line names the carried set alone");
+  assert.equal(await prov.launchAudit(codexCard, "A", "A", "codex"), null, "codex same machine: null");
+  ok("launchAudit: codex branch pinned");
+
+  // launchAudit mirrors the launch's info.audit for the same pair (borrow line)
+  const cards = await prov.readProviders("A", "claude");
+  const hooked = cards.find(c => c.name === "Rig A");
+  herdr.setShared("provider-menu.hooks", {});
+  const laOff = await prov.launchAudit(hooked, "B", "A", "claude");
+  assert.equal(laOff.hooks, "stripped");
+  assert(!laOff.findings.some(f => f.where.startsWith("hooks.")), "stripped hooks make no borrow-line findings");
+  assert.equal(laOff.findings.some(f => f.where === "env.CLAUDE_CONFIG"), true);
+  herdr.setShared("provider-menu.hooks", { B: true });
+  const laOn = await prov.launchAudit(hooked, "B", "A", "claude");
+  assert.equal(laOn.hooks, "carried");
+  assert(laOn.findings.some(f => f.where.startsWith("hooks.")), "carried hooks are named pre-launch");
+  herdr.setShared("provider-menu.hooks", {});
+  assert.equal(await prov.launchAudit(hooked, "A", "A", "claude"), null, "same machine: null (no line to render)");
+  ok("launchAudit: policy-aware per-provider audit, null on same machine");
+}
