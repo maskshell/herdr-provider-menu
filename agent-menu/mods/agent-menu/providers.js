@@ -59,6 +59,28 @@ export const MCP = "provider-menu.mcp";
 /// --mcp-config > target's user scope > target's project scope).
 export const MCPONLY = "provider-menu.mcpOnly";
 
+/// shared() key for the per-machine hooks carry mode ("" = this machine):
+/// default OFF = a cross-machine launch strips the card's settings.hooks
+/// (they point at the source machine's files; on the target they are noise
+/// at best). ON = carry as-is. Same-machine launches never strip. The cross
+/// gate is (machine ?? "") !== (src ?? "") — deliberately NOT mcpContext's
+/// `src ?? dst` (docs/arch-carry-path-audit.md §4 D2): the MCP carry must
+/// read a SET from the source database, so an unknown source cannot carry;
+/// hooks ride the card itself, and the move flow's normalized null src
+/// (main.js, a local machine onto a remote) is a real cross for the blob.
+export const HOOKS = "provider-menu.hooks";
+
+/// The same-machine spelling, shared by every gate site (N2): one formula,
+/// one home.
+const sameMachine = (machine, src) => (machine ?? "") === (src ?? "");
+
+/// The policy, pure for the rig: "same-machine" | "stripped" | "carried".
+/// ("absent" is decided at the audit site against the actual blob.)
+export function hooksState(machine, src, flag) {
+  if (sameMachine(machine, src)) return "same-machine";
+  return flag ? "carried" : "stripped";
+}
+
 /// Single-quote wrap with the '\'' escape — safe for arbitrary bytes.
 function shellQuote(word) {
   return "'" + String(word).replace(/'/g, "'\\''") + "'";
@@ -322,9 +344,20 @@ const claudeHarness = {
   /// rides the same handoff as a second assignment ($PMM → --mcp-config,
   /// --strict-mcp-config when only), so its tokens stay off the recorded
   /// command line too.
-  async launch(card, machine, extra, rc, mcp) {
+  async launch(card, machine, extra, rc, mcp, src, info = null) {
     const liveText = await readText(machine, ".claude/settings.json", home() + "/.claude/settings.json");
     const settings = launchSettings(card, liveText);
+    // Hooks carry policy (docs/arch-carry-path-audit.md D1/D2): cross-machine
+    // default strips the blob's hooks at this choke point — after
+    // launchSettings, before anything stringifies. Advisory audit rides out
+    // via info.audit for every cross launch (D3); same-machine: zero execs.
+    const state = hooksState(machine, src, Boolean((shared(HOOKS) ?? {})[machine ?? ""]));
+    const hadHooks = !!(settings.hooks && typeof settings.hooks === "object" && !Array.isArray(settings.hooks) && Object.keys(settings.hooks).length);
+    if (state === "stripped") delete settings.hooks;
+    if (info)
+      info.audit = await carryAudit(state === "same-machine" ? null
+        : { settings, servers: { ...(settings.mcpServers && typeof settings.mcpServers === "object" && !Array.isArray(settings.mcpServers) ? settings.mcpServers : {}), ...(mcp ? mcp.servers : {}) } },
+        machine, src, state === "same-machine" ? "same-machine" : (hadHooks ? state : "absent"));
     const tail = extra.map(shellQuote).join(" ");
     const unset = UNSET.map(u => "-u " + shellQuote(u)).join(" ");
     const mcpLine = mcp
@@ -882,7 +915,14 @@ const codexHarness = {
         staged = { pointer: await stageCatalog(machine, slug, entry.json), contextWindow: entry.contextWindow, degraded: entry.degraded };
       }
     }
-    if (info) info.degraded = staged ? staged.degraded : false;
+    if (info) {
+      info.degraded = staged ? staged.degraded : false;
+      // Cross-machine advisory audit (docs/arch-carry-path-audit.md): the
+      // codex card toml carries no path-consuming slots beyond what the
+      // route refusal already guards, so the carried MCP set is the walk.
+      info.audit = await carryAudit(!sameMachine(machine, src)
+        ? { settings: null, servers: mcp ? mcp.servers : null } : null, machine, src, undefined);
+    }
     const homeDir = await machineHome(machine);
     const login = await codexLiveLogin(machine);
     const homeEnv = "export CODEX_HOME=" + shellQuote(homeDir.replace(/\/+$/, "") + "/.codex") + "; ";
@@ -986,6 +1026,180 @@ async function mcpContext(target, src, app) {
     if (Object.keys(servers).length === 0) return null;
     return { servers, only: Boolean((shared(MCPONLY) ?? {})[dst]) };
   } catch { return null; }
+}
+
+// ---------------------------------------------------------------------------
+// Carry path audit (docs/arch-carry-path-audit.md). Advisory by design (D7):
+// findings never block a launch — they name the paths a cross-machine carry
+// takes and whether they resolve on either end. Slot-directed (D4): only
+// strings a harness consumes as a command or a path are walked; notify is
+// absent on purpose (codexOverrides never transports it).
+
+/// D5 classifier: which path shape a string STARTS with. url and portable
+/// never become findings; a bare $HOME/~ without a slash is not path-shaped.
+export function classifyPath(s) {
+  const v = String(s ?? "");
+  if (!v) return "portable";
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return "url";
+  if (v.startsWith("/")) return "absolute";
+  if (/^[A-Za-z]:[\\/]/.test(v) || /^%[^%\s]+%/.test(v)) return "windows";
+  if (/^~\//.test(v) || /^\$HOME\//.test(v) || /^\$\{HOME\}\//.test(v)) return "home";
+  if (/^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\//.test(v)) return "var";
+  return "portable";
+}
+
+/// Shell-string tokenizer (D5): the tokens of a command string that START
+/// with a path shape, bounded by whitespace, shell metachars and `=`. Quotes
+/// never open — a quoted token containing a space splits (the documented
+/// advisory miss: under-report, never over-report). argv-form values are NOT
+/// tokenized — the caller classifies the whole value.
+const PATH_TOKEN = /(?:^|[\s;|&'"()=])(\/[^\s;|&'"()]*|~\/[^\s;|&'"()]*|\$\{?HOME\}?\/[^\s;|&'"()]*|\$\{?[A-Za-z_][A-Za-z0-9_]*\}\/[^\s;|&'"()]*|\$[A-Za-z_][A-Za-z0-9_]*\/[^\s;|&'"()]*|[A-Za-z]:[\\/][^\s;|&'"()]*|%[^%\s]+%[^\s;|&'"()]*)/g;
+
+export function pathTokens(cmd) {
+  const out = [];
+  for (const m of String(cmd ?? "").matchAll(PATH_TOKEN)) {
+    const kind = classifyPath(m[1]);
+    if (kind !== "portable" && kind !== "url") out.push(m[1]);
+  }
+  return out;
+}
+
+const AUDITED_KINDS = { absolute: 1, windows: 1, home: 1, var: 1 };
+
+/// One finding per audited slot value; env-family values are hidden (token
+/// null — the value itself still rides `candidates` for the existence batch,
+/// where only booleans ever cross back). `hide` marks those slots.
+function pushFinding(out, candidates, where, value, hide) {
+  const kind = classifyPath(value);
+  if (!AUDITED_KINDS[kind]) return;
+  candidates.push(String(value));
+  out.push({ where, kind, token: hide ? null : String(value), cand: candidates.length - 1 });
+}
+
+/// The closed slot walk (D4): claude settings slots (hooks commands,
+/// statusLine.command, apiKeyHelper, env values) + the carried MCP set
+/// (command/args/cwd/env). settings or servers may be null (codex leg runs
+/// servers only). Returns {findings, candidates} — unresolved existence;
+/// checkPaths fills it (T2).
+export function slotFindings(settings, servers) {
+  const findings = [], candidates = [];
+  const walkShell = (where, cmd) => {
+    const toks = pathTokens(cmd);
+    toks.forEach((t, i) => pushFinding(findings, candidates, toks.length > 1 ? where + "#" + (i + 1) : where, t, false));
+  };
+  if (settings && typeof settings === "object" && !Array.isArray(settings)) {
+    const hooks = settings.hooks;
+    if (hooks && typeof hooks === "object" && !Array.isArray(hooks))
+      for (const [event, rows] of Object.entries(hooks)) {
+        if (!Array.isArray(rows)) continue;
+        rows.forEach((row, i) => {
+          if (!row || !Array.isArray(row.hooks)) return;
+          row.hooks.forEach((h, j) => {
+            if (h && h.type === "command" && typeof h.command === "string")
+              walkShell("hooks." + event + "[" + i + "].hooks[" + j + "].command", h.command);
+          });
+        });
+      }
+    if (settings.statusLine && typeof settings.statusLine.command === "string")
+      walkShell("statusLine.command", settings.statusLine.command);
+    if (typeof settings.apiKeyHelper === "string")
+      walkShell("apiKeyHelper", settings.apiKeyHelper);
+    if (settings.env && typeof settings.env === "object" && !Array.isArray(settings.env))
+      for (const [k, v] of Object.entries(settings.env))
+        if (typeof v === "string") pushFinding(findings, candidates, "env." + k, v, true);
+  }
+  if (servers && typeof servers === "object" && !Array.isArray(servers))
+    for (const [name, cfg] of Object.entries(servers)) {
+      if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) continue;
+      const p = "mcpServers." + name;
+      if (typeof cfg.command === "string") pushFinding(findings, candidates, p + ".command", cfg.command, false);
+      if (Array.isArray(cfg.args))
+        cfg.args.forEach((a, i) => { if (typeof a === "string") pushFinding(findings, candidates, p + ".args[" + i + "]", a, false); });
+      if (typeof cfg.cwd === "string") pushFinding(findings, candidates, p + ".cwd", cfg.cwd, false);
+      if (cfg.env && typeof cfg.env === "object" && !Array.isArray(cfg.env))
+        for (const [k, v] of Object.entries(cfg.env))
+          if (typeof v === "string") pushFinding(findings, candidates, p + ".env." + k, v, true);
+    }
+  return { findings, candidates };
+}
+
+/// One sentence for the panel notice (D9): what was checked, what will not
+/// resolve on the target, what was already missing at home, what stays
+/// unknown. Empty when there is nothing to name. Env values cannot leak —
+/// env findings carry no token by construction. `dst` is the target's
+/// display name (auditNote never derives it).
+export function auditNote(audit, dst) {
+  const fs = (audit && audit.findings) ?? [];
+  if (!fs.length) return "";
+  const cut = s => { s = String(s); return s.length > 40 ? s.slice(0, 39) + "…" : s; };
+  const miss = fs.filter(f => f.dstExists === false);
+  const home = fs.filter(f => f.srcExists === false);
+  const unk = fs.filter(f => f.dstExists !== false && f.srcExists !== false && (f.srcExists === null || f.dstExists === null));
+  let out = fs.length + " carried path" + (fs.length === 1 ? "" : "s") + " checked";
+  if (miss.length) out += "; " + miss.length + " will not resolve on " + (dst || "the target") + ": "
+    + miss.slice(0, 2).map(f => f.where + (f.token ? " " + cut(f.token) : "")).join(", ") + (miss.length > 2 ? ", …" : "");
+  if (home.length) out += "; " + home.length + " already missing at home: " + home.slice(0, 2).map(f => f.where).join(", ");
+  if (unk.length) out += "; " + unk.length + " unknown (env-dependent or unchecked)";
+  return out;
+}
+
+/// D6: existence batch for ONE machine — a single exec no matter the count,
+/// candidate strings riding argv words (never interpolated into the script).
+/// ~/$HOME/${HOME} expand against THAT machine's home (machineHome). var and
+/// windows kinds stay null by design (indeterminate — a literal-$ test would
+/// answer a question nobody asked). Any failure (absent machine, timeout,
+/// odd output) -> null per candidate: "unknown", never a wrong answer and
+/// never a throw into the launch path.
+export async function checkPaths(machine, candidates) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  if (!list.length) return [];
+  let homeDir = null;
+  try { homeDir = (await machineHome(machine)).replace(/\/+$/, ""); } catch { homeDir = null; }
+  const real = list.map(p => {
+    if (typeof p !== "string" || p === "") return null;
+    const kind = classifyPath(p);
+    if (kind !== "absolute" && kind !== "home") return null;
+    const m = p.match(/^(?:~\/|\$HOME\/|\$\{HOME\}\/)(.*)$/);
+    return m ? (homeDir == null ? null : homeDir + "/" + m[1]) : p;
+  });
+  if (real.every(v => v == null)) return list.map(() => null); // all indeterminate: no exec (N3)
+  try {
+    const r = await exec("sh",
+      ["-c", 'for p do if [ -e "$p" ]; then printf "y\\n"; else printf "n\\n"; fi; done', "sh", ...real.map(v => v ?? "/nonexistent-herdr-pm")],
+      { on: machine, timeout: 8000 });
+    if (r.code !== 0) return list.map(() => null);
+    const flags = r.stdout.split("\n").filter(l => l === "y" || l === "n");
+    if (flags.length !== real.length) return list.map(() => null);
+    return real.map((v, i) => (v == null ? null : flags[i] === "y"));
+  } catch { return list.map(() => null); }
+}
+
+/// The info.audit assembly (D3): the slot walk over exactly what travels,
+/// then both ends' existence batches. payload null (same-machine) -> zero
+/// findings, zero execs. `label` undefined omits the hooks field (the codex
+/// leg has no hooks concept); the literal "same-machine" / "stripped" /
+/// "carried" / "absent" values come from the caller per the contract.
+async function carryAudit(payload, machine, src, label) {
+  const shape = (findings, hooks) => ({
+    ...(hooks !== undefined ? { hooks } : {}),
+    findings,
+    counts: {
+      total: findings.length,
+      missingSrc: findings.filter(f => f.srcExists === false).length,
+      missingDst: findings.filter(f => f.dstExists === false).length,
+      indeterminate: findings.filter(f => f.srcExists === null || f.dstExists === null).length,
+    },
+  });
+  if (!payload) return shape([], label === undefined ? undefined : "same-machine");
+  const { findings, candidates } = slotFindings(payload.settings, payload.servers);
+  let srcFlags = [], dstFlags = [];
+  if (candidates.length)
+    [srcFlags, dstFlags] = await Promise.all([
+      checkPaths(src ?? null, candidates), checkPaths(machine ?? null, candidates)]);
+  return shape(findings.map(f => ({
+    where: f.where, kind: f.kind, token: f.token,
+    srcExists: srcFlags[f.cand] ?? null, dstExists: dstFlags[f.cand] ?? null,
+  })), label);
 }
 
 // ---------------------------------------------------------------------------

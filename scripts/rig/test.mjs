@@ -823,3 +823,205 @@ ok("targetPlatform on this machine");
   fs.rmSync(BIN, { recursive: true, force: true });
   fs.rmSync(CFG, { recursive: true, force: true });
 }
+
+// --- carry path audit: pure functions (ADR 14, docs/arch-carry-path-audit.md D4/D5/D9) ---
+{
+  const { classifyPath, pathTokens, slotFindings, auditNote } = await import("./providers.js");
+
+  // classifyPath: every kind, per design D5
+  assert.equal(classifyPath("/usr/local/bin/node"), "absolute");
+  assert.equal(classifyPath("/home/a/hooks/lint.sh"), "absolute");
+  assert.equal(classifyPath("C:\\Users\\a\\hook.py"), "windows");
+  assert.equal(classifyPath("C:/Users/a/hook.py"), "windows");
+  assert.equal(classifyPath("%USERPROFILE%\\hook.cmd"), "windows");
+  assert.equal(classifyPath("~/hooks/lint.sh"), "home");
+  assert.equal(classifyPath("$HOME/hooks/lint.sh"), "home");
+  assert.equal(classifyPath("${HOME}/hooks/lint.sh"), "home");
+  assert.equal(classifyPath("$CLAUDE_PROJECT_DIR/hooks/x.sh"), "var");
+  assert.equal(classifyPath("${CLAUDE_PROJECT_DIR}/hooks/x.sh"), "var");
+  assert.equal(classifyPath("https://example.com/x.js"), "url");
+  assert.equal(classifyPath("node"), "portable");
+  assert.equal(classifyPath("npx some-server"), "portable");
+  assert.equal(classifyPath("$FOO"), "portable", "a var with no slash is not path-shaped");
+  assert.equal(classifyPath(""), "portable");
+  ok("classifyPath: absolute/windows/home/var/url/portable pinned");
+
+  // pathTokens: shell-string tokenizer (D5) — whitespace + shell metachars bound tokens
+  assert.deepEqual(pathTokens("bash /home/a/hooks/l.sh"), ["/home/a/hooks/l.sh"]);
+  assert.deepEqual(pathTokens("bash ~/hooks/l.sh --verbose"), ["~/hooks/l.sh"]);
+  assert.deepEqual(pathTokens("sh '$HOME/has space.sh'"), ["$HOME/has"],
+    "quotes and spaces are both delimiters — the documented advisory miss (never over-report)");
+  assert.deepEqual(pathTokens("node /a/x.js; rm -rf /b/y.js"), ["/a/x.js", "/b/y.js"], "shell metachars bound tokens");
+  assert.deepEqual(pathTokens("claude-hook --config=$HOME/c.json"), ["$HOME/c.json"], "= bounds a token");
+  assert.deepEqual(pathTokens("echo hello"), [], "portable strings yield nothing");
+  assert.deepEqual(pathTokens("see https://x/y and /real/path"), ["/real/path"], "urls are excluded");
+  assert.deepEqual(pathTokens("pre /a/one.sh && post /b/two.sh"), ["/a/one.sh", "/b/two.sh"], "two path tokens in one command");
+  ok("pathTokens: whitespace + shell metachar bounds, quote-safe, url-excluded");
+
+  // slotFindings: the closed slot list (D4) + env key-not-value discipline (D5)
+  const settings = {
+    hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "bash /home/a/hooks/a.sh" }, { type: "command", command: "bash $HOME/hooks/b.sh" }] }],
+             PostToolUse: [{ hooks: [{ type: "prompt", prompt: "review /home/a/this-is-prose" }] }] },
+    statusLine: { type: "command", command: "fish /home/a/status.fish" },
+    apiKeyHelper: "/home/a/bin/key.sh",
+    env: { CLAUDE_CONFIG: "/home/a/.claude-extra", ANTHROPIC_AUTH_TOKEN: "sk-secret" },
+    modelPicker: { replaceBuiltInOptions: false, options: [] },
+  };
+  const sl = slotFindings(settings, null);
+  const where = sl.findings.map(f => f.where);
+  assert(where.includes("hooks.PreToolUse[0].hooks[0].command"), where.join());
+  assert(where.includes("hooks.PreToolUse[0].hooks[1].command"), where.join());
+  assert(where.includes("statusLine.command"), where.join());
+  assert(where.includes("apiKeyHelper"), where.join());
+  assert(where.includes("env.CLAUDE_CONFIG"), where.join());
+  assert(!where.some(w => w.startsWith("hooks.PostToolUse")), "prompt-type hooks are not audited");
+  assert.equal(sl.findings.find(f => f.where === "env.CLAUDE_CONFIG").token, null, "env findings never carry the value");
+  assert(!JSON.stringify(sl.findings).includes("sk-secret"), "no secret value anywhere in findings");
+  assert(!JSON.stringify(sl.findings).includes("/home/a/this-is-prose"), "prompt prose never audited");
+  assert(sl.candidates.includes("/home/a/.claude-extra"), "env values still existence-check (bool only)");
+  assert.equal(sl.findings.find(f => f.where === "apiKeyHelper").token, "/home/a/bin/key.sh", "non-env findings carry the token");
+  ok("slotFindings: closed slot list, prompt prose skipped, env key-not-value discipline");
+
+  // slotFindings: mcpServers slots — argv-form values, whole element is the token
+  const servers = { fs: { command: "node", args: ["/home/a/servers/fs.js", "--fast"], cwd: "/home/a/work", env: { ROOT: "/home/a/root" } },
+                    remote: { command: "npx", args: ["-y", "@x/remote"], type: "stdio" } };
+  const m = slotFindings(null, servers);
+  const mw = m.findings.map(f => f.where);
+  assert(mw.includes("mcpServers.fs.args[0]"), mw.join());
+  assert(mw.includes("mcpServers.fs.cwd"), mw.join());
+  assert(mw.includes("mcpServers.fs.env.ROOT"), mw.join());
+  assert(!mw.includes("mcpServers.fs.command"), "portable command yields nothing");
+  assert(!mw.some(w => w.startsWith("mcpServers.remote")), "portable server yields nothing");
+  assert.equal(m.findings.find(f => f.where === "mcpServers.fs.args[0]").token, "/home/a/servers/fs.js");
+  assert.equal(m.findings.find(f => f.where === "mcpServers.fs.env.ROOT").token, null, "mcp env obeys the same discipline");
+  ok("slotFindings: mcpServers command/args/cwd/env, argv-form whole-element tokens");
+
+  // auditNote: one sentence, names the missing on the target, empty when clean
+  const audit = { hooks: "stripped", findings: [
+    { where: "hooks.PreToolUse[0].hooks[0].command", kind: "absolute", token: "/home/a/hooks/a.sh", srcExists: true, dstExists: false },
+    { where: "env.CLAUDE_CONFIG", kind: "absolute", token: null, srcExists: false, dstExists: null },
+    { where: "mcpServers.fs.args[0]", kind: "home", token: "~/servers/fs.js", srcExists: true, dstExists: null } ] };
+  const note = auditNote(audit, "hub");
+  assert(note.includes("hub"), note);
+  assert(note.includes("/home/a/hooks/a.sh"), "names a missing path: " + note);
+  assert(note.includes("env.CLAUDE_CONFIG"), "names the env key without its value: " + note);
+  assert(!note.includes("sk-secret"), "note never shows env values");
+  assert.equal(auditNote({ hooks: "stripped", findings: [] }, "hub"), "", "no findings -> empty note");
+  const unkOnly = auditNote({ hooks: "carried", findings: [{ where: "env.FOO", kind: "var", token: null, srcExists: null, dstExists: null }] }, "hub");
+  assert(unkOnly.includes("1 carried path") && unkOnly.includes("unknown"), "unknown-only findings still get a sentence: " + unkOnly);
+  const two = auditNote({ hooks: "carried", findings: [
+    { where: "hooks.X[0].hooks[0].command#2", kind: "absolute", token: "/b/t", srcExists: true, dstExists: false },
+    { where: "hooks.X[0].hooks[0].command", kind: "absolute", token: "/a/o", srcExists: true, dstExists: false }] }, "hub");
+  assert(two.includes("2 will not resolve on hub"), "multi-token labels ride the where: " + two);
+  ok("auditNote: one sentence, target-named, env-safe, empty when clean");
+}
+
+// --- T2: existence batch (checkPaths) — three states, zero-exec on empty ---
+{
+  const prov = await import("./providers.js");
+  fs.mkdirSync(A + "/real", { recursive: true });
+  fs.writeFileSync(A + "/real/x.sh", "#!/bin/sh\n");
+  const r = await prov.checkPaths("A", ["~/real/x.sh", "~/gone/y.sh"]);
+  assert.deepEqual(r, [true, false], "~ expands against THAT machine's home: " + JSON.stringify(r));
+  assert.deepEqual(await prov.checkPaths("A", []), [], "no candidates -> no exec at all");
+  const unk = await prov.checkPaths("no-such-machine", ["/x"]);
+  assert.deepEqual(unk, [null], "unreachable machine -> null (unknown), never a throw");
+  const mix = await prov.checkPaths("A", ["$CLAUDE_PROJECT_DIR/x.sh", A + "/real/x.sh"]);
+  assert.deepEqual(mix, [null, true], "var-kind stays indeterminate (never a literal-$ test); absolute checks literally");
+  ok("checkPaths: batched per machine, three states, ~ expansion, var stays null");
+}
+
+// --- T3: hooks carry policy — gate, strip, audit out-param, injectable store ---
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  fs.mkdirSync(A + "/.claude", { recursive: true });
+  fs.mkdirSync(A + "/hooks", { recursive: true });
+  fs.writeFileSync(A + "/hooks/x.sh", "#!/bin/sh\n");
+
+  // the pure gate (D2): deliberately NOT mcpContext's src ?? dst — null src
+  // (the move flow's local normalization) onto a remote IS cross
+  assert.equal(prov.hooksState("B", "A", false), "stripped");
+  assert.equal(prov.hooksState("B", "A", true), "carried");
+  assert.equal(prov.hooksState("A", "A", true), "same-machine");
+  assert.equal(prov.hooksState("B", null, true), "carried");
+  assert.equal(prov.hooksState("B", null, false), "stripped");
+  ok("hooksState: cross gate + per-target flag, null src onto remote is cross");
+
+  const card = { name: "Rig Hooks", current: true, settings: {
+    env: { ANTHROPIC_AUTH_TOKEN: "sk-rig", CLAUDE_CONFIG: A + "/extra" },
+    hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "bash ~/hooks/x.sh" }] }] },
+    statusLine: { type: "command", command: A + "/hooks/x.sh" },
+  } };
+  const settingsOf = async argv => {
+    const m = String(argv[argv.length - 1]).match(/cat (\S+)/);
+    assert.ok(m, "handoff form carries a RAM file: " + argv[argv.length - 1].slice(0, 120));
+    const blob = JSON.parse(await herdr.readTextFile(m[1]));
+    fs.rmSync(m[1], { force: true }); // read-then-rm: the rig never runs the script, so sweep the 0600 file itself (N6)
+    return blob;
+  };
+
+  // cross, default off: the launched blob has NO hooks; stripped hooks do not
+  // travel, so per "audit what travels" they make no findings here — the
+  // dialog preview (carryPreview) is where hook paths get named pre-toggle
+  fs.rmSync(A + "/.claude/settings.json", { force: true });
+  const infoOff = {};
+  const argvOff = await prov.launchArgv(card, [], "B", "claude", "A", infoOff);
+  const offBlob = await settingsOf(argvOff);
+  assert.equal(offBlob.hooks, undefined, "default strip: no hooks key rides the launch");
+  assert.equal(offBlob.statusLine.command, A + "/hooks/x.sh", "non-hook slots still travel (audit-only by ruling)");
+  assert.equal(infoOff.audit.hooks, "stripped");
+  const offFinds = infoOff.audit.findings;
+  assert(!offFinds.some(f => f.where.startsWith("hooks.")), "stripped hooks make no findings: " + JSON.stringify(offFinds));
+  assert(offFinds.some(f => f.where === "statusLine.command" && f.srcExists === true));
+  assert(offFinds.some(f => f.where === "env.CLAUDE_CONFIG" && f.token === null), "env: key named, value withheld");
+  assert(!JSON.stringify(infoOff.audit).includes("sk-rig"), "the token never lands in the audit");
+  assert.equal(infoOff.audit.counts.total, 2, "statusLine + env only — stripped hooks name nothing (W-cover, real count)");
+  ok("launch audit (off): hooks stripped and unnamed, travel slots named, env discipline holds");
+
+  // cross, switch on: hooks ride again — and now the ~ finding names both ends
+  herdr.setShared("provider-menu.hooks", { B: true });
+  const infoOn = {};
+  const argvOn = await prov.launchArgv(card, [], "B", "claude", "A", infoOn);
+  const onBlob = await settingsOf(argvOn);
+  assert.ok(onBlob.hooks && onBlob.hooks.PreToolUse, "opt-in carry: hooks ride the launch");
+  assert.equal(infoOn.audit.hooks, "carried");
+  const hookFind = infoOn.audit.findings.find(f => f.where.startsWith("hooks.PreToolUse"));
+  assert(hookFind, "carried hooks are audited: " + JSON.stringify(infoOn.audit));
+  assert.equal(hookFind.srcExists, true, "~/hooks/x.sh exists in homeA");
+  assert.equal(hookFind.dstExists, false, "and not in homeB — the load-bearing fact");
+  herdr.setShared("provider-menu.hooks", {});
+
+  // same-machine: never stripped, never audited
+  const infoSame = {};
+  const argvSame = await prov.launchArgv(card, [], "A", "claude", "A", infoSame);
+  const sameBlob = await settingsOf(argvSame);
+  assert.ok(sameBlob.hooks && sameBlob.hooks.PreToolUse, "same machine keeps hooks");
+  assert.equal(infoSame.audit.hooks, "same-machine");
+  assert.deepEqual(infoSame.audit.findings, [], "same machine: zero findings, zero execs");
+  ok("launch audit (on/same): opt-in carries, same-machine untouched");
+
+  // codex leg: cross audit exists, no hooks key (no such concept), mcp findings only
+  const infoCx = {};
+  const codexCard = { name: "Rig Cx", current: false, key: "sk-t", toml: { model: "'m'" }, table: { name: "'p'", base_url: "'https://x'" } };
+  await prov.launchArgv(codexCard, [], "B", "codex", "A", infoCx);
+  assert(infoCx.audit, "codex cross launch emits an audit");
+  assert.equal(infoCx.audit.hooks, undefined, "codex has no hooks field");
+  assert.deepEqual(infoCx.audit.findings, [], "no MCP switch on -> nothing carries -> nothing to name");
+  ok("codex cross audit: emitted, hooks-free, empty without a carry");
+
+  // W1: a hooks-less card cross launch labels the audit "absent", not "stripped"
+  const bare = { name: "Rig Bare", current: true, settings: { env: { ANTHROPIC_AUTH_TOKEN: "sk-rig2" } } };
+  const infoBare = {};
+  const argvBare = await prov.launchArgv(bare, [], "B", "claude", "A", infoBare);
+  await settingsOf(argvBare);
+  assert.equal(infoBare.audit.hooks, "absent", "no hooks in the blob -> absent, no false strip credit");
+  assert.deepEqual(infoBare.audit.findings, []);
+  assert.equal(prov.auditNote(infoBare.audit, "B"), "", "absent + no findings -> empty note");
+  ok("audit (absent): a hooks-less cross launch says absent, strip says nothing");
+
+  // W2: launchSettings itself is untouched by the policy — the strip lives only in launch (D2 seam)
+  const ls = prov.launchSettings(card, null);
+  assert.ok(ls.hooks && ls.hooks.PreToolUse, "launchSettings output keeps hooks; the delete happens in launch only");
+  ok("launchSettings: pure of the policy (D2 seam pinned directly)");
+}
