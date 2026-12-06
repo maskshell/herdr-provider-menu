@@ -213,14 +213,16 @@ await exec("sh", ["-c", 'head -c 300000 /dev/urandom > "$1"', "sh", WS + "/big.b
   ok("claude session + side dir placed under target slug");
 }
 {
-  await placeCodexSession("A", await findCodexSession("A", WS), "B", DST);
+  const id = await placeCodexSession("A", await findCodexSession("A", WS), "B", DST);
   const text = fs.readFileSync(B + "/.codex/sessions/2026/11/24/rollout-a.jsonl", "utf8");
   const head = JSON.parse(text.split("\n")[0]);
   assert.equal(head.payload.cwd, DST);
   assert.deepEqual(head.payload.runtime_workspace_roots, [DST]);
   assert.equal(head.payload.session_id, "cx1");
   assert.ok(text.endsWith("\n{}\n"));
-  ok("codex rollout recoded (cwd/roots), rest intact");
+  assert.equal(id, "cx1");
+  assert.deepEqual(resumeArgs("codex", id, "continue"), ["resume", "cx1", "continue"]);
+  ok("codex rollout recoded (cwd/roots), rest intact; session id threaded to resume argv");
 }
 {
   const rec = recodeCodexMeta('{"payload":{"cwd":"/a","keep":1}}\nline2\n', "/b");
@@ -229,6 +231,20 @@ await exec("sh", ["-c", 'head -c 300000 /dev/urandom > "$1"', "sh", WS + "/big.b
   assert.equal(j.payload.keep, 1);
   assert.ok(rec.endsWith("\nline2\n"));
   ok("recodeCodexMeta unit");
+}
+{
+  // A rollout whose session_meta carries no session_id: the file is still
+  // placed, and the missing id is named honestly — never a broken
+  // ["resume", undefined, prompt] argv again.
+  fs.mkdirSync(A + "/.codex/sessions/2026/11/24", { recursive: true });
+  fs.writeFileSync(A + "/.codex/sessions/2026/11/24/rollout-noid.jsonl",
+    JSON.stringify({ payload: { cwd: WS } }) + "\n{}\n");
+  let threw = null;
+  try { await placeCodexSession("A", { rel: "./2026/11/24/rollout-noid.jsonl" }, "B", DST); }
+  catch (e) { threw = e; }
+  assert.ok(threw && /no session id/.test(threw.message), "expected the honest no-id throw");
+  assert.ok(fs.existsSync(B + "/.codex/sessions/2026/11/24/rollout-noid.jsonl"), "the session file is still placed");
+  ok("placeCodexSession: a rollout without a session id is placed and named honestly");
 }
 
 console.log("\n" + n + " assertions groups passed");
