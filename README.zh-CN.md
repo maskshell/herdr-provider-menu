@@ -44,6 +44,8 @@ sh scripts/p1-install.sh    # 装入 mod、生成以你命名的 main 克隆、�
 - 每机一个 `args` 行：持久附加参数，例如 `--allow-dangerously-skip-permissions`。本 mod 自身不添加任何参数。参数进入启动的唯一途径是这个被记录的行。
 - 每机一个 `rc profile` 行：经 shell profile 运行启动，shell 的 alias 与 function 因此生效。默认关闭。
 - 每机一个 `mcp` 行：跨机启动时把本机为该 agent 勾选的 cc-switch MCP 一并带去(Claude 与 Codex 各自的集合；`only mine` 让该会话只用携带集)。同机启动不带——本机的 cc-switch 已把它们写进 live 配置。
+- 旁边的 `hooks` 开关(默认关)：跨机启动会把卡片自带的 hooks 从 settings blob 里剥掉——它们指向本机文件，落到目标机只会悬空。打开则照带。
+- 每次跨机启动都带一次携带路径体检(advisory，不阻断)：携带的路径被分类并在两端做存在性检查，目标机缺失的会在面板 notice 与 borrow 弹窗里点名——env 只报键名，永不显示值。`?` Carry-over 对话框里有每个 agent 会携带什么的实时预览。
 - 面板最底一行 `COPY SESSION  STAGE ›`：暂存聚焦中的 Claude Code 或 Codex 会话，把会话的工作区复制(或增量更新)到另一台机器上的一个目录(可再生目录留下)，并在那里以该 harness 中本 mod 可启动的任意供应商身份恢复。
 
 面板记住上次刷新所用的机器。刷新按钮显示所示列表的来源机器，并按当前 space 的机器重读。

@@ -32,10 +32,10 @@
 
 依赖单向向下；`providers.js` 双包 byte-identical（rig AC7 twin 契约），所以体检族全部放 providers.js：
 
-1. **纯函数层（providers.js，可 rig 直测）**：`classifyPath(s)`（形态分类）、`pathTokens(s, shellForm)`（token 提取，shell 串 vs argv 元素两种形态）、槽位 walker（`auditSettings(settings)` / `auditMcp(servers)` / `auditToml(toml)`）、`auditCarry(payload)`（汇成 findings）、`auditNote(audit)`（单句渲染）。全部同步、无 I/O、可序列化输出。
+1. **纯函数层（providers.js，可 rig 直测）**：`classifyPath(s)`（形态分类）、`pathTokens(cmd)`（token 提取；shell 串 vs argv 元素两种形态由 walker 分开喂）、槽位 walker（实现为单一 `slotFindings(settings, servers)`；toml 无 walker——codex 卡目录按 D4 拒先，清单见 D4）、`carryAudit(payload, machine, src, label)`（私有 async：汇 findings 并跑双机批检 I/O）、`auditNote(audit)`（单句渲染）。设计时名（auditSettings/auditMcp/auditCarry）按实现改名，此为 2026-12-06 实现后对表。全部 walker 无 I/O、可序列化输出。
 2. **I/O 层（providers.js）**：`checkPaths(machine, tokens)`——一台机器一条 `sh -c` 批检（`for p … [ -e ]`），返回 per-token `true|false|null`；src/dst 各一条，无候选零 exec。失败/超时/离线 → `null`（未知），绝不 throw 进 launch 路径。
 3. **策略层（providers.js）**：`HOOKS` shared 键 + `claudeHarness.launch` 的剥离（`delete settings.hooks`，跨机且开关 off 时）+ 两条 harness 的 `info.audit` 出参（沿 `info.degraded` 先例）。launch 输入即审计输入：剥离后的 settings / `mcp.servers` / codex card toml + 携带 MCP 集——**审计所见即所携**。
-4. **UI 层（provider-menu/main.js）**：`mcp` 行加 `hooks` 段；`?` 对话框更名 "Carry-over" 并加 live 预览段（`carryPreview(src, dst, app)`，复用同一纯函数族）；borrow 弹窗加一行审计句；doLaunch/borrow-go 之后 notice 渲染 `auditNote`。migrate.js、keys.json、mod.json 不动。
+4. **UI 层（provider-menu/main.js）**：`mcp` 行加 `hooks` 段；`?` 对话框更名 "Carry-over" 并加 live 预览段（`carryPreview(src, dst, app)`，复用同一纯函数族）；borrow 弹窗加一行审计句；doLaunch/迁移流之后 notice 渲染 `auditNote`（borrow-go 不写 notice，D8 修订）。migrate.js、keys.json、mod.json 不动。
 
 agent-menu 包：providers.js twin 同步（自动获得导出），其 main.js 不改。其子菜单存在真实的展开→点击跨机窗口（展开时记活动机、点击时按当时活动机启动——agent-menu main.js:63-93 的既定行为）：该窗口与面板受同一裁定，默认剥离同样生效；agent-menu 无 inline 审计面（无 notice/对话框），此窗口的剥离由发布说明与 RECIPE 注记点名（§5、§11）。
 
@@ -43,7 +43,7 @@ agent-menu 包：providers.js twin 同步（自动获得导出），其 main.js 
 
 **D1 — hooks 跨机默认剥离，per-TARGET 开关决定携带**（用户裁定 2026-12-06）。新 shared 键 `provider-menu.hooks`，键法与 `MCP` 完全同款（`{dst: bool}`，`""` = 本机；缺省 = 剥离）。语义与 `mcp` 开关对齐：**开关 on = 照带**（mcp off = 不携带，hooks off = 不携带 hooks），无第三态。兼容注记：这是对 v0.5 行为的变更，变更面是「跨机 + claude + settings 里有 hooks」的组合——含 agent-menu 的展开→点击跨机窗口（§5）；同机不受影响。依赖 hooks 跨机随行的用户开一次开关即回到原行为；开关住在 provider-menu 的面板（agent-menu 无 inline 面——odp-agentmenu-surface；两包同装是发布形态，agent-menu-only 安装无开关 UI，由发布说明点名）。发布说明明写以上各点。
 
-**D2 — 剥离点在 `claudeHarness.launch` 内、`launchSettings` 之后**。`delete settings.hooks`（值形态坏也容错——`delete` 对任意形态安全）。`claudeHarness.launch` 声明 `src` 与 `info` 形参：dispatcher `launchArgv` 已经向两条 harness 位置传参 `(card, machine, extra, rc, mcp, src, info)`（providers.js:1082），claude 侧今日两者都未声明——**调度零改动**。跨机门取 `(machine ?? "") !== (src ?? "")`，与 `mcpContext` 的门（`src ?? dst`，providers.js:980-982）**不同、且故意不同**：MCP 携带要从来源数据库现读集合，src 未知（null）→ 无从读起，保守不携带；hooks 不读任何集合——它们就在卡片自身，卡片来自哪台机的库，settings 就来自哪台机。src=null 只由迁移流产生（main.js:728 把本机会话来源规格化为 null）：此时卡片真身来自本机库、目标为远端，是真跨机 → 剥离（裁定本意：本机路径不应落远端）。迁移流 launch（main.js:763）今日不传 info——T4 接上，auditNote 汇入面板 notice（迁移弹窗一闪即关，notice 是它的常驻面）。
+**D2 — 剥离点在 `claudeHarness.launch` 内、`launchSettings` 之后**。`delete settings.hooks`（值形态坏也容错——`delete` 对任意形态安全）。`claudeHarness.launch` 声明 `src` 与 `info` 形参：dispatcher `launchArgv` 已经向两条 harness 位置传参 `(card, machine, extra, rc, mcp, src, info)`（providers.js:1082，设计时行号；实现后行号已漂移，以符号名为准），claude 侧今日两者都未声明——**调度零改动**。跨机门取 `(machine ?? "") !== (src ?? "")`，与 `mcpContext` 的门（`src ?? dst`，providers.js:980-982；设计时行号，实现后 1019 起）**不同、且故意不同**：MCP 携带要从来源数据库现读集合，src 未知（null）→ 无从读起，保守不携带；hooks 不读任何集合——它们就在卡片自身，卡片来自哪台机的库，settings 就来自哪台机。src=null 只由迁移流产生（main.js:728 把本机会话来源规格化为 null；实现后在 793）：此时卡片真身来自本机库、目标为远端，是真跨机 → 剥离（裁定本意：本机路径不应落远端）。迁移流 launch（main.js:763）今日不传 info——T4 接上，auditNote 汇入面板 notice（迁移弹窗一闪即关，notice 是它的常驻面）。
 
 **D3 — 审计是 launch 的副产物，经 `info.audit` 出参**。沿 `info.degraded` 先例（`launchArgv` 的可选出参对象），launch 完成时 `info.audit` 已就位，UI 只渲染、不再算。对话框预览（launch 前）走 `carryPreview(src, dst, app)`，复用同一纯函数族，输入是「当前开关状态下会携带的 payload 的**同类投影**」——对话框看得到的是投影，launch 看到的是实货，两者共享同一套分类/walk 代码，不会分叉。成本：跨机 launch 多两条批检 exec（本机毫秒级、远端一次 RTT；launch 本就有多次 exec——sqlite 读、shm 探测、catalog 探测）；同机零新增。
 
@@ -58,14 +58,14 @@ agent-menu 包：providers.js twin 同步（自动获得导出），其 main.js 
 | 两腿 MCP | `mcpServers.<name>.command` / `.args[i]` / `.cwd` / `.env` 的值 | argv 元素 / 单值 |
 | codex card toml | `model_catalog_json` | 单值——但跨机悬空已在 launch 前拒绝（providers.js rowCatalog 门），体检不再报，避免双报 |
 
-`notify` 不在清单：`codexOverrides` 只外发路由表与枚举键（providers.js:770-807），notify 从不随跨机 launch——审它是假阳性，违反 §3「审计所见即所携」；未来 codex 携带面纳入它时 additive 进清单。
+`notify` 不在清单：`codexOverrides` 只外发路由表与枚举键（providers.js:770-807，设计时行号；实现后在 782 起），notify 从不随跨机 launch——审它是假阳性，违反 §3「审计所见即所携」；未来 codex 携带面纳入它时 additive 进清单。
 
 否决盲目全树的理由：hooks 的 prompt 正文、`modelPicker` 描述句（mod 自己加的英文句子）等 prose 会产生假阳性噪音；「未知的路径消费键」等真实出现再进清单——清单演进是 additive 的，本文档 §4 是唯一清单（clean-cut：不在他处复述）。
 
 **D5 — 分类器与 token 提取**（确定性规则，rig pin 死）：
 
 - 分类：起首 `/` → `absolute`；起首 `X:\`/`X:/` 或 `%…%` → `windows`；起首 `~/`、`$HOME/`、`${HOME}/` → `home`；起首其它 `$VAR`/`${VAR}` 的路径形态 → `var`（不可判定，不检存在）；`scheme://` → `url`（排除不报）；其余 → `portable`（不报）。只有 `absolute`/`windows`/`home`/`var` 进 findings。
-- token 提取：shell 串按「起首匹配 + 空白与 shell 元字符（`;|&'"()`）为界」取 max Token；argv 元素（mcpServers args 等）整个元素即一个 token，不拆。引号内嵌路径不跨引号追——漏报属 advisory 边界，文档明示（宁少报不假报：警告面的假阳性消耗信任，漏报的代价是「这条没被点名」，而文件缺失在目标机本就是响亮的）。
+- token 提取：shell 串按「起首匹配 + 空白与 shell 元字符（`;|&'"()` 与 `=`）为界」取 token（`=` 是实账边界——`--config=$HOME/x` 形态）；argv 元素（mcpServers args 等）整个元素即一个 token，不拆。引号内嵌路径不跨引号追——漏报属 advisory 边界，文档明示（宁少报不假报：警告面的假阳性消耗信任，漏报的代价是「这条没被点名」，而文件缺失在目标机本就是响亮的）。
 - **env 只报键不报值**：`env` 槽位 findings 的 `token` 恒为 `null`，`where` 只到键名（`env.FOO`）。沿用 ADR 11 的机密纪律（记录面留引用不留值）；`info.audit` 不进 shared()/terminals.json，但 UI 会渲染它，纪律不因通道而放宽。存在性批检可以对 env 值做（返回 bool，不落值）。
 
 **D6 — 双机存在性批检**。候选 token 按机器分组：src 一条、dst 一条 `sh -c` 批检。两个语义都报：src 缺 = 配方在家已陈旧（坏与携带无关）；dst 缺 = 同字面路径在目标机不存在（布局镜像问题的直接答案，跨机 launch 时是主判定）。`var` 类不检（呈现「取决于会话 env」）。`null` = 未知（远端离线/检查失败），UI 呈现「unknown」，不猜。
@@ -77,7 +77,8 @@ agent-menu 包：providers.js twin 同步（自动获得导出），其 main.js 
 - `mcp` 行 → 加 `hooks` 段（label + track，无 only-mine）；行语义不变（仍非整行可点）。track off（默认）= 跨机剥离；on = 照带。持久化即 `HOOKS` 键，重启保持。
 - `?` 对话框标题 "MCP carry-over" → "Carry-over"，尺寸 520×380 → 520×440，加三块：hooks 政策句（默认剥离、开关在哪；剥离的保证只说实测过的事——该会话不带来源卡的 hooks。`--settings` hooks 与目标机自身 hooks 的合并语义是 experiment-open：文案先用软形态（「随该会话的 settings 随行」），T7 真机轮做一次性测量（沿 2026-11-23 MCP 合并语义的量法），测得后才可写死叠加/替换措辞）；live 体检预览段（per-app：MCP 集审计 + hooks 聚合——「N 张卡带 hooks、M 条路径发现、至多 8 条示例行，余者 `and N more`」）；机密纪律句（env 只报键）。预览语义按段各自诚实：hooks 段无论开关都报「若携带会发现什么」；mcp 段开关 off 时报「若打开会携带 K 个 server、J 条发现」，on 时报定数。src === dst 时整段一句「launches from this list stay on this machine — nothing carries」。
 - borrow 弹窗加一行 `auditNote` 句（该 provider 的投影审计）。
-- doLaunch / borrow-go 之后 notice 渲染 `auditNote(info.audit)`；与 `degradedNote` 并存时拼接（分号相连，两者都低频）。无 findings 时 notice 不动。
+- doLaunch / 迁移流之后 notice 渲染 `auditNote(info.audit)`；与 `degradedNote` 并存时拼接（「 — 」相连，两者都低频）。无 findings 时 notice 不动。
+  - **修订（2026-12-06，T4 外环评审 W3/N1 落地）**：borrow-go 不写面板 notice——`go` 闭包跑在随 `closeOverlay` 死亡的 overlay 实例上，写入不可达（旧 degraded 写入同命，皆死代码）；borrow 的披露在对话框内 audit 行，先于用户确认，是更好的时点。notice 汇入为两处（doLaunch、迁移流）。拼接符按实现定为「 — 」而非分号（面板既有句式）。
 - 预览计算成本：对话框打开时 `readProviders(src, app)` + `readMcps(src, app)`（既有查询）+ 批检；远端一次 RTT 量级，可接受；失败 → 诚实一句「could not compute (原因)」，不阻塞对话框其余文本。
 
 **D9 — 命名与截断**。findings 的 `where` 用数据直寻路径（`hooks.PreToolUse[0].hooks[1].command`、`mcpServers.foo.args[1]`、`env.FOO`、`statusLine.command`、`apiKeyHelper`）；UI 里 token 显示截 40 字符加 `…`（机器名 12 字符截断是既有惯例，token 放宽到 40）。`auditNote` 单句、无 findings 返回空串。
@@ -99,7 +100,7 @@ agent-menu 包：providers.js twin 同步（自动获得导出），其 main.js 
 
 - `hooks` 取值：`same-machine`（同机，未剥未审）；`stripped`（跨机默认）；`carried`（开关 on）；`absent`（settings 本无 hooks——与 stripped 区分，避免「剥了」的空报功）。
 - `srcExists`/`dstExists`：`true|false|null`；`null` = 未检（`var` 类）或检不出（离线/失败）。同机时两者皆 `null` 且 findings 恒空。
-- **handshake**：`auditNote(audit)` 与 `carryPreview` 是 UI 唯二入口；UI 不自行 walk。两包 twin 保证 codex/claude 两处 UI 同词。
+- **handshake**：`auditNote`、`launchAudit`（borrow 行的投影审计）、`carryPreview`、`mcpPreviewWords`（预览摘要的 mcp 措辞）是 UI 的全部入口；UI 不自行 walk。两包 twin 保证 codex/claude 两处 UI 同词。
 
 **`HOOKS` shared 键**：`provider-menu.hooks`，`{dst: bool}`，`""` = 本机；缺省 = 剥离。与 `MCP`/`MCPONLY`/`EXTRA`/`RC` 同族同键法；`shared()` 持久，重启保持。无 migrate 需要（缺省即语义）。
 

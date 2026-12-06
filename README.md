@@ -44,6 +44,8 @@ The panel docks into personal layouts at 280px and gives:
 - An `args` row per machine: persistent extra parameters, for example `--allow-dangerously-skip-permissions`. The mod itself adds no parameter. The recorded row is the only way one enters a launch.
 - An `rc profile` row per machine: run launches through the shell profile, so shell aliases and functions apply. Off by default.
 - An `mcp` row per machine: cross-machine launches also carry the MCP servers cc-switch has enabled here for that agent — Claude and Codex keep their own sets, and `only mine` makes the session use just the carried set. Same-machine launches never carry; the machine's own cc-switch has already written its set into the live config.
+- A `hooks` pill beside it (off by default): a cross-machine launch strips the card's own hooks from the settings blob — they point at this machine's files and would only dangle on the target. Turn it on to carry them as-is.
+- Every cross-machine launch runs a carry path audit (advisory, never blocking): carried paths are classified and checked for existence on both ends, and anything missing on the target is named in the panel notice and the borrow dialog — env values only ever appear as key names, never values. The `?` carry-over dialog shows the live preview of what each harness would take.
 - A `COPY SESSION  STAGE ›` row at the very bottom: stage the focused Claude Code or Codex session, then copy — or delta-update — the session's workspace to a directory on another machine (regenerables stay behind) and resume it there under any provider of that harness the mod can launch.
 
 The panel keeps the machine it last refreshed from. The refresh button shows the machine the shown lists came from and re-reads the active space's machine.
