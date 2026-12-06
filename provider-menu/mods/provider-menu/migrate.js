@@ -103,17 +103,29 @@ export async function findCodexSession(machine, root) {
 /// -f %Lp — tried in that order, empty when neither, files then land 644).
 /// sha256 of the given files under root on one machine, as {rel: hash}
 /// (the hasher chain is tried per command, never per platform — see the
-/// header comment). Batches of 200 per exec.
+/// header comment). Paths ride as exec arguments, batched by bytes like
+/// countDrift below: the kernel caps each argv string at 1MB and the whole
+/// argv at 2MB, so neither a giant quoted script nor a huge word list can
+/// work — and `--` keeps a leading-dash file name out of the hasher's
+/// option parsing.
 async function hashRels(machine, root, rels) {
   const out = {};
-  for (let i = 0; i < rels.length; i += 200) {
-    const batch = rels.slice(i, i + 200).map(shellQuote).join(" ");
+  for (let i = 0; i < rels.length;) {
+    const batch = [root];
+    let bytes = Buffer.byteLength(root) + 1;
+    while (i < rels.length) {
+      const b = Buffer.byteLength(rels[i]) + 1;
+      if (batch.length > 1 && bytes + b > ARGV_BYTES) break;
+      batch.push(rels[i]);
+      bytes += b;
+      i++;
+    }
     const h = await exec("sh", ["-c",
-      'cd "$1" && if command -v sha256sum >/dev/null 2>&1; then sha256sum ' + batch + ";"
-      + ' elif command -v gsha256sum >/dev/null 2>&1; then gsha256sum ' + batch + ";"
-      + ' elif command -v shasum >/dev/null 2>&1; then shasum -a 256 ' + batch + ";"
+      'cd "$1" && shift; if command -v sha256sum >/dev/null 2>&1; then sha256sum -- "$@";'
+      + ' elif command -v gsha256sum >/dev/null 2>&1; then gsha256sum -- "$@";'
+      + ' elif command -v shasum >/dev/null 2>&1; then shasum -a 256 -- "$@";'
       + ' else echo "no sha256 hasher found" >&2; exit 127; fi',
-      "sh", root], { on: machine });
+      "sh", ...batch], { on: machine });
     if (h.code !== 0) throw new Error("could not hash the workspace (" + (h.stderr || "exit " + h.code) + ")");
     for (const line of h.stdout.split("\n")) {
       const m = line.match(/^([0-9a-f]{64})\s+(?:\.\/)?(.+)$/);
@@ -456,7 +468,22 @@ export async function runTransfer(srcMachine, srcRoot, manifest, dstMachine, dst
     }
   }
   if (plan.del.length)
-    await exec("sh", ["-c", 'cd "$1" && shift && rm -f -- "$@"', "sh", dstRoot, ...plan.del], { on: dstMachine });
+    // Deletion paths ride as exec arguments, batched by bytes like
+    // countDrift: the whole argv caps at 2MB, and an extreme increment
+    // (~20k paths) used to be able to hit that ceiling and fail the
+    // transfer outright.
+    for (let i = 0; i < plan.del.length;) {
+      const batch = [dstRoot];
+      let bytes = Buffer.byteLength(dstRoot) + 1;
+      while (i < plan.del.length) {
+        const b = Buffer.byteLength(plan.del[i]) + 1;
+        if (batch.length > 1 && bytes + b > ARGV_BYTES) break;
+        batch.push(plan.del[i]);
+        bytes += b;
+        i++;
+      }
+      await exec("sh", ["-c", 'cd "$1" && shift && rm -f -- "$@"', "sh", ...batch], { on: dstMachine });
+    }
   return done;
 }
 
