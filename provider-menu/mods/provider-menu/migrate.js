@@ -390,8 +390,14 @@ async function packFrom(machine, tmp, root, rels) {
 /// and stays. Best effort, never throws.
 async function sweepAppleDouble(machine, root, manifest) {
   try {
+    // The prefix strip is a parameter expansion with the root QUOTED inside
+    // the pattern ("${f#"$1"/}"), not a sed expression built from the path:
+    // a root containing | or other metacharacters used to break the sed
+    // script, and the failure vanished into this function's best-effort
+    // catch, leaving droppings that polluted the next drift count.
     const list = await exec("sh", ["-c",
-      'find "$1" -name "._*" -type f | sed "s|^$1/||"', "sh", root], { on: machine });
+      'find "$1" -name "._*" -type f | while IFS= read -r f; do printf "%s\\n" "${f#"$1"/}"; done',
+      "sh", root], { on: machine });
     // The prefix lives on the BASENAME (droppings nest: d/._f0), and the
     // pair key keeps its directory: d/._f0 pairs with d/f0.
     const bad = list.stdout.split("\n").filter(rel => {
