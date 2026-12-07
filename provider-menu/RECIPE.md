@@ -43,7 +43,10 @@ Top to bottom on `t.surface`, 12.5px base text:
 
 ## Watch out
 
+- The installer supports both factory shapes: pre-0.1.20 (the `tabs` bar) and 0.1.20+ (the `sheet-tabs` bar). A clone built on the old shape keeps working after the machine updates — the shipped `tabs` mod still exists; the installer's drift check will name what the new factory gained. Adopting the new look is always the re-base path: delete the clone, re-run the installer. The installer never converts a layout's shape on its own.
+
 - Docking needs that one-line layout edit; without a layout block the mod installs but never shows. Dock it as its own block or column, not inside the per-space Files/Changes stack — a space switch restores that stack and closes it again. A layout with the panel but no toggle block shows no ✕ (the pill is the way back); recover a hidden panel without one from a terminal: `herdr-app do layout.show '{"id":"<panel node id>"}'`.
+- Rolling a 0.1.20-built machine back to a pre-0.1.20 Herdr is not a supported path: the sheet clone's `provider-menu-tabs` block has no pre-0.1.20 base to stand on. If you must go back, delete the clone (or remove its `provider-menu-tabs` blocks) before downgrading; a pre-0.1.20 layout keeps working with `my-tabs`.
 - Windows is read-only: cards list, launches are gated with the dialog (the Windows recipes are not built).
 - The cross-machine consent matters: the fallback argv persists the credential in the target machine's terminals.json and nothing cleans it. Read the dialog before choosing "Always for this pair".
 - MCP definitions can hold tokens in their env; they ride the same channels as credentials (RAM handoff, argv fallback behind the borrow dialog). The launched CLI's live command line shows the definitions for its lifetime; no record anywhere keeps them.

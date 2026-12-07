@@ -2,10 +2,11 @@
 # Install the herdr-provider-menu mods on the machine that runs the herdr-app
 # window. Usage (from a checkout of this repo):  sh scripts/p1-install.sh
 # Idempotent: safe to re-run. File work only; needs python3.
-# Two packages, three mods:
+# Two packages, four mods:
 #   provider-menu/mods/provider-menu   the docked 280px panel
 #   agent-menu/mods/agent-menu         the + popup with cc-switch submenus
 #   agent-menu/mods/my-tabs            tabs clone wiring + to that popup
+#   agent-menu/mods/provider-menu-tabs sheet-tabs clone wiring + to that popup
 # Plus the layout work: a once-created main clone named after you (panel +
 # reopen pill docked), the panel docked into your other personal layouts,
 # and the alt-p / cmd-shift-b toggle key. Herdr reloads keys.json live.
@@ -17,11 +18,17 @@ MODS="$CFG/mods"
 
 echo "app home: $CFG"
 
-# --- 1. copy the three mods (plain copy is the official install flow) -------
-for m in provider-menu/mods/provider-menu agent-menu/mods/agent-menu agent-menu/mods/my-tabs; do
+# --- 1. copy the four mods (plain copy is the official install flow) ---------
+# Both tab-bar forks always install (my-tabs = the tabs-era fork, frozen;
+# provider-menu-tabs = the sheet-tabs-era fork): they are place:none inert
+# unless a layout names them, so carrying both costs nothing and every
+# layout's reference resolves on every machine.
+for pair in "provider-menu/mods/provider-menu:herdr-provider-menu" "agent-menu/mods/agent-menu:herdr-provider-menu" "agent-menu/mods/my-tabs:herdr-provider-menu" "agent-menu/mods/provider-menu-tabs:agent-menu"; do
+  m=${pair%%:*}
+  mark=${pair##*:}
   name=${m##*/}
   if [ -d "$MODS/$name" ] && ! cmp -s "$ROOT/$m/main.js" "$MODS/$name/main.js"; then
-    if grep -q "herdr-provider-menu" "$MODS/$name/main.js" 2>/dev/null; then
+    if grep -q "$mark" "$MODS/$name/main.js" 2>/dev/null; then
       echo "  [$name] updating (was an earlier copy of ours)"
     else
       echo "  [$name] name taken by a mod that is not ours — rename it first:" >&2
@@ -34,6 +41,7 @@ for m in provider-menu/mods/provider-menu agent-menu/mods/agent-menu agent-menu/
 done
 grep -q "herdr-provider-menu" "$MODS/agent-menu/main.js" && echo "  agent-menu: ours ✓"
 grep -q 'mod: "agent-menu"' "$MODS/my-tabs/main.js" && echo "  my-tabs opens agent-menu ✓"
+grep -q 'mod: "agent-menu"' "$MODS/provider-menu-tabs/main.js" && echo "  provider-menu-tabs opens agent-menu ✓"
 grep -q 'id("provider-menu")' "$MODS/provider-menu/main.js" && echo "  provider-menu: ours ✓"
 
 # --- 2. layouts ---------------------------------------------------------------
@@ -99,13 +107,14 @@ def installed_fps():
     except Exception:
         return {}
 
-# content.mod names of a layout, with the clone's deliberate my-tabs
-# substitution folded back to tabs so factory-vs-clone diffs stay honest.
+# content.mod names of a layout, with the clones' deliberate fork
+# substitutions (my-tabs -> tabs, provider-menu-tabs -> sheet-tabs) folded
+# back so factory-vs-clone diffs stay honest.
 def modset(n, acc):
     if isinstance(n, dict):
         c = n.get("content")
         if isinstance(c, dict) and isinstance(c.get("mod"), str):
-            acc.add("tabs" if c["mod"] == "my-tabs" else c["mod"])
+            acc.add({"my-tabs": "tabs", "provider-menu-tabs": "sheet-tabs"}.get(c["mod"], c["mod"]))
         for ch in n.get("children", []):
             modset(ch, acc)
     elif isinstance(n, list):
@@ -139,48 +148,74 @@ cur = shared().get("layout") or "main"
 # create the user-owned clone once (only when the person sits on shipped main,
 # the one layout whose shape we know we fit; win98/terminals are left alone)
 if cur == "main" and not os.path.exists(name_path):
-    doc = json.load(open(os.path.join(d, "main.json")))
-    found = {}
-    def locate(n, parent):
-        if isinstance(n, dict):
-            c = n.get("content")
-            if (isinstance(c, dict) and c.get("mod") == "tabs" and n.get("type") == "block"
-                    and "tabs" not in found):
-                found["tabs"] = (parent, n)
-                return
-            for ch in n.get("children", []):
-                locate(ch, n)
-        elif isinstance(n, list):
-            for ch in n:
-                locate(ch, parent)
-    locate(doc, None)
-    if "tabs" not in found:
-        print("  ! shipped main.json has no tabs block — no clone created")
-    else:
-        work_col, tabs_node = found["tabs"]
-        bar_px = tabs_node.get("size", {}).get("px", 42)
-        work_col["children"] = [ch for ch in work_col.get("children", []) if ch is not tabs_node]
-        tabs = json.loads(json.dumps(tabs_node))
-        tabs["content"]["mod"] = "my-tabs"
-        tabs["size"] = {"weight": 1}
-        inner = next((ch for ch in work_col.get("children", [])
-                      if isinstance(ch, dict) and ch.get("type") == "row"), None)
-        pad, gap = 8, 8
-        if inner is not None and ("padding" in inner or "gap" in inner):
-            pad, gap = inner.pop("padding", pad), inner.pop("gap", gap)
-        shell = {"id": "shell", "type": "column", "children": [
-            {"id": "tabs-row", "type": "row", "size": {"px": bar_px},
-             "children": [tabs, json.loads(json.dumps(PILL))]},
-            {"id": "body", "type": "row", "padding": pad, "gap": gap,
-             "children": [work_col, json.loads(json.dumps(PANEL))]}]}
-        doc["children"] = [shell if ch is work_col else ch for ch in doc.get("children", [])]
-        cf = {"name": "main", "version": app_version()}
-        if fps.get("main"):
-            cf["base_fp"] = fps["main"]
-        doc["cloned_from"] = cf
-        json.dump(doc, open(name_path, "w"), indent=2)
-        created = True
-        print(f"  built {NAME}.json from the shipped main (created once — now yours)")
+    try:
+        doc = json.load(open(os.path.join(d, "main.json")))
+    except Exception:
+        doc = None
+        print("  cannot read the shipped main; assuming the pre-0.1.20 shape")
+    if doc is not None:
+        found = {}
+        def locate(n, parent):
+            if isinstance(n, dict):
+                c = n.get("content")
+                if (isinstance(c, dict) and c.get("mod") in ("tabs", "sheet-tabs") and n.get("type") == "block"):
+                    found.setdefault(c["mod"], (parent, n))
+                    return
+                for ch in n.get("children", []):
+                    locate(ch, n)
+            elif isinstance(n, list):
+                for ch in n:
+                    locate(ch, parent)
+        locate(doc, None)
+        # the sheet shape wins if both ever appear (new factories ship only sheet-tabs,
+        # pre-0.1.20 factories only tabs)
+        pick = "sheet-tabs" if "sheet-tabs" in found else ("tabs" if "tabs" in found else None)
+        if pick is None:
+            print("  ! shipped main.json has no tabs or sheet-tabs block — no clone created")
+        else:
+            work_col, tabs_node = found[pick]
+            if pick == "sheet-tabs":
+                # sheet shape: swap the bar block in place for a row carrying the
+                # provider-menu-tabs fork + the pill; the work column's other
+                # children (work-body and friends) are untouched.
+                bar_px = tabs_node.get("size", {}).get("px", 46)
+                fork = json.loads(json.dumps(tabs_node))
+                fork["content"]["mod"] = "provider-menu-tabs"
+                fork["size"] = {"weight": 1}
+                row = {"id": "tabs-row", "type": "row", "size": {"px": bar_px},
+                       "children": [fork, json.loads(json.dumps(PILL))]}
+                work_col["children"] = [row if ch is tabs_node else ch for ch in work_col.get("children", [])]
+                # panel dock: a third root column, the same mechanism the
+                # personal-layout walk uses — decided by the T3 sandbox spike
+                # (2026-12-07: persists across spaces beside the work area).
+                if isinstance(doc.get("children"), list) and not any(
+                        isinstance(ch, dict) and isinstance(ch.get("content"), dict) and ch["content"].get("mod") == "provider-menu"
+                        for ch in doc["children"]):
+                    doc["children"].append(json.loads(json.dumps(PANEL)))
+            else:
+                bar_px = tabs_node.get("size", {}).get("px", 42)
+                work_col["children"] = [ch for ch in work_col.get("children", []) if ch is not tabs_node]
+                tabs = json.loads(json.dumps(tabs_node))
+                tabs["content"]["mod"] = "my-tabs"
+                tabs["size"] = {"weight": 1}
+                inner = next((ch for ch in work_col.get("children", [])
+                              if isinstance(ch, dict) and ch.get("type") == "row"), None)
+                pad, gap = 8, 8
+                if inner is not None and ("padding" in inner or "gap" in inner):
+                    pad, gap = inner.pop("padding", pad), inner.pop("gap", gap)
+                shell = {"id": "shell", "type": "column", "children": [
+                    {"id": "tabs-row", "type": "row", "size": {"px": bar_px},
+                     "children": [tabs, json.loads(json.dumps(PILL))]},
+                    {"id": "body", "type": "row", "padding": pad, "gap": gap,
+                     "children": [work_col, json.loads(json.dumps(PANEL))]}]}
+                doc["children"] = [shell if ch is work_col else ch for ch in doc.get("children", [])]
+            cf = {"name": "main", "version": app_version()}
+            if fps.get("main"):
+                cf["base_fp"] = fps["main"]
+            doc["cloned_from"] = cf
+            json.dump(doc, open(name_path, "w"), indent=2)
+            created = True
+            print(f"  built {NAME}.json from the shipped main (created once — now yours)")
 elif os.path.exists(name_path):
     print(f"  {NAME}.json exists — kept as yours (refresh: delete it and re-run)")
 
@@ -241,11 +276,14 @@ if sel and sel != "main" and sel not in factory and not os.path.exists(os.path.j
 
 # personal layouts: add-only dock + pill. Skipped: herdr's own files, and
 # clones of layouts we do not fit (win98 and friends carry their own look).
+WIRE = {"tabs": "my-tabs", "sheet-tabs": "provider-menu-tabs"}
 def walk(n):
+    # per-block wiring (D5): each generation's stock bar becomes its own fork;
+    # a layout's shape, structure and lineage are never touched.
     if isinstance(n, dict):
         c = n.get("content")
-        if isinstance(c, dict) and c.get("mod") == "tabs":
-            c["mod"] = "my-tabs"
+        if isinstance(c, dict) and c.get("mod") in WIRE:
+            c["mod"] = WIRE[c["mod"]]
         for ch in n.get("children", []):
             walk(ch)
     elif isinstance(n, list):
@@ -268,8 +306,8 @@ def wrap_tabs(n):
             for i, ch in enumerate(kids):
                 c = ch.get("content") if isinstance(ch, dict) else None
                 if (isinstance(ch, dict) and ch.get("type") == "block"
-                        and isinstance(c, dict) and c.get("mod") == "my-tabs"):
-                    size = ch.get("size") or {"px": 42}
+                        and isinstance(c, dict) and c.get("mod") in ("my-tabs", "provider-menu-tabs")):
+                    size = ch.get("size") or {"px": 42 if c.get("mod") == "my-tabs" else 46}
                     tabs = dict(ch)
                     tabs["size"] = {"weight": 1}
                     kids[i] = {"id": "tabs-row", "type": "row", "size": size,

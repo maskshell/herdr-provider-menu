@@ -39,6 +39,43 @@ const ok = (name) => console.log("ok " + ++n + " - " + name);
 const A = HOMES.A, B = HOMES.B, L = HOMES[""];
 ok("twin: providers.js byte-identical across both packages");
 
+// --- fork pins (sheet-compat T1): the tab-bar forks against their factory bases.
+// The factory bases live in the sibling herdr-app checkout; when it is absent the
+// pins degrade to a printed note — never a silent green (gate discipline).
+{
+  const UP = ROOT + "/../../../herdr-app/defaults/mods";
+  const forkLine = (file) => String(fs.readFileSync(file)).split("\n").find(l => l.includes('button("tab-new"'));
+  const myTabs = ROOT + "/../../agent-menu/mods/my-tabs/main.js";
+  const pmt = ROOT + "/../../agent-menu/mods/provider-menu-tabs/main.js";
+  const modJson = JSON.parse(fs.readFileSync(ROOT + "/../../agent-menu/mods/provider-menu-tabs/mod.json"));
+  assert.deepEqual(modJson, { place: "none", title: "Sheet tabs" }, "provider-menu-tabs mod.json matches the factory's");
+  if (fs.existsSync(UP + "/sheet-tabs/main.js")) {
+    const a = String(fs.readFileSync(UP + "/sheet-tabs/main.js")).split("\n").find(l => l.includes('button("tab-new"'));
+    const b = forkLine(pmt);
+    const diff = String(fs.readFileSync(UP + "/sheet-tabs/main.js")).split("\n")
+      .filter((l, i) => l !== String(fs.readFileSync(pmt)).split("\n")[i]).length;
+    assert.equal(diff, 1, `provider-menu-tabs vs factory sheet-tabs: exactly one differing line (got ${diff})`);
+    assert(a.includes('"new-menu"') && b.includes('"agent-menu"'), "the differing line is the tab-new overlay target");
+    const strip = l => l.replace(/new-menu|agent-menu/, "MENU").trim();
+    assert.equal(strip(a), strip(b), "the differing line differs only in the overlay target (rest of line equal)");
+    ok("fork pin: provider-menu-tabs is the factory sheet-tabs with only the overlay target swapped");
+  } else {
+    console.log("# skip: sibling herdr-app checkout not found — provider-menu-tabs diff pin not runnable here");
+  }
+  const base = fs.existsSync(UP + "/tabs/main.js")
+    ? String(fs.readFileSync(UP + "/tabs/main.js")).split("\n").find(l => l.includes('button("tab-new"'))
+    : null;
+  const mine = forkLine(myTabs);
+  assert(mine.includes('"agent-menu"'), "my-tabs tab-new opens agent-menu");
+  if (base) {
+    const strip = l => l.replace(/new-menu|agent-menu/, "MENU").trim();
+    assert.equal(strip(base), strip(mine), "my-tabs tab-new line differs from the factory's only in the overlay target");
+    ok("fork pin: frozen my-tabs differs from factory tabs only in the overlay target (anchor-wise)");
+  } else {
+    console.log("# skip: sibling herdr-app checkout not found — my-tabs anchor pin partially checked");
+  }
+}
+
 fs.rmSync(`${ROOT}/homeA`, { recursive: true, force: true });
 fs.rmSync(`${ROOT}/homeB`, { recursive: true, force: true });
 fs.rmSync(`${ROOT}/homeLocal`, { recursive: true, force: true });
@@ -1134,4 +1171,147 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   herdr.setShared("provider-menu.hooks", {});
   assert.equal(await prov.launchAudit(hooked, "A", "A", "claude"), null, "same machine: null (no line to render)");
   ok("launchAudit: policy-aware per-provider audit, null on same machine");
+}
+
+// --- installer (sheet-compat T2): p1-install.sh against both factory shapes ---
+{
+  const { spawnSync } = await import("node:child_process");
+  const REPO = ROOT + "/../..";
+  const FACTORY = {
+    sheet: { id: "root", type: "row", children: [
+      { id: "sidebar", type: "column", children: [
+        { id: "sidebar-top", type: "block", size: { px: 46 }, content: { mod: "sheet-side" } },
+        { id: "spaces", type: "block", size: { weight: 1 }, content: { mod: "sheet-side" } },
+        { id: "sidebar-footer", type: "block", size: { px: 32 }, content: { mod: "sheet-side" } } ] },
+      { id: "work", type: "column", children: [
+        { id: "tabs", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
+        { id: "work-body", type: "row", children: [
+          { id: "sheet", type: "row", children: [
+            { id: "main", type: "block" },
+            { id: "panel", type: "column", children: [
+              { id: "panel-body", type: "stack", children: [ { id: "files", type: "block", content: { mod: "files" } } ] } ] } ] } ] } ] } ] },
+    tabs: { id: "root", type: "row", children: [
+      { id: "work", type: "column", children: [
+        { id: "tabs", type: "block", size: { px: 42 }, content: { mod: "tabs" } },
+        { id: "inner", type: "row", padding: 10, gap: 6, children: [ { id: "main", type: "block" } ] } ] } ] },
+  };
+  const seedHome = (name, factory) => {
+    const home = ROOT + "/homeInst-" + name;
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.mkdirSync(home + "/layouts", { recursive: true });
+    fs.writeFileSync(home + "/layouts/main.json", JSON.stringify(factory));
+    fs.writeFileSync(home + "/installed.json", JSON.stringify({ "layout:main": { json: "fp-" + name, json_ordered: "x" } }));
+    fs.writeFileSync(home + "/shared.json", JSON.stringify({ layout: "main" }));
+    fs.writeFileSync(home + "/keys.json", JSON.stringify({}));
+    return home;
+  };
+  const install = (home) => spawnSync("sh", [REPO + "/scripts/p1-install.sh"], {
+    env: { ...process.env, HERDR_APP_HOME: home, USER: "rigger" }, encoding: "utf8" });
+
+  // sheet shape: the bar wraps in place, the panel docks at the root (T3 spike decision)
+  const homeS = seedHome("sheet", FACTORY.sheet);
+  const runS = install(homeS);
+  assert.equal(runS.status, 0, "installer exits 0 on a sheet factory: " + ((runS.stderr || "") + (runS.stdout || "")).slice(-200));
+  const cloneS = JSON.parse(fs.readFileSync(homeS + "/layouts/main-rigger.json"));
+  const work = cloneS.children.find(c => c.id === "work");
+  const row = work.children[0];
+  assert.equal(row.id, "tabs-row");
+  assert.equal(row.size.px, 46);
+  assert.equal(row.children[0].content.mod, "provider-menu-tabs");
+  assert.deepEqual(row.children[0].size, { weight: 1 });
+  assert.equal(row.children[1].content.props.role, "toggle");
+  assert.equal(work.children[1].id, "work-body", "work-body untouched after the bar");
+  assert.equal(cloneS.children.length, 3, "panel docked as a third root column");
+  assert.equal(cloneS.children[2].content.mod, "provider-menu");
+  assert.equal(cloneS.cloned_from.name, "main");
+  assert.equal(cloneS.cloned_from.base_fp, "fp-sheet");
+  assert(fs.existsSync(homeS + "/mods/provider-menu-tabs/main.js"), "sheet fork copied");
+  assert(fs.existsSync(homeS + "/mods/my-tabs/main.js"), "tabs fork copied too — both install unconditionally");
+  ok("installer (sheet factory): in-place bar wrap, root dock, lineage stamped, both forks carried");
+
+  // tabs shape: the v0.6 behavior unchanged
+  const homeT = seedHome("tabs", FACTORY.tabs);
+  const runT = install(homeT);
+  assert.equal(runT.status, 0, "installer exits 0 on a tabs factory");
+  const cloneT = JSON.parse(fs.readFileSync(homeT + "/layouts/main-rigger.json"));
+  const shell = cloneT.children.find(c => c.id === "shell");
+  assert(shell, "tabs factory clone keeps the shell wrapper");
+  assert.equal(shell.children[0].children[0].content.mod, "my-tabs");
+  assert.equal(shell.children[1].children[1].content.mod, "provider-menu");
+  assert.equal(shell.children[1].padding, 10, "the inner row's padding is carried onto the body");
+  assert.equal(shell.children[1].gap, 6, "the inner row's gap is carried onto the body");
+  assert.equal(cloneT.cloned_from.base_fp, "fp-tabs");
+  ok("installer (tabs factory): v0.6 shell-wrap behavior unchanged, padding/gap carried");
+
+  // hand-made sheet-shape personal layout: walked per-block (D5) — the stock
+  // sheet bar becomes provider-menu-tabs, panel docks, pill wraps
+  fs.writeFileSync(homeS + "/layouts/side.json", JSON.stringify({ id: "root", type: "row", children: [
+    { id: "bar", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
+    { id: "m", type: "block" } ] }));
+  // hand-made plain-tabs personal layout: walked per-block (D5) — stock tabs becomes my-tabs
+  fs.writeFileSync(homeT + "/layouts/plain.json", JSON.stringify({ id: "root", type: "row", children: [
+    { id: "bar", type: "block", size: { px: 42 }, content: { mod: "tabs" } },
+    { id: "m", type: "block" } ] }));
+
+  // wire the hand-made layouts (re-run walks every personal layout)
+  const runW = install(homeS);
+  assert.equal(runW.status, 0, "sheet re-run exits 0");
+  const side = JSON.parse(fs.readFileSync(homeS + "/layouts/side.json"));
+  assert.equal(side.children[0].id, "tabs-row", "the walked sheet fork is pill-wrapped in place");
+  assert.equal(side.children[0].children[0].content.mod, "provider-menu-tabs", "sheet bar walked to the sheet fork");
+  assert.equal(side.children[0].children[1].content.props.role, "toggle");
+  assert.equal(side.children[1].id, "m", "the layout's own blocks stay put");
+  assert.equal(side.children[2].content.mod, "provider-menu", "panel docked into the hand-made sheet layout");
+  const runW2 = install(homeT);
+  assert.equal(runW2.status, 0, "tabs re-run exits 0");
+  const plain = JSON.parse(fs.readFileSync(homeT + "/layouts/plain.json"));
+  assert.equal(plain.children[0].id, "tabs-row", "plain tabs bar pill-wrapped");
+  assert.equal(plain.children[0].children[0].content.mod, "my-tabs", "plain tabs bar walked to the tabs fork (D5, existing mechanic)");
+  ok("installer (walk): per-block wiring on hand-made layouts of both generations");
+
+  // drift detail: bump the factory fp and add a mod — the fold must name the gain,
+  // the guidance sentences must print, and the clone file must stay byte-identical
+  const cloneBytesBefore = fs.readFileSync(homeS + "/layouts/main-rigger.json");
+  fs.writeFileSync(homeS + "/installed.json", JSON.stringify({ "layout:main": { json: "fp-changed", json_ordered: "x" } }));
+  const grown = JSON.parse(fs.readFileSync(homeS + "/layouts/main.json"));
+  grown.children[1].children[1].children[0].children.push({ id: "toast", type: "block", content: { mod: "toast" } });
+  fs.writeFileSync(homeS + "/layouts/main.json", JSON.stringify(grown));
+  const runS2 = install(homeS);
+  assert.equal(runS2.status, 0, "drift re-run exits 0");
+  assert(/factory gained: toast/.test(runS2.stdout), "fp mismatch names the gained mod via the fold");
+  assert(/changed since your clone was built/.test(runS2.stdout), "drift sentence present");
+  assert(/yours keeps working/.test(runS2.stdout), "guidance sentence one: keeps working");
+  assert(/to adopt the new factory shape: delete .* and run this script again/.test(runS2.stdout), "guidance sentence two: the re-base path");
+  assert(fs.readFileSync(homeS + "/layouts/main-rigger.json").equals(cloneBytesBefore), "the clone file is byte-identical after a drift re-run — no shape conversion, ever");
+  ok("installer (drift): fold names the gain, guidance sentences print, clone untouched");
+
+  // unreadable factory main: the honest downgrade (§7/§5 sensor contract) —
+  // the sentence prints, no clone is created, and the walk still wires the
+  // personal layouts (old shape assumed)
+  const seedBare = (name, mainContent) => {
+    const home = ROOT + "/homeInst-" + name;
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.mkdirSync(home + "/layouts", { recursive: true });
+    if (mainContent !== null) fs.writeFileSync(home + "/layouts/main.json", mainContent);
+    fs.writeFileSync(home + "/shared.json", JSON.stringify({ layout: "main" }));
+    fs.writeFileSync(home + "/keys.json", JSON.stringify({}));
+    fs.writeFileSync(home + "/layouts/plain.json", JSON.stringify({ id: "root", type: "row", children: [
+      { id: "bar", type: "block", size: { px: 42 }, content: { mod: "tabs" } },
+      { id: "m", type: "block" } ] }));
+    return home;
+  };
+  for (const [name, content] of [["nomain", null], ["badmain", "{ not json"]]) {
+    const homeX = seedBare(name, content);
+    const runX = install(homeX);
+    assert.equal(runX.status, 0, `installer exits 0 without a readable factory main (${name}): ` + ((runX.stderr || "") + (runX.stdout || "")).slice(-200));
+    assert(/cannot read the shipped main; assuming the pre-0\.1\.20 shape/.test(runX.stdout), "the honest downgrade sentence prints");
+    assert(!fs.existsSync(homeX + "/layouts/main-rigger.json"), "no clone is created from an unreadable factory main");
+    const walked = JSON.parse(fs.readFileSync(homeX + "/layouts/plain.json"));
+    assert.equal(walked.children[0].children[0].content.mod, "my-tabs", "the personal layout is still walked (old shape assumed)");
+    fs.rmSync(homeX, { recursive: true, force: true });
+  }
+  ok("installer (unreadable factory main): honest sentence, no clone, walk still runs — missing and invalid both");
+
+  fs.rmSync(homeS, { recursive: true, force: true });
+  fs.rmSync(homeT, { recursive: true, force: true });
 }
