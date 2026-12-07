@@ -526,18 +526,16 @@ export default class ProviderMenu extends View {
         .when(!on, el => el.bg(t.dim)));
   }
 
-  /// The carry row (T11 + hooks policy): the mcp pill toggles the MCP carry,
-  /// "only mine" narrows to the strict form, the hooks pill toggles whether
-  /// the card's own hooks ride a cross-machine launch (default OFF — the
-  /// card's hooks point at the source machine's files). Same-machine
-  /// launches never carry either. "?" opens the long-form help (no tooltips
-  /// in the SDK; the dialog is the established surface).
+  /// The mcp carry row: the pill toggles the MCP carry, "only mine" narrows
+  /// to the strict form. Same-machine launches never carry. "?" opens the
+  /// long-form Carry-over help (no tooltips in the SDK; the dialog is the
+  /// established surface) — it also names the hooks switch, which has its
+  /// own row below (same geometry as this row and the rc profile row).
   mcpRow() {
     const t = theme();
     const machine = spaces().find(s => s.active)?.machine ?? "";
     const on = Boolean((shared(MCP) ?? {})[machine]);
     const only = Boolean((shared(MCPONLY) ?? {})[machine]);
-    const hooksOn = Boolean((shared(HOOKS) ?? {})[machine]);
     return h_flex().id("mcp").h(26).px(6).gap(8).items_center().rounded(6)
       .hover(s => s.bg(t.raised))
       .child(div().text_size(10.5).text_color(on ? t.foreground : t.dim).child("mcp"))
@@ -549,14 +547,35 @@ export default class ProviderMenu extends View {
           .when(!only, s => s.border_1().border_color(t.input))
           .when(only, s => s.child(div().text_size(9.5).text_color(t.surface).child("✓"))))
         .child(div().text_size(10.5).text_color(only ? t.foreground : t.dim).child("only mine"))))
-      .child(div().text_size(10.5).text_color(hooksOn ? t.foreground : t.dim).child("hooks"))
-      .child(this.carryTrack("hooks-track", hooksOn, cx => { const all = shared(HOOKS) ?? {}; all[machine] = !all[machine]; setShared(HOOKS, all); cx.notify(); }))
       .child(div().flex_1())
       .child(h_flex().id("mcp-help").h(18).px(6).items_center().rounded(6).cursor_pointer()
         .hover(s => s.bg(t.selected))
         .on_click(() => openOverlay({ mod: "provider-menu", kind: "dialog", width: 520, height: 440, props: { mode: "mcp" } }))
         .child(div().text_size(10).text_color(t.dim).child("?")))
       .child(this.carryTrack("mcp-track", on, cx => { const all = shared(MCP) ?? {}; all[machine] = !all[machine]; setShared(MCP, all); cx.notify(); }));
+  }
+
+  /// The hooks carry row: whether the card's own hooks ride a cross-machine
+  /// launch (default OFF — the card's hooks point at the source machine's
+  /// files). Same-machine launches never strip. Same geometry as the rc
+  /// profile row: label, spacer, switch at the far right, the whole row the
+  /// hit target. The mcp row's "?" above opens the Carry-over help naming
+  /// this switch.
+  hooksRow() {
+    const t = theme();
+    const machine = spaces().find(s => s.active)?.machine ?? "";
+    const on = Boolean((shared(HOOKS) ?? {})[machine]);
+    return h_flex().id("hooks").h(26).px(6).gap(8).items_center().rounded(6)
+      .hover(s => s.bg(t.raised)).cursor_pointer()
+      .on_click((_e, cx) => { const all = shared(HOOKS) ?? {}; all[machine] = !all[machine]; setShared(HOOKS, all); cx.notify(); })
+      .child(div().text_size(10.5).text_color(on ? t.foreground : t.dim).child("hooks"))
+      .child(div().flex_1())
+      .child(h_flex().id("hooks-track").w(26).h(15).rounded(7).items_center().px(1)
+        .when(on, el => el.bg(t.accent).justify_end())
+        .when(!on, el => el.border_1().border_color(t.input))
+        .child(div().w(11).h(11).rounded(5)
+          .when(on, el => el.bg(t.surface))
+          .when(!on, el => el.bg(t.dim))));
   }
 
   /// The "?" help for the carry row: what carries, what stays, what "only
@@ -1303,6 +1322,7 @@ export default class ProviderMenu extends View {
       .child(this.argsRow())
       .child(this.rcRow())
       .child(this.mcpRow())
+      .child(this.hooksRow())
       .child(this.foldRow())
       .when(!unix, el => el.child(div().flex_1().px(6).py(8).text_color(t.dim)
         .child("Windows lands in Phase 2 (test T3).")))

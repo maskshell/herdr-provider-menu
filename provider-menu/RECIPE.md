@@ -11,7 +11,8 @@ Top to bottom on `t.surface`, 12.5px base text:
 - Header: bold "Providers", dim "cc-switch", a bordered refresh chip labeled with the machine the shown lists came from ("this machine" or a machine name, truncated with … past 12 chars), and a ✕ that hides the panel.
 - `args` row: the extra launch arguments recorded for this machine ("none" until set) and an "Edit ›" chip.
 - `rc profile` row with a 26×15 switch pill — off by default (bordered track, knob left), on = accent track, knob right.
-- `mcp` row with the same pill, an `only mine` checkbox when on (a real checkbox: box + ✓ + clickable label), a `hooks` pill (off by default), and a `?` that opens the carry-over help.
+- `mcp` row with the same pill, an `only mine` checkbox when on (a real checkbox: box + ✓ + clickable label), and a `?` that opens the carry-over help.
+- `hooks` row, same geometry as the rc profile row (label, spacer, the 26×15 switch pill at the far right, the whole row clickable): off by default.
 - `sections` row: "Fold all" and "Expand all" chips.
 - One section per agent: a 20px header (12px icon, bold title, card count, ▾/▸) over 30px cards indented to align with the title — name, and a 10px "current" tag on cc-switch's current card. Cards the launcher cannot rebuild per-launch (official OAuth, routed contracts, keyless codex cards) render dim with a "cc-switch" tag.
 - The sections scroll; the fold state and every setting persist across restarts.
