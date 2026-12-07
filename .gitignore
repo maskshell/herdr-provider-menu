@@ -21,3 +21,4 @@ __pycache__/
 
 # pd chain state is local bookkeeping like loop-state
 .claude/parallel-dev/plan-queue-state.json
+/gpui-kit.d.ts
