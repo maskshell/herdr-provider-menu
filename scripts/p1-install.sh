@@ -87,6 +87,34 @@ def lineage(path):
     except Exception:
         return "?"
 
+# the app's own factory registry (installed.json, refreshed on every Herdr
+# start): which layout names the current Herdr ships and each one's content
+# fingerprint. Reading it instead of hardcoding names is what makes a
+# factory rename visible here at all.
+def installed_fps():
+    try:
+        rec = json.load(open(os.path.join(d, "..", "installed.json")))
+        return {k[len("layout:"):]: (v or {}).get("json") for k, v in rec.items()
+                if k.startswith("layout:") and isinstance(v, dict)}
+    except Exception:
+        return {}
+
+# content.mod names of a layout, with the clone's deliberate my-tabs
+# substitution folded back to tabs so factory-vs-clone diffs stay honest.
+def modset(n, acc):
+    if isinstance(n, dict):
+        c = n.get("content")
+        if isinstance(c, dict) and isinstance(c.get("mod"), str):
+            acc.add("tabs" if c["mod"] == "my-tabs" else c["mod"])
+        for ch in n.get("children", []):
+            modset(ch, acc)
+    elif isinstance(n, list):
+        for ch in n:
+            modset(ch, acc)
+
+fps = installed_fps()
+created = False
+
 # migrate the legacy name once
 legacy_path = os.path.join(d, LEGACY + ".json")
 name_path = os.path.join(d, NAME + ".json")
@@ -146,11 +174,70 @@ if cur == "main" and not os.path.exists(name_path):
             {"id": "body", "type": "row", "padding": pad, "gap": gap,
              "children": [work_col, json.loads(json.dumps(PANEL))]}]}
         doc["children"] = [shell if ch is work_col else ch for ch in doc.get("children", [])]
-        doc["cloned_from"] = {"name": "main", "version": app_version()}
+        cf = {"name": "main", "version": app_version()}
+        if fps.get("main"):
+            cf["base_fp"] = fps["main"]
+        doc["cloned_from"] = cf
         json.dump(doc, open(name_path, "w"), indent=2)
+        created = True
         print(f"  built {NAME}.json from the shipped main (created once — now yours)")
 elif os.path.exists(name_path):
     print(f"  {NAME}.json exists — kept as yours (refresh: delete it and re-run)")
+
+# factory-drift check: the clone records where it came from (name, version,
+# the shipped fingerprint at build time). Re-resolve that against what the
+# current Herdr ships and say what moved — a factory rename, real content
+# drift, or a layout selection pointing nowhere. Detection and wording only;
+# the clone stays the person's either way, and a fresh baseline is skipped.
+factory = fps if fps else dict.fromkeys(SHIPPED)   # no registry yet: the known set
+if os.path.exists(name_path) and not created:
+    try:
+        cf = json.load(open(name_path)).get("cloned_from") or {}
+    except Exception:
+        cf = {}
+    fname = cf.get("name")
+    if not fname:
+        pass   # no lineage marker: not our clone, not ours to judge
+    elif fname != "main":
+        print(f"  ! {NAME}.json descends from the factory layout {fname!r}, not main — left as yours")
+    elif fname not in factory:
+        print(f"  ! the factory layout your clone came from ({fname!r}) is not shipped by this Herdr any more (ships: {', '.join(sorted(factory)) or 'none'})")
+        print(f"    yours keeps working; to re-base on the new factory main: delete {name_path} and run this script again")
+    else:
+        base, now_fp = cf.get("base_fp"), fps.get("main")
+        if base and now_fp and base != now_fp:
+            gained = set()
+            try:
+                fm, cm = set(), set()
+                modset(json.load(open(os.path.join(d, "main.json"))), fm)
+                modset(json.load(open(name_path)), cm)
+                gained = fm - cm
+            except Exception:
+                pass
+            detail = "factory gained: " + ", ".join(sorted(gained)) if gained else "internal changes only"
+            print(f"  ! the factory main changed since your clone was built (clone from v{cf.get('version') or '?'}; {detail})")
+            print(f"    yours keeps working; to adopt the new factory shape: delete {name_path} and run this script again")
+        elif not base:
+            gained = set()
+            try:
+                fm, cm = set(), set()
+                modset(json.load(open(os.path.join(d, "main.json"))), fm)
+                modset(json.load(open(name_path)), cm)
+                gained = fm - cm
+            except Exception:
+                pass
+            extra = f"; factory gained: {', '.join(sorted(gained))}" if gained else ""
+            print(f"  {NAME}.json was built before change tracking (clone from v{cf.get('version') or '?'}{extra})")
+            print("    delete it and run this script again to re-base — drift checks start from the rebuild")
+        else:
+            print(f"  {NAME}.json matches its factory base — no drift")
+
+# the selection pointer must resolve to a shipped layout or a real file;
+# after a factory rename it can silently point at nothing.
+sel = shared().get("layout")
+if sel and sel != "main" and sel not in factory and not os.path.exists(os.path.join(d, sel + ".json")):
+    print(f"  ! Herdr's layout selection points at {sel!r}, which resolves to nothing (renamed or removed?)")
+    print("    pick one: herdr-app do layout.switch '{\"name\": \"main\"}' — or another layout under layouts/")
 
 # personal layouts: add-only dock + pill. Skipped: herdr's own files, and
 # clones of layouts we do not fit (win98 and friends carry their own look).

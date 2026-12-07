@@ -52,7 +52,7 @@ sh scripts/p1-install.sh    # 装入 mod、生成以你命名的 main 克隆、�
 
 Codex 供应商也能在 live `config.toml` 带有 cc-switch 目录指针(`model_catalog_json`)的机器上启动：启动器为该供应商钉死的模型现场合成单模型目录，在终端拉起前写入 `$TMPDIR`，以 `-c model_catalog_json` 指向它。探针成功时，官方模型名镜像启动目标机自己的 `codex debug models --bundled` 条目并施加 cc-switch 对第三方端点的改写；其余情形——未知的名字或探针失败——用一份中性模板条目，发生了什么面板会说明。所示列表来源机的 current 供应商、且启动落在同一台机器时，完全跳过 live 检查——与 cc-switch 自己的启动终端同等待遇。该同机直启之外，仍然拒绝——不限于：选中了 cc-switch profile 的供应商、带 `model_auto_compact_token_limit` 覆盖的，以及(仅跨机)自带目录指针的供应商——该路径在目标机会悬空。(已在沙箱对真 codex 0.172.0 验证；真机轮次在后。)
 
-`p1-install.sh` 把它与菜单一并安装，在每个个人布局里停靠一个 `provider-menu-panel` 块，并从 Herdr 自带的出厂 `main` 克隆一份以你命名的布局(`main-<用户名>`；满宽 tab 栏带重开钮，面板与「终端+状态栏」整组平行)。仓库不带布局文件，也不需要手动拷贝任何 JSON。同一个开合命令也绑在键位上(`alt-p`；macOS 为 `cmd-shift-b`)，绑进面板停靠的每个布局；Herdr 对键位文件是活重载。只想要菜单？从布局里删掉该块，或用键位或 `layout.toggle {id: "provider-menu-panel"}` 隐藏。
+`p1-install.sh` 把它与菜单一并安装，在每个个人布局里停靠一个 `provider-menu-panel` 块，并从 Herdr 自带的出厂 `main` 克隆一份以你命名的布局(`main-<用户名>`；满宽 tab 栏带重开钮，面板与「终端+状态栏」整组平行)。每次运行还会把克隆记录的出身对当前 Herdr 自带的出厂布局复查一遍——出厂改名或出厂 main 实质变化都会点名并给出处理命令；克隆无论如何都归你。仓库不带布局文件，也不需要手动拷贝任何 JSON。同一个开合命令也绑在键位上(`alt-p`；macOS 为 `cmd-shift-b`)，绑进面板停靠的每个布局；Herdr 对键位文件是活重载。只想要菜单？从布局里删掉该块，或用键位或 `layout.toggle {id: "provider-menu-panel"}` 隐藏。
 
 rc 模式把启动改为经 `bash -[l]ic` 执行的命令串：profile 先运行，alias 与 function 都会生效。普通启动不经 shell 解析，alias 从不展开。参数与动态环境变量因此可以放进 profile，而不必依赖本 mod。例如，两种写法都可以：
 
