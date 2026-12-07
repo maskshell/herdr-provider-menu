@@ -1,0 +1,49 @@
+{
+  "verdict": "findings",
+  "blockers": 0,
+  "outcome_axis_respected": true,
+  "round1_fix_verification": {
+    "novel-1": "VERIFIED FIXED: doc D4 now states the re-base flow is the only path and no in-place tabs→menu-tabs conversion exists; D5 is a per-block map (tabs→my-tabs, sheet-tabs→menu-tabs) independent of machine shape; §5 states per-block validity and denies the old-layout-references-menu-tabs state; D1 installs both forks unconditionally with the sensor gating only the create path. The trio now describes one implementable walk — one narrow residual cell reported as novel-5.",
+    "novel-2": "VERIFIED FIXED: D4's unverified rendering assertion is deleted, replaced by the honest 未核 note consistent with D2(b) and §2; T4's DoD now asserts both printed sentences AND byte-unchanged layout files (satisfiable: the pinned old-clone fixture references my-tabs, which the walk never touches).",
+    "novel-3": "VERIFIED FIXED: exact-one-line diff pin scoped to menu-tabs vs factory sheet-tabs in §5, §9 row 4, and T1; my-tabs pinned anchor-wise (tab-new line differs only in overlay target); §1 corrected to '一行语义 diff … 另有两行出处头注释'. Verified against the repo: my-tabs/main.js:1-2 header + line 152 agent-menu is a 3-line total diff, exactly as §5 now describes.",
+    "novel-4": "VERIFIED FIXED IN DOC: §12 carries the coverage disclosure. The newly claimed release-tree check itself is not verifiable from my seat — reported as novel-7 (note).",
+    "plan-model": "PARTIALLY SYNCED: T1–T6 scopes, dependencies, and complexities match §10; odp-rename resolve-now and odp-sheet-dock deferred match the doc. odp-old-shape-look status does NOT match — reported as novel-6."
+  },
+  "findings": [
+    {
+      "id": "novel-5",
+      "severity": "warning",
+      "section": "§4/D4 vs §4/D5 (also §10/T4's printed sentence)",
+      "claim": "D4's blanket re-run promise ('don't modify any old layout') conflicts with D5's per-block walk for the narrow cell of a hand-made old-shape personal layout that still references plain `tabs`: the verified installer behavior rewrites it on every run, silently switching its + button from the factory new-menu to agent-menu, which also makes the printed sentence false for that layout.",
+      "evidence": "§4/D4: '安装器重跑时不自作主张改任何老布局：打印两句——「your old-shape layouts keep working as they are」…'. §4/D5: '接线替换表按块自身的 mod 名查：tabs → my-tabs、sheet-tabs → menu-tabs'. Upstream confirms the walk applies to every personal layout on every run: /home/solosus/dev/ws-ai/herdr-provider-menu/scripts/p1-install.sh lines 244-253 (walk() rewrites content.mod 'tabs'→'my-tabs') and 295-317 (loop walks every non-shipped personal layout regardless of lineage and re-dumps it). Not a blocker: the pinned T4 scenario (old clone references my-tabs) is untouched and its byte-unchanged assertion is satisfiable; the conflict bites only hand-made plain-tabs layouts.",
+      "suggestion": "Scope D4's promise to the shape conversion (e.g. 'the fork-wiring walk of §1 still applies; what never happens is a shape conversion'), or exempt plain-tabs layouts from walk on re-run, and have T4's rig fixture distinguish clone from hand-made layouts."
+    },
+    {
+      "id": "novel-6",
+      "severity": "warning",
+      "section": "plan-model open_decision_points[odp-old-shape-look] vs doc §11",
+      "claim": "Plan-model/doc ODP status drift: the doc records the decision as made; the plan-model still lists the ODP as deferred. The claimed round-2 sync ('odp-old-shape-look resolved') is not reflected in the status field.",
+      "evidence": "Doc §11: 'odp-old-shape-look … 已决随 D4：不动；换新观感唯一路径 = re-base 重跑', and §11's footer lists 升级路径（D4）among the 已决. Plan-model: {\"id\":\"odp-old-shape-look\",\"status\":\"deferred\",\"resolution\":\"沿 D4 默认不动；用户另立轮才变\"}. The same file marks odp-gpui-base-backcompat 'deferred' where the doc also says 'deferred', showing the vocabulary distinction is deliberate and this one is mislabeled. Substance is aligned in both, hence warning not blocker.",
+      "suggestion": "Set odp-old-shape-look status to resolved in the plan-model (the decision is folded into D4/§5); deferred misstates an already-decided point as still open."
+    },
+    {
+      "id": "novel-7",
+      "severity": "note",
+      "section": "§12 覆盖披露",
+      "claim": "Coverage: I could not independently verify the new release-tree claim — all my checks ran against the herdr-app master working tree (a5b0c75); read-only file tools give no git plumbing access to the 4db83ff tree.",
+      "evidence": "§12: 'release 树核过的点是 mods 清单（4db83ff 的 defaults/mods 含 tabs 与 sheet-tabs 两代）与出厂 main.json 的 sheet 形态'. Every master-side anchor claim I checked holds (sheet-tabs/main.js:272, tabs/main.js:150, my-tabs fork shape, factory main.json structure, both mod.json files, sidebar.js import); the release-tree half of the disclosure is author-supplied and unchecked by this review.",
+      "suggestion": "None needed beyond keeping the disclosure; the §7 anchor-based pin already bounds release-vs-master drift."
+    }
+  ],
+  "round": 2,
+  "post_review_fixes": [
+    {
+      "id": "novel-5",
+      "fix": "D4 promise rescoped: shape conversion never happens; wiring walk (D5) is the installer's own mechanic and still applies to all personal layouts; T4 rig uses two fixtures (clone byte-unchanged, hand-made plain-tabs walked per D5 with honest printed sentences)"
+    },
+    {
+      "id": "novel-6",
+      "fix": "plan-model odp-old-shape-look status set to resolved and verified on disk (an earlier crashed sync had lost the write)"
+    }
+  ]
+}

@@ -1,0 +1,175 @@
+{
+  "plan_model_version": "v1",
+  "artifact_type": "arch-design",
+  "authority_chain": [
+    "docs/arch-sheet-compat.md"
+  ],
+  "conflict_rule": "on conflict, authority_chain[0] (this design) wins for the feature; repo-wide conventions defer to DESIGN.md",
+  "anchors": {
+    "positioning": {
+      "present": true,
+      "ref": "docs/arch-sheet-compat.md#1-定位positioning"
+    },
+    "what-it-does-not-do": {
+      "present": true,
+      "ref": "docs/arch-sheet-compat.md#2-不做什么what-it-does-not-do"
+    },
+    "layering": {
+      "present": true,
+      "ref": "docs/arch-sheet-compat.md#3-分层layering"
+    },
+    "key-decisions-rationale": {
+      "present": true,
+      "ref": "docs/arch-sheet-compat.md#4-关键决策与理由key-decisions-rationale"
+    },
+    "cross-boundary-contracts": {
+      "present": true,
+      "ref": "docs/arch-sheet-compat.md#5-跨边界契约cross-boundary-contracts"
+    },
+    "parallel-boundaries": {
+      "present": true,
+      "ref": "docs/arch-sheet-compat.md#6-并行边界parallel-boundaries"
+    },
+    "failure-modes": {
+      "present": true,
+      "ref": "docs/arch-sheet-compat.md#7-失败模式与降级failure-modes"
+    },
+    "version-strategy": {
+      "present": true,
+      "ref": "docs/arch-sheet-compat.md#8-版本策略version-strategy"
+    }
+  },
+  "anchors_meta": {
+    "source": "author-supplied"
+  },
+  "items": [
+    {
+      "item_id": "T1",
+      "seq": 1,
+      "title": "sheet 分叉 provider-menu-tabs",
+      "scope": "agent-menu/mods/provider-menu-tabs/：出厂 sheet-tabs 整文件夹克隆 + main.js tab-new 回调 openOverlay mod \"new-menu\"→\"agent-menu\" 一行 diff + mod.json {place:none,title:Sheet tabs}；rig pin：provider-menu-tabs 对出厂 sheet-tabs 恰一行 diff；my-tabs（冻结）按锚点语义 pin（tab-new 行仅 overlay 目标不同）",
+      "source_location": "docs/arch-sheet-compat.md §10 T1",
+      "dod_ref": "docs/arch-sheet-compat.md#10-工作包与完成判据iteration-视图dod_ref-由此表兑现",
+      "depends_on": [],
+      "complexity": "S",
+      "risk": "medium",
+      "constraints_profile": [],
+      "blueprint_subset": [],
+      "odp_status": [],
+      "parallel_group": "code"
+    },
+    {
+      "item_id": "T2",
+      "seq": 2,
+      "title": "传感器 + create 双形态",
+      "scope": "p1-install.sh 形态判定只裁决 create 路径（读 $CFG/layouts/main.json 含 sheet-tabs=新形态；读不到=老形态+诚实句）；两分叉无条件随包安装（place:none 惰性）；create 路径 sheet wrap（work 列 tabs 块原位换 tabs-row[provider-menu-tabs+PILL]，size 继承 px46）；老路径不动；cloned_from 照旧带 base_fp",
+      "source_location": "docs/arch-sheet-compat.md §10 T2",
+      "dod_ref": "docs/arch-sheet-compat.md#10-工作包与完成判据iteration-视图dod_ref-由此表兑现",
+      "depends_on": [
+        "T1"
+      ],
+      "complexity": "M",
+      "risk": "medium",
+      "constraints_profile": [],
+      "blueprint_subset": [],
+      "odp_status": [],
+      "parallel_group": "code"
+    },
+    {
+      "item_id": "T3",
+      "seq": 3,
+      "title": "walk 双形态 + dock spike",
+      "scope": "接线按块自身 mod 名映射（tabs→my-tabs、sheet-tabs→provider-menu-tabs），与机器形态无关；wrap/pill 按块形态；新形态面板 dock 位置 sandbox spike（根级第三列 vs sheet 行内），测得回填 §4/D3 与 §9；0.1.20 全链走查（克隆/接线/dock/+ 开弹窗）",
+      "source_location": "docs/arch-sheet-compat.md §10 T3",
+      "dod_ref": "docs/arch-sheet-compat.md#10-工作包与完成判据iteration-视图dod_ref-由此表兑现",
+      "depends_on": [
+        "T2"
+      ],
+      "complexity": "M",
+      "risk": "medium",
+      "constraints_profile": [],
+      "blueprint_subset": [],
+      "odp_status": [],
+      "parallel_group": "code"
+    },
+    {
+      "item_id": "T4",
+      "seq": 4,
+      "title": "升级路径如实化",
+      "scope": "重跑安装器在形态变更时的两句引导（never converts a layout's shape + re-base 指引；接线 walk 照常——D5 是接线机制本身）；RECIPE Watch out：老克隆不动/回退场景不支持/删除 provider-menu-tabs 的后果/re-base 是换新观感唯一路径；rig：两 fixture 分立——克隆断言字节不变，手造 plain-tabs 断言按 D5 接线且打印句如实",
+      "source_location": "docs/arch-sheet-compat.md §10 T4",
+      "dod_ref": "docs/arch-sheet-compat.md#10-工作包与完成判据iteration-视图dod_ref-由此表兑现",
+      "depends_on": [
+        "T3"
+      ],
+      "complexity": "S",
+      "risk": "medium",
+      "constraints_profile": [],
+      "blueprint_subset": [],
+      "odp_status": [],
+      "parallel_group": "code"
+    },
+    {
+      "item_id": "T5",
+      "seq": 5,
+      "title": "文档与预览",
+      "scope": "RECIPE×2（两代分叉如实描述+provider-menu-tabs 条目）、README×2（显示名句：出厂 main 在设置里显示为 Herdr）、DESIGN.md 新节+ADR 15；panel 预览按 0.1.20 形态重摄（Dark/2×/双文件/假身份）",
+      "source_location": "docs/arch-sheet-compat.md §10 T5",
+      "dod_ref": "docs/arch-sheet-compat.md#10-工作包与完成判据iteration-视图dod_ref-由此表兑现",
+      "depends_on": [
+        "T3"
+      ],
+      "complexity": "S",
+      "risk": "medium",
+      "constraints_profile": [],
+      "blueprint_subset": [],
+      "odp_status": [],
+      "parallel_group": "post-code"
+    },
+    {
+      "item_id": "T6",
+      "seq": 6,
+      "title": "全量验证",
+      "scope": "rig 全绿 + herdr-app check 双包显式查看 + sandbox 双形态走查（0.1.18 路径回归 + 0.1.20 全链）+ 真机轮标记待办（用户轮，沿 ADR 13 先例）",
+      "source_location": "docs/arch-sheet-compat.md §10 T6",
+      "dod_ref": "docs/arch-sheet-compat.md#10-工作包与完成判据iteration-视图dod_ref-由此表兑现",
+      "depends_on": [
+        "T4",
+        "T5"
+      ],
+      "complexity": "M",
+      "risk": "medium",
+      "constraints_profile": [],
+      "blueprint_subset": [],
+      "odp_status": [],
+      "parallel_group": "post-code"
+    }
+  ],
+  "open_decision_points": [
+    {
+      "id": "odp-rename",
+      "question": "分叉命名方案：推荐 D2 双 id（新增 provider-menu-tabs，my-tabs 冻结，零迁移）；备选单 id 迁移方案",
+      "status": "resolved",
+      "resolve_at": "plan-driven checkpoint（用户裁定）",
+      "resolution": "已裁（2026-12-07 用户 checkpoint）：双 id 方案采纳，新名 provider-menu-tabs（复数，对齐出厂命名族 tabs/sheet-tabs）；my-tabs 冻结零迁移；备选单 id 迁移案未采纳"
+    },
+    {
+      "id": "odp-sheet-dock",
+      "question": "新形态下面板 dock 位置",
+      "status": "deferred",
+      "resolution": "T3 sandbox spike（ADR #21 实验类）"
+    },
+    {
+      "id": "odp-old-shape-look",
+      "question": "老克隆在 0.1.20 的观感定位（陈旧但可用）",
+      "status": "resolved",
+      "resolution": "已决随 D4：不动（形态转换从不发生；接线 walk 照常）；换新观感唯一路径 = re-base 重跑"
+    },
+    {
+      "id": "odp-gpui-base-backcompat",
+      "question": "provider-menu-tabs 在 0.1.18 引擎的可加载性",
+      "status": "deferred",
+      "resolution": "回退是异常路径（D6 不支持，RECIPE 写明）"
+    }
+  ]
+}
