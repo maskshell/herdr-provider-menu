@@ -17,11 +17,17 @@ MODS="$CFG/mods"
 
 echo "app home: $CFG"
 
-# --- 1. copy the three mods (plain copy is the official install flow) -------
-for m in provider-menu/mods/provider-menu agent-menu/mods/agent-menu agent-menu/mods/my-tabs; do
+# --- 1. copy the four mods (plain copy is the official install flow) ---------
+# Both tab-bar forks always install (my-tabs = the tabs-era fork, frozen;
+# provider-menu-tabs = the sheet-tabs-era fork): they are place:none inert
+# unless a layout names them, so carrying both costs nothing and every
+# layout's reference resolves on every machine.
+for pair in "provider-menu/mods/provider-menu:herdr-provider-menu" "agent-menu/mods/agent-menu:herdr-provider-menu" "agent-menu/mods/my-tabs:herdr-provider-menu" "agent-menu/mods/provider-menu-tabs:agent-menu"; do
+  m=${pair%%:*}
+  mark=${pair##*:}
   name=${m##*/}
   if [ -d "$MODS/$name" ] && ! cmp -s "$ROOT/$m/main.js" "$MODS/$name/main.js"; then
-    if grep -q "herdr-provider-menu" "$MODS/$name/main.js" 2>/dev/null; then
+    if grep -q "$mark" "$MODS/$name/main.js" 2>/dev/null; then
       echo "  [$name] updating (was an earlier copy of ours)"
     else
       echo "  [$name] name taken by a mod that is not ours — rename it first:" >&2
@@ -34,6 +40,7 @@ for m in provider-menu/mods/provider-menu agent-menu/mods/agent-menu agent-menu/
 done
 grep -q "herdr-provider-menu" "$MODS/agent-menu/main.js" && echo "  agent-menu: ours ✓"
 grep -q 'mod: "agent-menu"' "$MODS/my-tabs/main.js" && echo "  my-tabs opens agent-menu ✓"
+grep -q 'mod: "agent-menu"' "$MODS/provider-menu-tabs/main.js" && echo "  provider-menu-tabs opens agent-menu ✓"
 grep -q 'id("provider-menu")' "$MODS/provider-menu/main.js" && echo "  provider-menu: ours ✓"
 
 # --- 2. layouts ---------------------------------------------------------------
@@ -105,7 +112,7 @@ def modset(n, acc):
     if isinstance(n, dict):
         c = n.get("content")
         if isinstance(c, dict) and isinstance(c.get("mod"), str):
-            acc.add("tabs" if c["mod"] == "my-tabs" else c["mod"])
+            acc.add({"my-tabs": "tabs", "provider-menu-tabs": "sheet-tabs"}.get(c["mod"], c["mod"]))
         for ch in n.get("children", []):
             modset(ch, acc)
     elif isinstance(n, list):
@@ -144,9 +151,8 @@ if cur == "main" and not os.path.exists(name_path):
     def locate(n, parent):
         if isinstance(n, dict):
             c = n.get("content")
-            if (isinstance(c, dict) and c.get("mod") == "tabs" and n.get("type") == "block"
-                    and "tabs" not in found):
-                found["tabs"] = (parent, n)
+            if (isinstance(c, dict) and c.get("mod") in ("tabs", "sheet-tabs") and n.get("type") == "block"):
+                found.setdefault(c["mod"], (parent, n))
                 return
             for ch in n.get("children", []):
                 locate(ch, n)
@@ -154,26 +160,48 @@ if cur == "main" and not os.path.exists(name_path):
             for ch in n:
                 locate(ch, parent)
     locate(doc, None)
-    if "tabs" not in found:
-        print("  ! shipped main.json has no tabs block — no clone created")
+    # the sheet shape wins if both ever appear (new factories ship only sheet-tabs,
+    # pre-0.1.20 factories only tabs)
+    pick = "sheet-tabs" if "sheet-tabs" in found else ("tabs" if "tabs" in found else None)
+    if pick is None:
+        print("  ! shipped main.json has no tabs or sheet-tabs block — no clone created")
     else:
-        work_col, tabs_node = found["tabs"]
-        bar_px = tabs_node.get("size", {}).get("px", 42)
-        work_col["children"] = [ch for ch in work_col.get("children", []) if ch is not tabs_node]
-        tabs = json.loads(json.dumps(tabs_node))
-        tabs["content"]["mod"] = "my-tabs"
-        tabs["size"] = {"weight": 1}
-        inner = next((ch for ch in work_col.get("children", [])
-                      if isinstance(ch, dict) and ch.get("type") == "row"), None)
-        pad, gap = 8, 8
-        if inner is not None and ("padding" in inner or "gap" in inner):
-            pad, gap = inner.pop("padding", pad), inner.pop("gap", gap)
-        shell = {"id": "shell", "type": "column", "children": [
-            {"id": "tabs-row", "type": "row", "size": {"px": bar_px},
-             "children": [tabs, json.loads(json.dumps(PILL))]},
-            {"id": "body", "type": "row", "padding": pad, "gap": gap,
-             "children": [work_col, json.loads(json.dumps(PANEL))]}]}
-        doc["children"] = [shell if ch is work_col else ch for ch in doc.get("children", [])]
+        work_col, tabs_node = found[pick]
+        if pick == "sheet-tabs":
+            # sheet shape: swap the bar block in place for a row carrying the
+            # provider-menu-tabs fork + the pill; the work column's other
+            # children (work-body and friends) are untouched.
+            bar_px = tabs_node.get("size", {}).get("px", 46)
+            fork = json.loads(json.dumps(tabs_node))
+            fork["content"]["mod"] = "provider-menu-tabs"
+            fork["size"] = {"weight": 1}
+            row = {"id": "tabs-row", "type": "row", "size": {"px": bar_px},
+                   "children": [fork, json.loads(json.dumps(PILL))]}
+            work_col["children"] = [row if ch is tabs_node else ch for ch in work_col.get("children", [])]
+            # provisional panel dock: a third root column, the same mechanism
+            # the personal-layout walk uses. T3's sandbox spike may move it
+            # into the sheet row next to the factory's own panel column.
+            if isinstance(doc.get("children"), list) and not any(
+                    isinstance(ch, dict) and isinstance(ch.get("content"), dict) and ch["content"].get("mod") == "provider-menu"
+                    for ch in doc["children"]):
+                doc["children"].append(json.loads(json.dumps(PANEL)))
+        else:
+            bar_px = tabs_node.get("size", {}).get("px", 42)
+            work_col["children"] = [ch for ch in work_col.get("children", []) if ch is not tabs_node]
+            tabs = json.loads(json.dumps(tabs_node))
+            tabs["content"]["mod"] = "my-tabs"
+            tabs["size"] = {"weight": 1}
+            inner = next((ch for ch in work_col.get("children", [])
+                          if isinstance(ch, dict) and ch.get("type") == "row"), None)
+            pad, gap = 8, 8
+            if inner is not None and ("padding" in inner or "gap" in inner):
+                pad, gap = inner.pop("padding", pad), inner.pop("gap", gap)
+            shell = {"id": "shell", "type": "column", "children": [
+                {"id": "tabs-row", "type": "row", "size": {"px": bar_px},
+                 "children": [tabs, json.loads(json.dumps(PILL))]},
+                {"id": "body", "type": "row", "padding": pad, "gap": gap,
+                 "children": [work_col, json.loads(json.dumps(PANEL))]}]}
+            doc["children"] = [shell if ch is work_col else ch for ch in doc.get("children", [])]
         cf = {"name": "main", "version": app_version()}
         if fps.get("main"):
             cf["base_fp"] = fps["main"]

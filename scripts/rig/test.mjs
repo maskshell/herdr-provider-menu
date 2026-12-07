@@ -39,6 +39,41 @@ const ok = (name) => console.log("ok " + ++n + " - " + name);
 const A = HOMES.A, B = HOMES.B, L = HOMES[""];
 ok("twin: providers.js byte-identical across both packages");
 
+// --- fork pins (sheet-compat T1): the tab-bar forks against their factory bases.
+// The factory bases live in the sibling herdr-app checkout; when it is absent the
+// pins degrade to a printed note — never a silent green (gate discipline).
+{
+  const UP = ROOT + "/../../../herdr-app/defaults/mods";
+  const forkLine = (file) => String(fs.readFileSync(file)).split("\n").find(l => l.includes('button("tab-new"'));
+  const myTabs = ROOT + "/../../agent-menu/mods/my-tabs/main.js";
+  const pmt = ROOT + "/../../agent-menu/mods/provider-menu-tabs/main.js";
+  const modJson = JSON.parse(fs.readFileSync(ROOT + "/../../agent-menu/mods/provider-menu-tabs/mod.json"));
+  assert.deepEqual(modJson, { place: "none", title: "Sheet tabs" }, "provider-menu-tabs mod.json matches the factory's");
+  if (fs.existsSync(UP + "/sheet-tabs/main.js")) {
+    const a = String(fs.readFileSync(UP + "/sheet-tabs/main.js")).split("\n").find(l => l.includes('button("tab-new"'));
+    const b = forkLine(pmt);
+    const diff = String(fs.readFileSync(UP + "/sheet-tabs/main.js")).split("\n")
+      .filter((l, i) => l !== String(fs.readFileSync(pmt)).split("\n")[i]).length;
+    assert.equal(diff, 1, `provider-menu-tabs vs factory sheet-tabs: exactly one differing line (got ${diff})`);
+    assert(a.includes('"new-menu"') && b.includes('"agent-menu"'), "the differing line is the tab-new overlay target");
+    ok("fork pin: provider-menu-tabs is the factory sheet-tabs with only the overlay target swapped");
+  } else {
+    console.log("# skip: sibling herdr-app checkout not found — provider-menu-tabs diff pin not runnable here");
+  }
+  const base = fs.existsSync(UP + "/tabs/main.js")
+    ? String(fs.readFileSync(UP + "/tabs/main.js")).split("\n").find(l => l.includes('button("tab-new"'))
+    : null;
+  const mine = forkLine(myTabs);
+  assert(mine.includes('"agent-menu"'), "my-tabs tab-new opens agent-menu");
+  if (base) {
+    const strip = l => l.replace(/new-menu|agent-menu/, "MENU").trim();
+    assert.equal(strip(base), strip(mine), "my-tabs tab-new line differs from the factory's only in the overlay target");
+    ok("fork pin: frozen my-tabs differs from factory tabs only in the overlay target (anchor-wise)");
+  } else {
+    console.log("# skip: sibling herdr-app checkout not found — my-tabs anchor pin partially checked");
+  }
+}
+
 fs.rmSync(`${ROOT}/homeA`, { recursive: true, force: true });
 fs.rmSync(`${ROOT}/homeB`, { recursive: true, force: true });
 fs.rmSync(`${ROOT}/homeLocal`, { recursive: true, force: true });
@@ -1134,4 +1169,82 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   herdr.setShared("provider-menu.hooks", {});
   assert.equal(await prov.launchAudit(hooked, "A", "A", "claude"), null, "same machine: null (no line to render)");
   ok("launchAudit: policy-aware per-provider audit, null on same machine");
+}
+
+// --- installer (sheet-compat T2): p1-install.sh against both factory shapes ---
+{
+  const { spawnSync } = await import("node:child_process");
+  const REPO = ROOT + "/../..";
+  const FACTORY = {
+    sheet: { id: "root", type: "row", children: [
+      { id: "sidebar", type: "column", children: [
+        { id: "sidebar-top", type: "block", size: { px: 46 }, content: { mod: "sheet-side" } },
+        { id: "spaces", type: "block", size: { weight: 1 }, content: { mod: "sheet-side" } },
+        { id: "sidebar-footer", type: "block", size: { px: 32 }, content: { mod: "sheet-side" } } ] },
+      { id: "work", type: "column", children: [
+        { id: "tabs", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
+        { id: "work-body", type: "row", children: [
+          { id: "sheet", type: "row", children: [
+            { id: "main", type: "block" },
+            { id: "panel", type: "column", children: [
+              { id: "panel-body", type: "stack", children: [ { id: "files", type: "block", content: { mod: "files" } } ] } ] } ] } ] } ] } ] },
+    tabs: { id: "root", type: "row", children: [
+      { id: "work", type: "column", children: [
+        { id: "tabs", type: "block", size: { px: 42 }, content: { mod: "tabs" } },
+        { id: "inner", type: "row", padding: 10, gap: 6, children: [ { id: "main", type: "block" } ] } ] } ] },
+  };
+  const seedHome = (name, factory) => {
+    const home = ROOT + "/homeInst-" + name;
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.mkdirSync(home + "/layouts", { recursive: true });
+    fs.writeFileSync(home + "/layouts/main.json", JSON.stringify(factory));
+    fs.writeFileSync(home + "/installed.json", JSON.stringify({ "layout:main": { json: "fp-" + name, json_ordered: "x" } }));
+    fs.writeFileSync(home + "/shared.json", JSON.stringify({ layout: "main" }));
+    fs.writeFileSync(home + "/keys.json", JSON.stringify({}));
+    return home;
+  };
+  const install = (home) => spawnSync("sh", [REPO + "/scripts/p1-install.sh"], {
+    env: { ...process.env, HERDR_APP_HOME: home, USER: "rigger" }, encoding: "utf8" });
+
+  // sheet shape: the bar wraps in place, the panel docks provisionally at the root
+  const homeS = seedHome("sheet", FACTORY.sheet);
+  const runS = install(homeS);
+  assert.equal(runS.status, 0, "installer exits 0 on a sheet factory: " + ((runS.stderr || "") + (runS.stdout || "")).slice(-200));
+  const cloneS = JSON.parse(fs.readFileSync(homeS + "/layouts/main-rigger.json"));
+  const work = cloneS.children.find(c => c.id === "work");
+  const row = work.children[0];
+  assert.equal(row.id, "tabs-row");
+  assert.equal(row.size.px, 46);
+  assert.equal(row.children[0].content.mod, "provider-menu-tabs");
+  assert.deepEqual(row.children[0].size, { weight: 1 });
+  assert.equal(row.children[1].content.props.role, "toggle");
+  assert.equal(work.children[1].id, "work-body", "work-body untouched after the bar");
+  assert.equal(cloneS.children.length, 3, "provisional panel docked as a third root column");
+  assert.equal(cloneS.children[2].content.mod, "provider-menu");
+  assert.equal(cloneS.cloned_from.name, "main");
+  assert.equal(cloneS.cloned_from.base_fp, "fp-sheet");
+  assert(fs.existsSync(homeS + "/mods/provider-menu-tabs/main.js"), "sheet fork copied");
+  assert(fs.existsSync(homeS + "/mods/my-tabs/main.js"), "tabs fork copied too — both install unconditionally");
+  ok("installer (sheet factory): in-place bar wrap, provisional root dock, lineage stamped, both forks carried");
+
+  // tabs shape: the v0.6 behavior unchanged
+  const homeT = seedHome("tabs", FACTORY.tabs);
+  const runT = install(homeT);
+  assert.equal(runT.status, 0, "installer exits 0 on a tabs factory");
+  const cloneT = JSON.parse(fs.readFileSync(homeT + "/layouts/main-rigger.json"));
+  const shell = cloneT.children.find(c => c.id === "shell");
+  assert(shell, "tabs factory clone keeps the shell wrapper");
+  assert.equal(shell.children[0].children[0].content.mod, "my-tabs");
+  assert.equal(shell.children[1].children[1].content.mod, "provider-menu");
+  assert.equal(cloneT.cloned_from.base_fp, "fp-tabs");
+  ok("installer (tabs factory): v0.6 shell-wrap behavior unchanged");
+
+  // re-run over an existing sheet clone: the drift check reads it, finds no
+  // fp change, says so (the provider-menu-tabs fold keeps the diff honest)
+  const runS2 = install(homeS);
+  assert.equal(runS2.status, 0, "installer re-run exits 0");
+  assert(/matches its factory base — no drift/.test(runS2.stdout), "re-run reports no drift for an unchanged factory");
+  ok("installer (sheet re-run): drift check reads the clone, reports no drift");
+  fs.rmSync(homeS, { recursive: true, force: true });
+  fs.rmSync(homeT, { recursive: true, force: true });
 }
