@@ -1236,15 +1236,52 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert(shell, "tabs factory clone keeps the shell wrapper");
   assert.equal(shell.children[0].children[0].content.mod, "my-tabs");
   assert.equal(shell.children[1].children[1].content.mod, "provider-menu");
+  assert.equal(shell.children[1].padding, 10, "the inner row's padding is carried onto the body");
+  assert.equal(shell.children[1].gap, 6, "the inner row's gap is carried onto the body");
   assert.equal(cloneT.cloned_from.base_fp, "fp-tabs");
-  ok("installer (tabs factory): v0.6 shell-wrap behavior unchanged");
+  ok("installer (tabs factory): v0.6 shell-wrap behavior unchanged, padding/gap carried");
 
-  // re-run over an existing sheet clone: the drift check reads it, finds no
-  // fp change, says so (the provider-menu-tabs fold keeps the diff honest)
+  // hand-made sheet-shape personal layout: walked per-block (D5) — the stock
+  // sheet bar becomes provider-menu-tabs, panel docks, pill wraps
+  fs.writeFileSync(homeS + "/layouts/side.json", JSON.stringify({ id: "root", type: "row", children: [
+    { id: "bar", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
+    { id: "m", type: "block" } ] }));
+  // hand-made plain-tabs personal layout: walked per-block (D5) — stock tabs becomes my-tabs
+  fs.writeFileSync(homeT + "/layouts/plain.json", JSON.stringify({ id: "root", type: "row", children: [
+    { id: "bar", type: "block", size: { px: 42 }, content: { mod: "tabs" } },
+    { id: "m", type: "block" } ] }));
+
+  // wire the hand-made layouts (re-run walks every personal layout)
+  const runW = install(homeS);
+  assert.equal(runW.status, 0, "sheet re-run exits 0");
+  const side = JSON.parse(fs.readFileSync(homeS + "/layouts/side.json"));
+  assert.equal(side.children[0].id, "tabs-row", "the walked sheet fork is pill-wrapped in place");
+  assert.equal(side.children[0].children[0].content.mod, "provider-menu-tabs", "sheet bar walked to the sheet fork");
+  assert.equal(side.children[0].children[1].content.props.role, "toggle");
+  assert.equal(side.children[1].id, "m", "the layout's own blocks stay put");
+  assert.equal(side.children[2].content.mod, "provider-menu", "panel docked into the hand-made sheet layout");
+  const runW2 = install(homeT);
+  assert.equal(runW2.status, 0, "tabs re-run exits 0");
+  const plain = JSON.parse(fs.readFileSync(homeT + "/layouts/plain.json"));
+  assert.equal(plain.children[0].id, "tabs-row", "plain tabs bar pill-wrapped");
+  assert.equal(plain.children[0].children[0].content.mod, "my-tabs", "plain tabs bar walked to the tabs fork (D5, existing mechanic)");
+  ok("installer (walk): per-block wiring on hand-made layouts of both generations");
+
+  // drift detail: bump the factory fp and add a mod — the fold must name the gain,
+  // the guidance sentences must print, and the clone file must stay byte-identical
+  const cloneBytesBefore = fs.readFileSync(homeS + "/layouts/main-rigger.json");
+  fs.writeFileSync(homeS + "/installed.json", JSON.stringify({ "layout:main": { json: "fp-changed", json_ordered: "x" } }));
+  const grown = JSON.parse(fs.readFileSync(homeS + "/layouts/main.json"));
+  grown.children[1].children[1].children[0].children.push({ id: "toast", type: "block", content: { mod: "toast" } });
+  fs.writeFileSync(homeS + "/layouts/main.json", JSON.stringify(grown));
   const runS2 = install(homeS);
-  assert.equal(runS2.status, 0, "installer re-run exits 0");
-  assert(/matches its factory base — no drift/.test(runS2.stdout), "re-run reports no drift for an unchanged factory");
-  ok("installer (sheet re-run): drift check reads the clone, reports no drift");
+  assert.equal(runS2.status, 0, "drift re-run exits 0");
+  assert(/factory gained: toast/.test(runS2.stdout), "fp mismatch names the gained mod via the fold");
+  assert(/changed since your clone was built/.test(runS2.stdout), "drift sentence present");
+  assert(/yours keeps working/.test(runS2.stdout), "guidance sentence one: keeps working");
+  assert(/to adopt the new factory shape: delete .* and run this script again/.test(runS2.stdout), "guidance sentence two: the re-base path");
+  assert(fs.readFileSync(homeS + "/layouts/main-rigger.json").equals(cloneBytesBefore), "the clone file is byte-identical after a drift re-run — no shape conversion, ever");
+  ok("installer (drift): fold names the gain, guidance sentences print, clone untouched");
   fs.rmSync(homeS, { recursive: true, force: true });
   fs.rmSync(homeT, { recursive: true, force: true });
 }

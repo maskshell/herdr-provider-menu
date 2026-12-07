@@ -33,7 +33,7 @@ herdr-app 0.1.20（4db83ff，2026-12-06 前后发布）替换了出厂 main 布�
 
 **D2 — 新分叉 `provider-menu-tabs`，老分叉 `my-tabs` 冻结保留**（双 id 双形态，替代「单 id 换内容」方案）。理由：(a) 零迁移——老装机继续用 my-tabs，其布局引用永不悬空；新装机直接用 provider-menu-tabs；(b) sheet-tabs 自带 sidebar.js 与结构耦合（侧栏折叠/宽度状态存在自己的 store），把 sheet 分叉内容塞进老 id 下老结构里的行为未核且不可控；(c) 两个分叉各是一行 diff，维护成本接近零；(d) 上游若再改 tab 栏，重复此模式即可（分叉族：tabs→my-tabs，sheet-tabs→provider-menu-tabs）。**用户已裁（2026-12-07）**：采纳双 id 方案，新名 `provider-menu-tabs`（§11 odp-rename resolved）。
 
-**D3 — create 路径双形态 wrap**。老形态：现行为不变（work_col 摘 tabs_node → tabs-row[tabs→fork, PILL] → shell 包裹）。新形态：work 列的 `tabs` 块（px 46）原位换成 row[id=tabs-row]{children:[fork 块（mod=provider-menu-tabs，size 继承 px 46→块内 weight 1), PILL]}，其后的 work-body 等兄弟不动；克隆文件的 cloned_from 照旧 {name:"main", version, base_fp}。**面板 dock 位置是新形态下的实验点**：新出厂 main 自带 `panel` 列（files/changes 栈，在 `sheet` 行内）——我们的 provider-menu 面板 dock 在哪（根级第三列 / sheet 行内追加列）是视觉实验，sponsored 为 T3 内 sandbox spike（ADR #21：文档不断言 UI 呈现，测得后回填本节并写死）。
+**D3 — create 路径双形态 wrap**。老形态：现行为不变（work_col 摘 tabs_node → tabs-row[tabs→fork, PILL] → shell 包裹）。新形态：work 列的 `tabs` 块（px 46）原位换成 row[id=tabs-row]{children:[fork 块（mod=provider-menu-tabs，size 继承 px 46→块内 weight 1), PILL]}，其后的 work-body 等兄弟不动；克隆文件的 cloned_from 照旧 {name:"main", version, base_fp}。**面板 dock 位置（已定，2026-12-07 spike）**：新出厂 main 自带 `panel` 列（files/changes 栈，在 `sheet` 行内、随 space 走）——我们的 provider-menu 面板 **dock 根级第三列**（create 即用，与个人布局 walk 的既有机制同款）。spike 结论：面板跨 space 常驻在 work 区外侧比塞进 space 级 sheet 行更合理；0.1.20 全链走查通过（克隆渲染、sheet 栏真实 tab 与 `+` 共存、`+` 开 agent-menu 弹窗、面板第三列稳定、status 零错误）。
 
 **D4 — 升级路径如实**。0.1.18 装 → 机器升 0.1.20：克隆布局照常工作（`tabs` mod 在厂；sync_layouts 不碰非出厂名——`default-layout-upgrade.ts` 的断言全部围着 shipped main 转，个人布局不被升级机制触碰）；Pass 56 体检报出厂漂移。安装器重跑时**从不做形态转换**：分叉接线 walk 照常适用于所有个人布局（D5——这是接线机制本身，自 v0.1 起如此：手造布局里的 stock `tabs` 块被接上 `+`，出厂 sheet 块被接上 provider-menu-tabs），但任何布局的形态、结构、血统都不被改动。形态变更时打印两句——「your layouts keep working — the installer never converts a layout's shape」与「to adopt the new factory look, delete `<layout>.json` and re-run this script（从新出厂 main 重建）」。老布局采用新观感的唯一路径是**删掉重跑的 re-base 流**（既有文档语义），不存在 in-place 的 tabs 块→provider-menu-tabs 换装（sheet-tabs 自带 sidebar.js 与结构耦合，塞进老结构的行为未核——§2 明确不迁移）。
 
@@ -81,7 +81,7 @@ v0.7.0。发布前 `herdr-app check` 双包 + rig 全绿 + sandbox 双形态走�
 | 悬空引用 | 删 provider-menu-tabs 后布局显示 App 自带缺 mod 提示，不崩 |
 | 文档 | RECIPE 双包如实两代分叉；README 显示名句；DESIGN §+ADR 15 |
 | 预览 | panel 预览为 0.1.20 形态、Dark、2× 双文件、假身份 fixtures |
-| 面板 dock（新形态） | spike 定位后回填本表（sandbox 可观行） |
+| 面板 dock（新形态） | 根级第三列（spike 定案）：沙箱 0.1.20 全链走查通过——面板渲染、真实 tab 与 `+` 共存、`+` 开 agent-menu 弹窗 |
 
 ## 10. 工作包与完成判据（iteration 视图，dod_ref 由此表兑现）
 

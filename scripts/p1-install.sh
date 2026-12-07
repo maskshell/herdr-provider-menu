@@ -106,8 +106,9 @@ def installed_fps():
     except Exception:
         return {}
 
-# content.mod names of a layout, with the clone's deliberate my-tabs
-# substitution folded back to tabs so factory-vs-clone diffs stay honest.
+# content.mod names of a layout, with the clones' deliberate fork
+# substitutions (my-tabs -> tabs, provider-menu-tabs -> sheet-tabs) folded
+# back so factory-vs-clone diffs stay honest.
 def modset(n, acc):
     if isinstance(n, dict):
         c = n.get("content")
@@ -269,11 +270,14 @@ if sel and sel != "main" and sel not in factory and not os.path.exists(os.path.j
 
 # personal layouts: add-only dock + pill. Skipped: herdr's own files, and
 # clones of layouts we do not fit (win98 and friends carry their own look).
+WIRE = {"tabs": "my-tabs", "sheet-tabs": "provider-menu-tabs"}
 def walk(n):
+    # per-block wiring (D5): each generation's stock bar becomes its own fork;
+    # a layout's shape, structure and lineage are never touched.
     if isinstance(n, dict):
         c = n.get("content")
-        if isinstance(c, dict) and c.get("mod") == "tabs":
-            c["mod"] = "my-tabs"
+        if isinstance(c, dict) and c.get("mod") in WIRE:
+            c["mod"] = WIRE[c["mod"]]
         for ch in n.get("children", []):
             walk(ch)
     elif isinstance(n, list):
@@ -296,8 +300,8 @@ def wrap_tabs(n):
             for i, ch in enumerate(kids):
                 c = ch.get("content") if isinstance(ch, dict) else None
                 if (isinstance(ch, dict) and ch.get("type") == "block"
-                        and isinstance(c, dict) and c.get("mod") == "my-tabs"):
-                    size = ch.get("size") or {"px": 42}
+                        and isinstance(c, dict) and c.get("mod") in ("my-tabs", "provider-menu-tabs")):
+                    size = ch.get("size") or {"px": 42 if c.get("mod") == "my-tabs" else 46}
                     tabs = dict(ch)
                     tabs["size"] = {"weight": 1}
                     kids[i] = {"id": "tabs-row", "type": "row", "size": size,
