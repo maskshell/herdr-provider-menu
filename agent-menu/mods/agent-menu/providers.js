@@ -1608,6 +1608,28 @@ async function gatewayModels(machine, base, key) {
   return { ids };
 }
 
+/// The local client's own provider table (`magpie providers`) — the reliable
+/// joined signal on a real machine: the joined remote is listed there as
+/// "Remote magpie <id> <url>". The loopback namespace check cannot see a
+/// join (the local gateway never knows the remote's launch key), so the
+/// launch endpoint and the provision state both fall back to this.
+async function localJoined(machine, poolId) {
+  // the id is a validated slug (validPoolProfile: lowercase letters,
+  // digits, dashes) — safe to embed in the grep pattern bare; quoting it
+  // would put literal quote characters INTO the pattern
+  const id = String(poolId).replace(/[^a-z0-9-]/g, "");
+  // magpie reads its provider table under the USER'S real home — a local
+  // exec must see the app's own HOME (the rig's shim re-homes every exec;
+  // a remote machine's exec already homes to its own user)
+  const home = machine ? "" : "HOME=" + shellQuote(process.env.HOME ?? "") + "; ";
+  try {
+    const r = await exec("sh", ["-c",
+      home + "magpie providers 2>/dev/null | grep -i -E \"remote magpie[[:space:]]+" + id + "[[:space:]]\" >/dev/null 2>&1"],
+      { on: machine, timeout: 8000 });
+    return r.code === 0;
+  } catch { return false; }
+}
+
 /// P2: is anything answering on that base at all? Any HTTP status proves a
 /// listener (magpie's gateway answers before auth — an unknown key still
 /// gets 401/403); a curl transport failure does not. No RAM handoff needed:
@@ -1636,10 +1658,17 @@ export async function poolLaunchEndpoint(machine, profile, poolId) {
     const v = await gatewayModels(machine, LOOP, profile.launchKey);
     if (!v.reason && v.ids.some(x => x === id || x.startsWith(id + "/")))
       return { mode: "loopback", endpoint: LOOP };
-    note = "the machine's loopback gateway did not confirm this gateway — its client may serve another gateway; launching direct against " + base;
-    if (!v.reason) {
-      const theirs = v.ids.map(x => x.split("/")[0]).find(p => p && p !== id);
-      if (theirs) note = "the machine's client serves gateway " + theirs + ", not " + id + " — launching direct against " + base;
+    // a joined client whose gateway does not know this launch key (the
+    // normal real-machine shape) reads as "did not confirm" too — the
+    // launch goes direct either way (the loopback would refuse the key)
+    if (await localJoined(machine, id))
+      note = "the machine's client has gateway " + id + " joined but its loopback did not confirm this gateway — launching direct against " + base;
+    else {
+      note = "the machine's loopback gateway did not confirm this gateway — its client may serve another gateway; launching direct against " + base;
+      if (!v.reason) {
+        const theirs = v.ids.map(x => x.split("/")[0]).find(p => p && p !== id);
+        if (theirs) note = "the machine's client serves gateway " + theirs + ", not " + id + " — launching direct against " + base;
+      }
     }
   }
   const p4 = await gatewayModels(machine, base, profile.launchKey);
@@ -1752,6 +1781,12 @@ export async function provisionState(machine, poolId) {
     const v = await gatewayModels(machine, "http://127.0.0.1:3425", profile.launchKey);
     connected = !v.reason && v.ids.some(x => x === String(poolId) || x.startsWith(String(poolId) + "/"));
   }
+  // the client's own provider table is the join ledger — it lists the
+  // joined remote whether or not the client's gateway is running right
+  // now (a headless box between reboots is still joined); the loopback
+  // namespace check cannot see a join at all (the local gateway never
+  // knows the REMOTE's launch key)
+  if (!connected && client) connected = await localJoined(machine, String(poolId));
   return { reachable: true, client, connected, action: !client ? "install" : connected ? "none" : "join" };
 }
 
@@ -1797,11 +1832,28 @@ export async function poolProvisionArgv(machine, poolId, install) {
   const head = "f=" + shellQuote(file) + "; trap 'rm -f \"$f\"' EXIT INT TERM; ";
   const join = "PMK=\"$(cat \"$f\" 2>/dev/null)\"; [ -n \"$PMK\" ] || " + die + "; rm -f \"$f\""
     + '; echo "adding gateway ' + shellQuote(String(poolId)) + ' (additive — gateways already on this machine stay)…"; '
-    + "magpie provider add remote-magpie \"$PMK\" url=" + shellQuote(base) + " id=" + shellQuote(String(poolId))
-    + '; st=$?; echo; [ $st -eq 0 ] && echo "added gateway ' + shellQuote(String(poolId))
-    + ' — click the card again to launch" || echo "join failed (exit $st) — check the address and gateway id"';
+    + "out=$(magpie provider add remote-magpie \"$PMK\" url=" + shellQuote(base) + " id=" + shellQuote(String(poolId)) + " 2>&1); st=$?; echo; "
+    // re-joining an already-joined gateway is SUCCESS when magpie says the
+    // key matches (the exact real-machine second-run wording); anything
+    // else keeps the honest failure with magpie's own words shown
+    + "case \"$out\" in *\"already added\"*) echo \"already joined — the gateway is on this machine's client with this key; nothing to change\";; "
+    // the arm keys on magpie's own refusal wording — magpie only emits it
+    // when the presented key EQUALS the stored one (magpie
+    // internal/provider/provider.go:1864-1868, gated by sameProvider), so
+    // a key-mismatch re-add cannot read as success today; a magpie wording
+    // change would flip this arm
+    + "*) [ $st -eq 0 ] && echo \"added gateway " + shellQuote(String(poolId)) + " — click the card again to launch\" || { echo \"$out\"; echo \"join failed (exit $st) — check the address and gateway id\"; } ;; esac";
+  // the install gate (this round): the exact command prints in the terminal
+  // and asks y/N before anything runs — before this, the first thing the
+  // person saw was the installer's own sudo password prompt. Canceling
+  // exits here and the head's trap removes the planted key: nothing was
+  // installed, nothing added. The join-only variant needs no gate (a local
+  // spell that already announces itself).
+  const gate = "echo 'Will run: curl -fsSL https://usemagpie.ai/install.sh | sh (the official magpie installer; it may ask for your password)'; "
+    + "printf 'Run it? [y/N] '; read -r ans; "
+    + "case \"$ans\" in y|Y) ;; *) echo 'Canceled — nothing ran, nothing was installed or added.'; exit 0 ;; esac; ";
   return ["bash", "-c", head + (install
-    ? "echo 'installing magpie (official installer)…'; curl -fsSL https://usemagpie.ai/install.sh | sh; st=$?; [ $st -eq 0 ] || { echo \"install failed (exit $st) — install manually and retry\"; exit $st; }; echo; " + join
+    ? gate + "echo 'installing magpie…'; curl -fsSL https://usemagpie.ai/install.sh | sh; st=$?; [ $st -eq 0 ] || { echo \"install failed (exit $st) — install manually and retry\"; exit $st; }; echo; " + join
     : join)];
 }
 

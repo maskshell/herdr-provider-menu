@@ -1588,6 +1588,8 @@ export default class ProviderMenu extends View {
         .child(this.pvAction === "install"
           ? "Install the magpie client with its official installer, then add this gateway to it. Additive by design: gateways already on a machine stay, this one just joins them. Recommended — the launch then runs on a local gateway: usage visible, failover configured."
           : "Adding this gateway is additive — nothing on the machine changes except that this gateway joins the client's others. Recommended — the launch then runs on a local gateway: usage visible, failover configured."))
+      .when(this.pvAction === "install", el => el.child(div().pt(8).text_size(11.5).text_color(t.dim)
+        .child("The terminal shows the exact command — curl -fsSL https://usemagpie.ai/install.sh | sh — and asks y/N before anything runs; canceling there installs nothing.")))
       .child(div().pt(8).text_size(12.3)
         .child("Or launch direct: the session talks to the gateway over the network, nothing installs. The launch key travels via the handoff channel — RAM where the machine has it, a transient 0600 temp file otherwise — never the command line."))
       .when(this.pvNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.pvNote)))

@@ -4,6 +4,7 @@
 // byte-identical (AC7). Run from anywhere: node scripts/rig/test.mjs
 // (no install needed — the herdr shim is vendored under node_modules/).
 import fs from "node:fs";
+process.env.HERDR_RIG_STRIP_LOCAL_BIN = "1"; // the dev machine's own magpie must not answer `command -v` inside the tests
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert";
@@ -1517,6 +1518,20 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   delete process.env.MAGPIE_RIG_MODE;
   assert.equal(st.action, "join", "client present but this pool not in its namespace -> join");
 
+  // the join ledger (this round's central fix, pinned): the loopback does
+  // NOT serve this pool, but the client's provider table lists it — the
+  // machine is joined, the dialog must not re-open, the launch goes direct
+  // with the joined-note
+  process.env.MAGPIE_RIG_MODE = "other-pool";
+  fs.writeFileSync(ROOT + "/bin/magpie", "#!/bin/sh\necho '  Remote magpie  nas  http://pool.rig.invalid:3425  - sk  5 of 5 models'\n", { mode: 0o755 });
+  st = await prov.provisionState("A", "nas");
+  const joinedWhere = await prov.poolLaunchEndpoint("A", { endpoint: "pool.rig.invalid", launchKey: "gk-1" }, "nas");
+  fs.writeFileSync(ROOT + "/bin/magpie", "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  delete process.env.MAGPIE_RIG_MODE;
+  assert.deepEqual([st.connected, st.action], [true, "none"], "a provider-table join reads connected even when the loopback serves another pool");
+  assert.equal(joinedWhere.mode, "direct", "the joined-but-unconfirmed machine launches direct");
+  assert(joinedWhere.note.includes("joined"), "the joined-note says the join was seen: " + joinedWhere.note);
+
   // endpoint dead from the target -> blocked, D6 copy
   process.env.MAGPIE_RIG_MODE = "unreachable";
   st = await prov.provisionState("A", "nas");
@@ -1543,6 +1558,12 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   // install+join compose in one terminal: installer first, join reads late
   const both = (await prov.poolProvisionArgv("A", "nas", true)).join(" ");
   assert(both.includes("usemagpie.ai/install.sh") && both.includes('remote-magpie "$PMK"'), "provision = install then join, one terminal");
+  assert(both.includes('case "$out" in *"already added"*'), "a re-run join reads magpie's already-added wording as success");
+  // the install gate: the exact command shows and asks y/N before it runs
+  assert(/Will run: curl -fsSL https:\/\/usemagpie\.ai\/install\.sh \| sh/.test(both), "the exact install command is printed in the terminal");
+  assert(both.indexOf("Run it? [y/N]") !== -1 && both.indexOf("Run it? [y/N]") < both.indexOf("| sh; st="), "the y/N gate precedes the execution");
+  const joinOnly = (await prov.poolProvisionArgv("A", "nas", false)).join(" ");
+  assert(!joinOnly.includes("read -r"), "the join-only terminal needs no gate (a local spell that already announces itself)");
   const bm = both.match(/f='([^']+)'/);
   assert.ok(bm, "the combined script reads the key after the installer");
   assert.equal(await herdr.readTextFile(bm[1]), "gk-1");
@@ -1704,7 +1725,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     [panel, '"Connect a magpie gateway"'], [panel, '"gateway id"'], [panel, 'usage on the gateway'],
     [panel, "no RAM channel — credentials and gateway keys"], [panel, "transient per-user file on "],
     [panel, "no RAM channel — the provider credential travels"], [panel, "Consented cross-machine pairs"],
-    [panel, '"install client"'],
+    [panel, '"install client"'], [panel, "asks y/N before anything runs"],
     [panel, "speaks http://"],
     [twin, "the gateway does not accept"], [twin, "the gateway id must be"],
     [menu, "not on gateway "],
