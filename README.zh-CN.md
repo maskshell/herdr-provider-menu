@@ -27,7 +27,7 @@ Claude Code 与 Codex 已在 sandbox 与真机(macOS、Linux)验证，含跨机�
 在 GUI 机上执行，即显示 Herdr 窗口的机器：
 
 ```sh
-git clone --branch v0.6.0 --depth 1 https://github.com/maskshell/herdr-provider-menu && cd herdr-provider-menu
+git clone --branch v0.7.0 --depth 1 https://github.com/maskshell/herdr-provider-menu && cd herdr-provider-menu
 sh scripts/p1-install.sh    # 装入 mod、生成以你命名的 main 克隆、停靠面板(幂等)
 ```
 
@@ -87,7 +87,7 @@ claude() {
 
 ```sh
 git fetch --tags
-git checkout v0.6.0    # 要更新到的 release tag
+git checkout v0.7.0    # 要更新到的 release tag
 sh scripts/p1-install.sh
 ```
 
