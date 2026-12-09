@@ -373,7 +373,9 @@ export function launchSettings(provider, liveText) {
       }
     }
   }
-  ours.modelPicker = modelPicker(ours.env, provider.name);
+  // a card-supplied lineup wins (a pool launch ships the pool's entries);
+  // otherwise the env tiers spell the rows (the cc-switch card path)
+  ours.modelPicker = (provider.settings && provider.settings.modelPicker) || modelPicker(ours.env, provider.name);
   return ours;
 }
 
@@ -1466,9 +1468,11 @@ export async function readCards(source, machine, app = "claude", poolId = null) 
 
 /// The pool's cards (magpie round T2): the Management API's Providers list
 /// (kind "pool-provider") and Routing groups (kind "pool-group") — a card
-/// per provider, a card per group (D3); model picking stays the agent's
-/// /model over the pool's namespace, so app is not a pool concept: one list
-/// serves every harness.
+/// per provider, a card per group (D3); one list serves every harness. The
+/// cards carry no model of their own: the launch pins from the gateway's
+/// own catalog (launchModelPicker — the launch key's /v1/models is the one
+/// source whose spelling the target gateway actually answers to), and the
+/// card picks WHICH entry — a provider's first, or the group's ref.
 export async function poolCards(machine, poolId) {
   const profile = poolProfiles()[String(poolId)];
   if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
@@ -1573,7 +1577,7 @@ function poolError(reply) {
 /// file (RAM, or the transient temp channel) and consumed by curl --header
 /// @file, which the script deletes right after (the unified model, §5). curl is the
 /// prerequisite (the sqlite3 precedent — RECIPE names it).
-async function curlGet(machine, url, key) {
+async function curlGet(machine, url, key, ua = null) {
   const planted = await plantSecret(machine, "Authorization: Bearer " + key);
   if (!planted)
     throw new Error("no RAM or temp handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
@@ -1584,7 +1588,9 @@ async function curlGet(machine, url, key) {
   const f = shellQuote(planted.file);
   const r = await exec("sh", ["-c",
     'f=' + f + "; trap 'rm -f \"$f\"' EXIT TERM INT; "
-    + 'out=$(curl -sS --max-time 8 --header @"$f" ' + shellQuote(url)
+    + 'out=$(curl -sS --max-time 8 --header @"$f" '
+    + (ua ? "--header " + shellQuote("User-Agent: " + ua) + " " : "")
+    + shellQuote(url)
     + " -w '\\n%{http_code}'); rc=$?; rm -f \"$f\"; printf '%s\\n%s' \"$rc\" \"$out\""],
     { on: machine, timeout: 15000 });
   return readMgmtReply(r.stdout, r.stderr);
@@ -1596,16 +1602,33 @@ async function mgmtGet(machine, profile, route) {
   return curlGet(machine, poolBase(profile?.endpoint) + "/v1/magpie/admin/" + route, profile.adminKey);
 }
 
-/// The gateway's model list as plain ids ({"data":[{"id"}]} — anything else
-/// reads as a shape mismatch, which is a soft unreachability: the caller
-/// falls through instead of trusting a gateway it cannot read).
+/// The gateway's model list as ids, each row's declared context window and
+/// output cap, and its display name ({"data":[…]} — anything else reads as
+/// a shape mismatch, which is a soft unreachability: the caller falls
+/// through instead of trusting a gateway it cannot read). The read presents
+/// as Claude Code — the gateway names the calling agent by the User-Agent
+/// and stamps that agent's window settings into every row before serving —
+/// so what comes back is what a Claude Code session would be told: the
+/// per-model, per-provider (<provider>/*) and global (*) context windows
+/// set for the claude agent in magpie ride each entry's context_window
+/// (CatalogFor -> withAgentWindows), beside the row's own max_output_tokens
+/// and display_name.
 async function gatewayModels(machine, base, key) {
-  const reply = await curlGet(machine, base + "/v1/models", key);
+  const reply = await curlGet(machine, base + "/v1/models", key, "claude-cli/herdr");
   if (reply.reason) return reply;
-  const ids = Array.isArray(reply.json?.data)
-    ? reply.json.data.map(m => m?.id).filter(Boolean).map(String) : null;
-  if (!ids) return { reason: "unreachable", detail: "the model list came back in an unexpected shape" };
-  return { ids };
+  const data = Array.isArray(reply.json?.data) ? reply.json.data : null;
+  if (!data) return { reason: "unreachable", detail: "the model list came back in an unexpected shape" };
+  const ids = data.map(m => m?.id).filter(Boolean).map(String);
+  const windows = {}, outputs = {}, names = {};
+  for (const m of data) {
+    if (!m?.id) continue;
+    const id = String(m.id);
+    const w = Number(m.context_window), o = Number(m.max_output_tokens);
+    if (Number.isFinite(w) && w > 0) windows[id] = w;
+    if (Number.isFinite(o) && o > 0) outputs[id] = o;
+    if (typeof m.display_name === "string" && m.display_name.trim()) names[id] = m.display_name.trim();
+  }
+  return { ids, windows, outputs, names };
 }
 
 /// The local client's own provider table (`magpie providers`) — the reliable
@@ -1691,7 +1714,10 @@ export async function poolLaunchEndpoint(machine, profile, poolId) {
   if (await poolPing(machine, LOOP)) {
     const v = await gatewayModels(machine, LOOP, profile.launchKey);
     if (!v.reason && v.ids.some(x => x === id || x.startsWith(id + "/")))
-      return { mode: "loopback", endpoint: LOOP };
+      // the catalog rides for the pin and the /model lineup: on loopback it
+      // is the CLIENT's spelling (<poolId>/ + the pool's ref — how a joined
+      // remote's entries read, wg/zhipu/glm-5.3-flash on the real machine)
+      return { mode: "loopback", endpoint: LOOP, ids: v.ids, windows: v.windows, outputs: v.outputs, names: v.names };
     // a joined client whose gateway does not know this launch key (the
     // normal real-machine shape) reads as "did not confirm" too — the
     // launch goes direct either way (the loopback would refuse the key)
@@ -1713,7 +1739,10 @@ export async function poolLaunchEndpoint(machine, profile, poolId) {
       + ") — network reachability is yours to arrange (VPN, tunnel, LAN); the mod does not configure networks");
   }
   if (p4.reason) throw new Error(poolError(p4)); // server up, key/ACL says no
-  return note ? { mode: "direct", endpoint: base, note } : { mode: "direct", endpoint: base };
+  // the catalog here is the POOL's own spelling (zhipu/glm-5.3-flash on the
+  // real deployment; a found group answers to auto/<model>, group.go:3134)
+  return note ? { mode: "direct", endpoint: base, note, ids: p4.ids, windows: p4.windows, outputs: p4.outputs, names: p4.names }
+    : { mode: "direct", endpoint: base, ids: p4.ids, windows: p4.windows, outputs: p4.outputs, names: p4.names };
 }
 
 /// Values that would break the single-quoted TOML spell (or the shell) —
@@ -1733,7 +1762,7 @@ async function poolCodexArgv(machine, endpoint, key, model, extra, rc) {
   const ep = tomlSafe(endpoint, "endpoint");
   const overrides = [
     "model_provider='magpie'",
-    "model_providers.magpie={name='magpie',base_url='" + ep + "/v1',model_catalog_url='" + ep + "/v1/codex/models',env_key='MAGPIE_API_KEY',wire_api='responses',supports_websockets='false'}",
+    "model_providers.magpie={name='magpie',base_url='" + ep + "/v1',model_catalog_url='" + ep + "/v1/codex/models',env_key='MAGPIE_API_KEY',wire_api='responses',supports_websockets=false}",
   ];
   if (model) overrides.push("model='" + tomlSafe(model, "model id") + "'");
   const tail = extra.map(shellQuote).join(" ");
@@ -1746,14 +1775,69 @@ async function poolCodexArgv(machine, endpoint, key, model, extra, rc) {
     : 'exec env MAGPIE_API_KEY="$s" ' + words);
 }
 
+/// The pool's /model lineup (the real-machine round): Claude Code's picker
+/// lists built-in names only, its gateway discovery keeps only
+/// claude/anthropic ids, and the env pin alone gives one row at most — so a
+/// pool launch ships its own lineup, built straight from the target's
+/// catalog (where.ids — already spelled the way that gateway answers), the
+/// clicked card's target first, built-ins replaced (their names 404 behind
+/// the gateway). Labels come from the Management API's display names; a
+/// failed mgmt read degrades the labels to bare ids, a missing catalog to
+/// no lineup (and then no pin either).
+async function poolModelPicker(poolId, card, where) {
+  const all = Array.isArray(where.ids) ? where.ids : [];
+  if (!all.length) return null;
+  // the leg DETERMINES the catalog's spelling (the Pass-74 lesson): on
+  // loopback the client's catalog spells every entry <poolId>/ + the pool's
+  // ref — narrow to THIS pool's entries and match in the pool spelling,
+  // keeping the client-spelled id as the model (it is what that gateway
+  // answers to); on direct the catalog is already the pool spelling
+  const prefixed = where.mode === "loopback";
+  const prefix = String(poolId) + "/";
+  const own = prefixed ? all.filter(x => x === poolId || x.startsWith(prefix)) : all;
+  const strip = ref => prefixed && ref.startsWith(prefix) ? ref.slice(prefix.length) : ref;
+  let cards;
+  try { cards = await poolCards(null, poolId); } catch { cards = []; }
+  const names = {};
+  let groupKey = "";
+  for (const c of cards) {
+    if (c.kind === "pool-group") groupKey = String(c.payload?.ref || c.payload?.id || "");
+    else if (c.payload?.id) names[String(c.payload.id)] = String(c.name ?? c.payload.id);
+  }
+  const rows = own.map(ref => {
+    const head = strip(ref).split("/")[0];
+    const known = names[head];
+    // no mgmt name for the provider: the catalog row's own display_name
+    // (a group answers with its group name) degrades the label to
+    // something readable instead of a bare namespaced id
+    return { model: ref, label: known ? known + " · " + strip(ref).slice(head.length + 1) : (where.names?.[ref] || ref) };
+  });
+  // the clicked card's target, found IN the catalog: a provider card leads
+  // with that provider's first catalog id; a group card with the group's
+  // ref (a found group answers to its auto/<model>), falling to the one
+  // group/auto entry when the catalog spells it another way
+  const pid = String(card.payload?.id ?? "");
+  const target = card.kind === "pool-group"
+    ? own.find(x => strip(x) === groupKey || strip(x) === "group/" + groupKey)
+      || own.find(x => { const h = strip(x).split("/")[0]; return h === "auto" || h === "group"; })
+    : own.find(x => strip(x).split("/")[0] === pid);
+  const pinned = rows.filter(r => r.model === target);
+  const rest = rows.filter(r => r.model !== target);
+  if (pinned.length && card.name) pinned[0].label = String(card.name);
+  const options = [...pinned, ...rest];
+  return { options, replaceBuiltInOptions: true, pinned: pinned.length ? pinned[0].model : null };
+}
+
 /// The launch verb for a pool card (D4): resolve the per-machine endpoint,
 /// then synthesize per harness — claude gets a pool env card through the
 /// existing harness launch (its leak-blocks, hooks policy, handoff channel
 /// and audit all apply unchanged; a pool carries no MCP set), codex gets the
 /// provider-entry overrides. Model ids pass through verbatim (the pool
 /// namespace spells `<pool>/<provider>/<model>`); no model given, the agent
-/// picks natively in its own /model. `info.pool` carries the endpoint
-/// decision for the consent dialog and the status line.
+/// picks natively in its own /model — the pinned id and the /model lineup
+/// both come from the target's catalog, so they are always in a namespace
+/// that gateway answers to. `info.pool` and `info.model` carry the endpoint
+/// and model decisions for the consent dialog and the status line.
 export async function launchPool(card, extra = [], machine = null, app = "claude", info = null) {
   if (await machinePlatform(machine) === "windows")
     throw new Error("this machine runs Windows — provider launches need the Windows recipes (not built yet). Plain agent rows still work.");
@@ -1761,13 +1845,39 @@ export async function launchPool(card, extra = [], machine = null, app = "claude
   if (!profile) throw new Error('no gateway profile "' + String(card.pool_prefix) + '" — reconnect the gateway in the panel');
   const where = await poolLaunchEndpoint(machine, profile, card.pool_prefix);
   if (info) info.pool = where;
+  // the model comes from the target's own catalog: the clicked card picks
+  // WHICH entry (a provider's first, or the group's ref) and the catalog
+  // spells it exactly the way that gateway answers — no per-leg translation
+  const picker = await poolModelPicker(String(card.pool_prefix), card, where);
+  const model = (picker && picker.pinned) || null;
+  if (info) info.model = model;
   const rc = await rcMode(machine);
-  if (app === "codex") return poolCodexArgv(machine, where.endpoint, profile.launchKey, card.model ?? null, extra, rc);
-  const env = { ANTHROPIC_BASE_URL: where.endpoint, ANTHROPIC_AUTH_TOKEN: profile.launchKey };
-  if (card.model) env.ANTHROPIC_MODEL = String(card.model);
+  if (app === "codex") return poolCodexArgv(machine, where.endpoint, profile.launchKey, model, extra, rc);
+  // the unknown-id valves: CLAUDE_CODE_MAX_CONTEXT_TOKENS is the client's
+  // own remedy for a model id it does not know (the launch ⚠ + a hard-coded
+  // 1m assumption) — with it set, the unknown id stays
+  // unrecognized-but-quiet and the auto-compact window is this value; its
+  // sibling CLAUDE_CODE_MAX_OUTPUT_TOKENS replaces the assumed reply cap
+  // the same way. The values are the gateway's own declarations for the
+  // pinned id (context_window / max_output_tokens off the catalog row —
+  // the per-model/per-provider/per-agent windows set in magpie ride the
+  // row already, the read presenting as Claude Code); undeclared falls to
+  // 1m, what the client itself assumes, and no output cap is invented.
+  // Known ids never read the context var (their catalog window wins), so
+  // it is inert on claude-shaped rows.
+  const env = { ANTHROPIC_BASE_URL: where.endpoint, ANTHROPIC_AUTH_TOKEN: profile.launchKey,
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String((model && where.windows?.[model]) || 1000000) };
+  if (model && where.outputs?.[model]) env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(where.outputs[model]);
+  // the pin rides the blob's `model` key, NOT env.ANTHROPIC_MODEL: the env
+  // var pins the ambient default and competes with the user's own settings
+  // env, the key is the user's configured choice — session-scoped either
+  // way, /model still overrides within the session.
+  const settings = { env };
+  if (model) settings.model = String(model);
+  if (picker) settings.modelPicker = { options: picker.options, replaceBuiltInOptions: picker.replaceBuiltInOptions };
   // src spells same-machine on purpose: a pool card carries no hooks and no
   // MCP set, so the carry policy has nothing to decide
-  return claudeHarness.launch({ name: card.name, settings: { env } }, machine, extra, rc, null, machine, info);
+  return claudeHarness.launch({ name: card.name, settings }, machine, extra, rc, null, machine, info);
 }
 
 // ---------------------------------------------------------------------------

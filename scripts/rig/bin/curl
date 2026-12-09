@@ -40,7 +40,20 @@ if ((url ?? "").includes("/v1/models")) {
   if (mode === "other-pool" && loop) { console.log(JSON.stringify({ data: [{ id: "zz/other/model" }] }) + "\n200"); process.exit(0); }
   if (mode === "loopback-401" && loop) { console.log('{"error":"unauthorized"}\n401'); process.exit(0); }
   if (!key) { console.log('{"error":"unauthorized"}\n401'); process.exit(0); }
-  console.log(JSON.stringify({ data: (fx.models?.pool ?? []).map(id => ({ id })) }) + "\n200");
+  // the catalog read must present as Claude Code: the gateway names the
+  // calling agent by the User-Agent and stamps that agent's window
+  // settings into the rows — a read without it gets different windows
+  // than a session would (the -o /dev/null ping is exempt)
+  if (!process.argv.includes("/dev/null") && !process.argv.some(a => String(a).startsWith("User-Agent: claude-cli"))) {
+    console.error("rig curl stub: the catalog read presented no claude-cli User-Agent");
+    process.exit(99);
+  }
+  const row = x => typeof x === "string" ? { id: x } : x;
+  // client-catalog: the joined CLIENT's catalog is spelled <poolId>/ + the
+  // pool's ref (wg/zhipu/glm-5.3-flash on the real machine) — the loopback
+  // leg's namespace check and the loopback lineup both read this shape
+  if (mode === "client-catalog" && loop) { console.log(JSON.stringify({ data: (fx.models?.client ?? fx.models?.pool ?? []).map(row) }) + "\n200"); process.exit(0); }
+  console.log(JSON.stringify({ data: (fx.models?.pool ?? []).map(row) }) + "\n200");
   process.exit(0);
 }
 

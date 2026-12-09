@@ -530,8 +530,10 @@ export default class ProviderMenu extends View {
         const argv = await launchPool(p, [], space?.machine ?? null, app, info);
         run("tab.new", { name: HARNESS[app].title + " (" + p.name + ")", space: space?.id, argv });
         const w = info.pool ?? {};
-        this.notice = w.mode === "loopback" ? p.name + ": launched on this machine's own magpie gateway"
-          : p.name + ": launched direct against " + (w.endpoint ?? "the gateway") + (w.note ? " — " + w.note : "");
+        const pinned = info.model ? " on " + info.model
+          : " — no model pinned: /model <provider>/<model> inside the session (the gateway turns away unknown ids)";
+        this.notice = (w.mode === "loopback" ? p.name + ": launched on this machine's own magpie gateway"
+          : p.name + ": launched direct against " + (w.endpoint ?? "the gateway") + (w.note ? " — " + w.note : "")) + pinned;
       } catch (e) {
         this.launchNote = String(e?.message ?? e);
       }

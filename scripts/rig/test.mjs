@@ -1354,6 +1354,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert.deepEqual(cards.map(c => c.name), ["DeepSeek", "My Relay", "Office"], "display names ride the server's");
   assert(cards.every(c => c.pool_prefix === "nas"), "pool_prefix names the pool namespace");
   assert.deepEqual(cards[0].payload, { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"] }, "payload IS the server object, untouched");
+  assert(cards.every(c => c.model === undefined), "cards carry no model — the launch pins from the gateway's catalog");
   ok("poolCards: providers + routing groups cast to the unified shape");
 
   // unlike the launch path (whose terminal script the rig never runs), the
@@ -1406,8 +1407,17 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
     adminKey: "mk-rig",
     plainKeys: ["gk-share"],
-    models: { pool: ["nas/deepseek/deepseek-chat", "nas/relay/gpt-5.5"] },
-    routes: { providers: { providers: [] }, "routing-groups": { groups: [] } },
+    models: {
+      pool: [{ id: "deepseek/deepseek-chat", context_window: 131072, max_output_tokens: 16384, display_name: "DeepSeek Chat" }, "deepseek/deepseek-reasoner", "relay/gpt-5.5", "relay/claude-haiku-5.5", { id: "auto/daily", display_name: "Daily" }],
+      client: [{ id: "nas/deepseek/deepseek-chat", context_window: 131072, max_output_tokens: 16384, display_name: "DeepSeek Chat" }, "nas/deepseek/deepseek-reasoner", "nas/relay/gpt-5.5", "nas/relay/claude-haiku-5.5", { id: "nas/auto/daily", display_name: "Daily" }],
+    },
+    routes: {
+      providers: { providers: [
+        { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"] },
+        { id: "relay", name: "My Relay", models: ["relay/gpt-5.5"] },
+      ] },
+      "routing-groups": { groups: [{ id: "office", name: "Office", ref: "auto/daily", members: [] }] },
+    },
   }));
   process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
   delete process.env.MAGPIE_RIG_MODE;
@@ -1421,18 +1431,56 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     return blob;
   };
 
-  // P2 confirmed: the target runs a client of THIS pool -> loopback launch
+  // P2 confirmed: the target runs a client of THIS pool -> loopback launch;
+  // the client's catalog is spelled <poolId>/ + the pool's ref
+  process.env.MAGPIE_RIG_MODE = "client-catalog";
   const info1 = {};
-  const argv1 = await prov.launchPool({ ...poolCard, model: "nas/deepseek/deepseek-chat" }, [], "A", "claude", info1);
+  const argv1 = await prov.launchPool(poolCard, [], "A", "claude", info1);
   assert.equal(info1.pool.mode, "loopback", "a joined client of this pool -> loopback (D4)");
   assert.equal(info1.pool.endpoint, "http://127.0.0.1:3425");
   const blob1 = await settingsOf(argv1);
   assert.equal(blob1.env.ANTHROPIC_BASE_URL, "http://127.0.0.1:3425", "claude env points at the loopback gateway");
   assert.equal(blob1.env.ANTHROPIC_AUTH_TOKEN, "gk-1", "the LAUNCH key travels, never the admin key");
-  assert.equal(blob1.env.ANTHROPIC_MODEL, "nas/deepseek/deepseek-chat", "the model id passes through verbatim (pool namespace)");
+  assert.equal(blob1.model, "nas/deepseek/deepseek-chat", "the pin rides the blob's model key (env-pinned unknown ids trip Claude's interactive check)");
+  assert.equal(blob1.env.ANTHROPIC_MODEL, undefined, "the env channel is gone — it is the warning trigger");
+  const lp = blob1.modelPicker;
+  assert(lp && lp.replaceBuiltInOptions === true, "the pool lineup replaces the built-ins (their names 404 behind the gateway)");
+  assert.deepEqual(lp.options.map(o => o.model), ["nas/deepseek/deepseek-chat", "nas/deepseek/deepseek-reasoner", "nas/relay/gpt-5.5", "nas/relay/claude-haiku-5.5", "nas/auto/daily"], "every pool entry rides the lineup, spelled as that catalog lists it");
+  assert.equal(lp.options[0].label, "DeepSeek", "the pinned row carries the clicked card's name");
+  assert.equal(lp.options[4].model, "nas/auto/daily", "a found group rides its auto/<model> catalog ref");
+  // the unknown-id valves: the client's own remedy for a model id it does
+  // not know (⚠ + hard-coded 1m window / assumed reply cap) — with the vars
+  // set the id stays unrecognized-but-quiet and the window/output ARE the
+  // values. The values are the gateway's declarations for the pinned row
+  // (magpie's per-agent/per-provider windows ride the row already)
+  assert.equal(blob1.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "131072", "the context valve is the pinned row's declared window, not a flat 1m");
+  assert.equal(blob1.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, "16384", "the output valve is the pinned row's declared reply cap");
+  assert.equal(lp.options[4].label, "Daily", "a row with no mgmt provider name degrades to the catalog's display_name");
+  assert(lp.options.every(o => o.behavesAs === undefined), "no behavesAs rewriting: the gateway id's window comes from the valve, not a mapped model's profile");
   assert(!JSON.stringify(argv1).includes("gk-1"), "the launch key stays inside the RAM blob, off the argv");
   assert(!JSON.stringify(argv1).includes("mk-rig"), "the admin key never appears anywhere in the launch");
-  ok("launchPool claude: loopback leg, env shape, launch-key-only discipline, model pass-through");
+  // the group card: its catalog ref (a found group's auto/<model>) is the pin
+  const groupCard = { id: "nas/group/office", name: "Office", kind: "pool-group", payload: { id: "office", ref: "auto/daily" }, pool_prefix: "nas" };
+  const infoG = {};
+  const blobG = await settingsOf(await prov.launchPool(groupCard, [], "A", "claude", infoG));
+  assert.equal(blobG.model, "nas/auto/daily", "a group card pins the group's catalog ref via the model key");
+  assert.equal(blobG.modelPicker.options[0].label, "Office", "the group's pinned row carries the group's name");
+  assert.equal(blobG.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "1000000", "an undeclared window falls to 1m — the client's own assumption, not invented");
+  assert.equal(blobG.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, undefined, "no reply cap is invented when the row declares none");
+  assert.equal(infoG.pool.mode, "loopback", "the group card resolves through the same duality");
+  // the hunt is closed: the blob dump probe is gone, and the providers.js
+  // twins (panel + menu) stay byte-identical
+  for (const twin of ["provider-menu/mods/provider-menu/providers.js", "agent-menu/mods/agent-menu/providers.js"]) {
+    const src = fs.readFileSync(path.join(ROOT, "..", "..", twin), "utf8");
+    assert(!src.includes("pm-blob-debug"), "the launch blob dump is gone (" + twin + ")");
+    assert(!src.includes("TEMP DEBUG"), "no TEMP DEBUG markers remain (" + twin + ")");
+  }
+  assert.equal(
+    fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8"),
+    fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/providers.js"), "utf8"),
+    "the providers.js twins stay byte-identical");
+  delete process.env.MAGPIE_RIG_MODE;
+  ok("launchPool claude: loopback leg, env shape, launch-key-only discipline, catalog-driven pin + lineup + behavesAs");
 
   // loopback answers but serves another pool -> direct, with the D4 note
   process.env.MAGPIE_RIG_MODE = "other-pool";
@@ -1443,6 +1491,9 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert(info2.pool.note.includes("serves gateway zz, not nas"), "the fall-through names BOTH pool ids (D4)");
   const blob2 = await settingsOf(argv2);
   assert.equal(blob2.env.ANTHROPIC_BASE_URL, "http://pool.rig.invalid:3425", "the direct leg points at the asserted endpoint");
+  assert.equal(blob2.model, "deepseek/deepseek-chat", "the direct pin is the provider's first catalog id, in the pool's own spelling");
+  assert.equal(blob2.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "131072", "the direct leg reads the same declared window off the pool catalog");
+  assert(blob2.modelPicker && blob2.modelPicker.options.some(o => o.model === "auto/daily"), "the direct lineup reads the pool's catalog (a found group answers to auto/<model>)");
 
   // a listener our launch key knows nothing of -> the same fall-through
   process.env.MAGPIE_RIG_MODE = "loopback-401";
@@ -1462,13 +1513,16 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   // codex leg: the wiring table's provider entry as -c overrides, key as a
   // MAGPIE_API_KEY reference, model pass-through, extras ride
   const info4 = {};
-  const argv4 = await prov.launchPool({ ...poolCard, model: "nas/deepseek/deepseek-reasoner" }, ["--search"], "A", "codex", info4);
+  process.env.MAGPIE_RIG_MODE = "client-catalog";
+  const argv4 = await prov.launchPool(poolCard, ["--search"], "A", "codex", info4);
   assert.equal(info4.pool.mode, "loopback");
+  delete process.env.MAGPIE_RIG_MODE;
   const flat = argv4.join(" ");
   const un = flat.split("'\\''").join("'"); // undo shellQuote's escape to read the words
   assert(un.includes("model_provider='magpie'"), "the codex leg selects the magpie provider");
   assert(un.includes("base_url='http://127.0.0.1:3425/v1'") && un.includes("model_catalog_url='http://127.0.0.1:3425/v1/codex/models'"), "the provider entry points at the gateway per the wiring table");
-  assert(un.includes("model='nas/deepseek/deepseek-reasoner'"), "the model id passes through verbatim");
+  assert(un.includes("model='nas/deepseek/deepseek-chat'"), "the codex leg pins the same catalog-driven model (client spelling on loopback)");
+  assert(un.includes("supports_websockets=false") && !un.includes("supports_websockets='"), "TOML booleans ride bare — a quoted false is a type error codex refuses (the macOS panel report)");
   assert(flat.includes("--search"), "extra argv rides");
   assert(!flat.includes("gk-1"), "the key is a MAGPIE_API_KEY reference, never a value");
   const m4 = flat.match(/cat '([^']+)'/);
