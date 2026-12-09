@@ -1295,13 +1295,21 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     adminKey: "mk-rig",
     plainKeys: ["gk-share"],
     routes: {
-      providers: [
-        { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"] },
-        { id: "relay", name: "My Relay", models: ["relay/gpt-5.5"] },
-      ],
-      "routing-groups": [
-        { id: "office", name: "Office", members: ["deepseek/deepseek-chat", "relay/gpt-5.5"] },
-      ],
+      // the deployed server's shape: each list rides its report object
+      // ({providers: [...], presets, …} / {groups: [...], models, …})
+      providers: {
+        providers: [
+          { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"] },
+          { id: "relay", name: "My Relay", models: ["relay/gpt-5.5"] },
+        ],
+        presets: [], excluded: [], plugins: [], movable: [], noNew: [],
+      },
+      "routing-groups": {
+        groups: [
+          { id: "office", name: "Office", members: ["deepseek/deepseek-chat", "relay/gpt-5.5"] },
+        ],
+        models: [], pools: [], deciders: [], drawers: [], gatewayKeys: [],
+      },
     },
   }));
   process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
@@ -1329,6 +1337,23 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   // Management-API exec consumes its handoff file itself: zero delta, and
   // old launch-group leftovers must not count against this call
   assert.equal(fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length, shmBefore, "the RAM handoff file died with the call (zero delta)");
+
+  // older builds answer with the bare array (no report wrapper) — same cast
+  const bare = JSON.parse(fs.readFileSync(ROOT + "/mgmt-fixture.json", "utf8"));
+  bare.routes.providers = bare.routes.providers.providers;
+  bare.routes["routing-groups"] = bare.routes["routing-groups"].groups;
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify(bare));
+  const legacyCards = await prov.readCards("magpie", "A", "claude", "nas");
+  assert.deepEqual(legacyCards.map(c => c.id), ["nas/deepseek", "nas/relay", "nas/group/office"], "the bare-array answer casts identically (older builds)");
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
+    adminKey: "mk-rig", plainKeys: ["gk-share"],
+    routes: { providers: { nonsense: true }, "routing-groups": { nonsense: true } },
+  }));
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /not the expected list/, "a report with neither shape reads as version mismatch");
+  const wrapped = JSON.parse(JSON.stringify(bare));
+  wrapped.routes.providers = { providers: bare.routes.providers };
+  wrapped.routes["routing-groups"] = { groups: bare.routes["routing-groups"] };
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify(wrapped));
 
   herdr.setShared(prov.POOLS, { nas: nas("gk-share") });
   await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /admin “any” key/, "a sharing key reads as not-admin (403 gateway_key_not_admin)");
@@ -1359,7 +1384,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     adminKey: "mk-rig",
     plainKeys: ["gk-share"],
     models: { pool: ["nas/deepseek/deepseek-chat", "nas/relay/gpt-5.5"] },
-    routes: { providers: [], "routing-groups": [] },
+    routes: { providers: { providers: [] }, "routing-groups": { groups: [] } },
   }));
   process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
   delete process.env.MAGPIE_RIG_MODE;
@@ -1443,8 +1468,8 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     plainKeys: ["gk-share"],
     models: { pool: ["nas/deepseek/deepseek-chat"] },
     routes: {
-      providers: [{ id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat"] }],
-      "routing-groups": [],
+      providers: { providers: [{ id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat"] }] },
+      "routing-groups": { groups: [] },
     },
   }));
   process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
@@ -1538,7 +1563,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     adminKey: "mk-rig",
     plainKeys: ["gk-share"],
     models: { pool: ["nas/deepseek/deepseek-chat"] },
-    routes: { providers: [{ id: "deepseek", name: "DeepSeek" }], "routing-groups": [] },
+    routes: { providers: { providers: [{ id: "deepseek", name: "DeepSeek" }] }, "routing-groups": { groups: [] } },
   }));
   process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
   delete process.env.MAGPIE_RIG_MODE;
@@ -1642,6 +1667,8 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     ["providers", "check the address and pool id"], ["providers", "the pool key refuses"],
     ["providers", "fill in the pool's details"], ["providers", "no pool profile"],
         ["menu", '? "pool" :'],
+    [panel, "travels in the launch command"], [panel, "ride the launch command itself"],
+    [panel, "no RAM channel — gateway reads"], ["providers", "remains the fallback"],
   ];
   for (const [where, frag] of oldFragments)
     assert(!src(where === "menu" ? "/agent-menu/mods/agent-menu/main.js" : where === "providers" ? "/provider-menu/mods/provider-menu/providers.js" : "/provider-menu/mods/provider-menu/main.js").includes(frag),
@@ -1649,12 +1676,143 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   const newFragments = [
     [panel, '"＋ gateway"'], [panel, '"No gateway connected."'], [panel, '"Connect a gateway"'],
     [panel, '"Connect a magpie gateway"'], [panel, '"gateway id"'], [panel, 'usage on the gateway'],
+    [panel, "no RAM channel — credentials and gateway keys"], [panel, "transient per-user file on "],
     [twin, "the gateway does not accept"], [twin, "the gateway id must be"],
     [menu, "not on gateway "],
   ];
   for (const [text, frag] of newFragments)
     assert(text.includes(frag), `the gateway copy carries ${JSON.stringify(frag)} (ADR 18)`);
   ok("gateway vocabulary: no user-facing pool strings; the gateway copy is in place (ADR 18)");
+}
+
+// --- ADR 19: the no-RAM-channel read path (macOS) ---------------------------
+{
+  const prov = await import("./providers.js");
+  const fs2 = await import("node:fs");
+  try {
+    const tmp = await prov.plantVia(null, null, "sk-verify-tmp");
+    assert(tmp && tmp.transient === true, "the temp-dir channel reports transient");
+    assert(tmp && fs2.readFileSync(tmp.file, "utf8") === "sk-verify-tmp", "the temp file carries the secret whole");
+    assert(tmp && (fs2.statSync(tmp.file).mode & 0o777) === 0o600, "the temp file is 0600");
+    if (tmp) fs2.unlinkSync(tmp.file);
+    // The RAM-channel assertions only hold on a machine that has /dev/shm
+    // (the rig runs on Linux today; this keeps the group portable to a Mac).
+    if (await prov.handoffAvailable(null)) {
+      const shm = await prov.plantSecret(null, "sk-verify-shm");
+      assert(shm && shm.transient === false, "a /dev/shm machine takes the RAM channel");
+      assert(shm && (fs2.statSync(shm.file).mode & 0o777) === 0o600, "the RAM file is 0600 too");
+      if (shm) fs2.unlinkSync(shm.file);
+    }
+    const none = await prov.plantVia("/nonexistent-herdr-rig-dir", null, "sk-verify-no");
+    assert(none === null, "an unusable directory plants nothing (null, not a wrong file)");
+    ok("plantVia/plantSecret: RAM channel, transient channel, 0600 both, null on unusable dir (ADR 19)");
+  } finally {
+    for (const f of fs2.readdirSync("/tmp").filter(n => n.startsWith("herdr-pm."))) try { fs2.unlinkSync("/tmp/" + f); } catch {}
+  }
+}
+
+// A fakebin whose mktemp refuses /dev/shm templates (the RAM channel is
+// dead) and passes everything else through to the real mktemp — the
+// deterministic macOS posture on the Linux rig. Everything the run plants
+// under tmpdir dies with the helper (launches plant for their terminal to
+// read; the rig never runs that terminal, so the sweep is the cleanup).
+async function withDeadShm(tmpdir, run) {
+  const { execSync } = await import("node:child_process");
+  const fakebin = ROOT + "/fakebin-mktemp";
+  fs.mkdirSync(fakebin, { recursive: true });
+  fs.mkdirSync(tmpdir, { recursive: true });
+  const real = execSync("command -v mktemp", { shell: "/bin/sh" }).toString().trim();
+  fs.writeFileSync(fakebin + "/mktemp", "#!/bin/sh\n# rig: the RAM channel is dead — refuse /dev/shm templates, pass the rest through\ncase \"$1\" in /dev/shm/*) exit 1 ;; esac\nexec \"" + real + "\" \"$@\"\n");
+  fs.chmodSync(fakebin + "/mktemp", 0o755);
+  const oldPath = process.env.PATH, oldTmp = process.env.TMPDIR;
+  process.env.PATH = fakebin + ":" + oldPath;
+  process.env.TMPDIR = tmpdir;
+  try { return await run(); }
+  finally {
+    process.env.PATH = oldPath;
+    if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp;
+    fs.rmSync(fakebin, { recursive: true, force: true });
+    fs.rmSync(tmpdir, { recursive: true, force: true });
+  }
+}
+
+// --- ADR 19 seam: the temp leg end-to-end. The Linux rig always has
+// /dev/shm, so the fake mktemp kills exactly the RAM channel and a gateway
+// read must fall through to the per-user temp file — the macOS path,
+// driven deterministically.
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
+    adminKey: "mk-rig", plainKeys: [], models: { pool: [] },
+    routes: { providers: { providers: [{ id: "deepseek", name: "DeepSeek" }] }, "routing-groups": { groups: [] } },
+  }));
+  process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
+  delete process.env.MAGPIE_RIG_MODE;
+  herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
+  const shmBefore = fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length;
+  try {
+    await withDeadShm(ROOT + "/tmpdir-temp-leg", async () => {
+      const cards = await prov.readCards("magpie", null, "claude", "nas");
+      assert.deepEqual(cards.map(c => c.id), ["nas/deepseek"], "a gateway read survives a dead RAM channel via the temp leg");
+      assert.equal(fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length, shmBefore, "nothing landed in /dev/shm (the RAM leg is the refused one)");
+      assert.deepEqual(fs.readdirSync(ROOT + "/tmpdir-temp-leg").filter(f => f.startsWith("herdr-pm.")), [], "the temp handoff files died with the read (trap)");
+    });
+  } finally {
+    fs.rmSync(ROOT + "/mgmt-fixture.json", { force: true });
+    delete process.env.MAGPIE_RIG_FIXTURE;
+    herdr.setShared(prov.POOLS, {});
+  }
+  ok("ADR 19 seam: dead RAM channel → temp-file read end-to-end, trap cleans up");
+}
+
+// --- launch/join channel unification: the same dead-RAM posture must carry
+// launches and join via the temp file too — the credential never rides
+// argv (today's inline fallback puts it in terminals.json forever), the
+// recorded command keeps only the file path, and join is un-blocked.
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
+    adminKey: "mk-rig", plainKeys: [], models: { pool: [] },
+    routes: { providers: { providers: [{ id: "deepseek", name: "DeepSeek" }] }, "routing-groups": { groups: [] } },
+  }));
+  process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
+  delete process.env.MAGPIE_RIG_MODE;
+  herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
+  const shmBefore = fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length;
+  const claudeCard = { name: "Rig Temp", current: true, settings: { env: { ANTHROPIC_AUTH_TOKEN: "sk-rig-temp" } } };
+  const poolCard = { id: "nas/deepseek", name: "DeepSeek", kind: "pool-provider", payload: { id: "deepseek" }, pool_prefix: "nas" };
+  try {
+    await withDeadShm(ROOT + "/tmpdir-launch-leg", async () => {
+      const tmp = ROOT + "/tmpdir-launch-leg";
+      // claude launch: the settings blob plants into the temp dir; the secret
+      // appears nowhere in the recorded argv
+      const argv = await prov.launchArgv(claudeCard, [], null, "claude", null, {});
+      assert(!JSON.stringify(argv).includes("sk-rig-temp"), "claude launch: the token never rides argv");
+      assert(JSON.stringify(argv).includes(tmp) && JSON.stringify(argv).includes("herdr-pm."), "claude launch: the recorded command carries the temp file path");
+      // the MCP-carry legs (handoffSourced — where the removed inline
+      // fallbacks lived): sourced assignments ride the temp file too
+      const hs = await prov.handoffSourced(null, [["PMX", "sk-hs-secret"]], "PMX", "echo ok");
+      assert(!JSON.stringify(hs).includes("sk-hs-secret"), "mcp-carry leg: sourced secrets never ride argv");
+      assert(JSON.stringify(hs).includes(tmp), "mcp-carry leg: the assignments ride the temp file path");
+      // pool codex launch: MAGPIE_API_KEY via the temp handoff, not env argv
+      const poolArgv = await prov.launchPool(poolCard, [], null, "codex");
+      assert(!JSON.stringify(poolArgv).includes("gk-1"), "pool codex launch: the launch key never rides argv");
+      assert(JSON.stringify(poolArgv).includes(tmp), "pool codex launch: the launch key rides the temp file path");
+      // join: un-blocked on a no-RAM machine — the key rides the temp file
+      const join = await prov.poolProvisionArgv(null, "nas", false);
+      assert(!join.join("").includes("gk-1"), "join: the gateway key never rides argv");
+      assert(join.join("").includes(tmp) && /cat \S*herdr-pm\./.test(join.join("")), "join: the key is cat'd from the temp file");
+      assert(/^trap 'rm -f \S+herdr-pm\.[A-Za-z0-9.\/]*' EXIT INT TERM; /.test(join[2]), "join: the key file's trap opens the script — it fires even when the installer fails first");
+      assert.equal(fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length, shmBefore, "nothing landed in /dev/shm anywhere (the RAM leg is dead)");
+    });
+  } finally {
+    fs.rmSync(ROOT + "/mgmt-fixture.json", { force: true });
+    delete process.env.MAGPIE_RIG_FIXTURE;
+    herdr.setShared(prov.POOLS, {});
+  }
+  ok("launch/join channel: dead RAM → temp-file handoff, secrets never in argv");
 }
 
 // --- installer (sheet-compat T2): p1-install.sh against both factory shapes ---

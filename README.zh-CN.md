@@ -19,7 +19,7 @@ Claude Code 与 Codex 已在 sandbox 与真机(macOS、Linux)验证，含跨机�
 
 - Herdr 桌面应用。这是一个 Herdr mod，不是独立应用。
 - cc-switch（在其中配好供应商），或以 magpie 网关作身份源（两者二选一，面板按机器选视图）。cc-switch 仍是编辑其供应商的唯一入口；magpie server 由你自行架设（mod 只验证你给出的 endpoint，从不配置网络）。
-- 每台显示 cc-switch 菜单的机器装有 sqlite3；读取 magpie 网关视图之处装有 `curl`。macOS 自带 sqlite3。Linux 上执行 `sudo apt install sqlite3`。
+- 每台显示 cc-switch 菜单的机器装有 sqlite3；读取 magpie 网关视图之处装有 `curl`。macOS 自带 sqlite3。Linux 上执行 `sudo apt install sqlite3`。macOS 无 `/dev/shm`：一切密钥——网关读取、agent 启动、接入网关——都经按用户的临时文件(0600,一经使用即移除)传递,替代 RAM 文件;面板会如实明示;面板在向此类机器跨机启动前会先询问(agent-menu 的直接点击同样植入临时文件、不询问)。
 - CLI 本体。`claude` 与 `codex` 装在它们运行的机器上。
 
 ## 安装
@@ -81,7 +81,7 @@ claude() {
 
 无头机只运行 core 与 CLI。无头机上不需要安装。菜单打开时读取该机自己的 `~/.cc-switch/cc-switch.db`。把数据库带到该机由用户自行解决。用 cc-switch 自带的同步(WebDAV)，或在装有 cc-switch GUI 的机器上配置。
 
-无头机也可以没有自己的数据库。在 GUI 机的 space 里刷新面板，切到无头机的 space，在那里点击供应商即可。身份随启动命令本身传递。面板记住上次刷新所用的机器；启动落在当前 space。要用无头机自己的数据库，切到它的 space 再刷新。
+无头机也可以没有自己的数据库。在 GUI 机的 space 里刷新面板，切到无头机的 space，在那里点击供应商即可。身份经交接文件传递——被记录的命令只含其路径。面板记住上次刷新所用的机器；启动落在当前 space。要用无头机自己的数据库，切到它的 space 再刷新。
 
 ## 更新
 
@@ -111,9 +111,9 @@ herdr-app do layout.switch '{"name":"main"}'
 - Windows 暂不支持作为 GUI 机或启动目标：启动命令使用 `env`、`bash` 与 `/dev/shm`（Windows 配方待做）；从 Windows space 启动会显示解释弹窗。Windows 机器可以作为数据库源——读取它的 cc-switch.db 只需要那台机器装有 sqlite3。
 - 某些供应商只能经 cc-switch 本身运行：官方 OAuth 账号，以及需要本地路由的格式。它们灰显并注明原因。本 mod 不启动它们。
 - 本 mod 绝不自行添加 `--dangerously-skip-permissions` 或任何其他参数。参数只能经用户记录的 `args` 行进入启动。
-- 凭据经内存交接送达 CLI（机器支持时）：一次 exec 把凭据写入 `/dev/shm` 下的 0600 文件，终端命令只读取该路径并随即删除文件——不落盘，也不进被记录的启动命令。无 `/dev/shm` 的机器（macOS）回落为凭据随启动命令本身传递：此时目标机上的 herdr core 会把启动命令（含凭据）记录进状态文件 `~/.local/state/herdr-core/<会话>/terminals.json`，且无自动清理；跨机借用的首次启动会按机器对弹窗确认。回落形态下，活会话期间命令也出现在 `/proc` 里。细节见 DESIGN.md §6。
+- 凭据经交接文件送达 CLI，绝不走命令行：一次 exec 把凭据写入 0600 文件——有 `/dev/shm` 的机器在 `/dev/shm` 下，没有的（macOS）用按用户的临时文件、终端一读即删——被记录的启动命令只含文件路径。向无 RAM 通道机器的跨机首次启动会按机器对弹窗确认。细节见 DESIGN.md §6。
 - 仅存在于 live 设置文件(`~/.claude/settings.json`)里的环境变量键会被逐次启动挡掉。`CLAUDE_CODE_*` 等调优键应配在各供应商上(cc-switch 里)，而不是只写在 live 文件里。
-- 携带的 MCP 定义 env 里可含 token。它们与凭据走同一内存交接；无 /dev/shm 的机器上随启动命令传递(跨机弹窗先确认)，且定义在启动进程存活期间停留在其命令行上。在目标机上携带集与该机自有定义合并——同名时携带的定义在该会话胜出。
+- 携带的 MCP 定义 env 里可含 token。它们与凭据走同一交接——有 RAM 通道的机器走 RAM，否则走按用户的临时文件(跨机弹窗先确认)；定义在启动进程存活期间停留在其命令行上。在目标机上携带集与该机自有定义合并——同名时携带的定义在该会话胜出。
 - 会话复制把工作区文件写到目标机磁盘——含 `.env` 与凭据；确认弹窗在运行前写明。上述启动凭据通道不覆盖工作区内容，且传输分块搭乘 exec 命令行——复制运行期间，文件内容会短暂出现在接收机的进程列表里。
 - 无头机上，数据库由用户自行解决。`scripts/seed-cc-switch-db.py` 是验证工具，不是建库方式。
 

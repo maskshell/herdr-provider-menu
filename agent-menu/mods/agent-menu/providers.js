@@ -107,9 +107,13 @@ function shellQuote(word) {
 // /dev/shm (RAM-backed: never on disk, gone on reboot), and the terminal
 // script only reads the PATH, deletes itself on exit, and refuses loudly
 // when the file is gone (herdr may restart a terminal after its session
-// died). Machines without /dev/shm (macOS) fall back to the inline argv —
-// the old, documented persistence posture — and the panel asks before a
-// cross-machine launch only in that fallback case.
+// died). Machines without /dev/shm (macOS) have no RAM channel: every
+// channel — reads, launches, join — plants a transient 0600 file in the
+// machine's temp dir instead (the same never-in-argv discipline; reads
+// delete it at once, launches when the terminal reads it) — ADR 19 for
+// reads, ADR 20 for launches and join, whose old inline-argv fallback is
+// gone. The panel says so in the view, and a CROSS-machine launch onto a
+// no-RAM machine asks first (a same-machine launch never asks).
 
 const SHM_DIR = "/dev/shm";
 const shmAvailable = new Map();
@@ -127,17 +131,42 @@ export async function handoffAvailable(machine = null) {
   return ok;
 }
 
-/// Plant a secret on the machine and return the RAM file's path, or null
-/// (caller falls back to the inline argv). mktemp names are [A-Za-z0-9./],
-/// safe to embed unquoted in the scripts below.
-async function handoffFile(machine, secret) {
+// ADR 20 removed the inline argv fallback (and handoffFile with it):
+// launches and join plant through plantSecret (RAM channel, then the
+// transient per-user temp file) and refuse when both channels are dead — a
+// credential that rides the command line is recorded in terminals.json
+// FOREVER, strictly worse than a 0600 temp file that dies with its reader.
+
+/// Both channels dead — the honest refusal (the old inline fallback is the
+/// one exposure that never comes back).
+const NO_CHANNEL = "no handoff channel on this machine (neither /dev/shm nor a usable temp dir) — the credential refuses to ride the command line";
+
+/// The planting wire, generalized over the directory (the rig seam): dir
+/// set = that directory (the RAM channel); dir null = the machine's temp
+/// dir — the no-RAM-channel fallback (macOS has no /dev/shm). A temp file
+/// is disk-backed for a millisecond window: deleted by the consumer at
+/// once, never in argv, nothing persistent (ADR 19). Returns
+/// {file, transient} — transient true means the temp-dir channel was used
+/// and the caller may want to say so — or null when nothing could be
+/// planted. mktemp names are [A-Za-z0-9./], safe to embed unquoted in the
+/// scripts below (a TMPDIR with whitespace fails at plant time and refuses
+/// honestly); export also serves as the rig seam.
+export async function plantVia(dir, machine, secret) {
   if (!secret) return null;
+  const spec = dir ? dir + "/herdr-pm.XXXXXXXXXXXX" : "${TMPDIR:-/tmp}/herdr-pm.XXXXXXXXXXXX";
+  let r = null;
   try {
-    const r = await exec("sh", ["-c",
-      "f=$(mktemp " + SHM_DIR + "/herdr-pm.XXXXXXXXXXXX) && chmod 600 \"$f\" && printf %s " + shellQuote(secret) + " > \"$f\" && printf %s \"$f\""],
+    r = await exec("sh", ["-c",
+      "f=$(mktemp " + spec + ") && chmod 600 \"$f\" && printf %s " + shellQuote(secret) + " > \"$f\" && printf %s \"$f\""],
       { on: machine });
-    return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : null;
-  } catch { return null; }
+  } catch { r = null; }
+  return r && r.code === 0 && r.stdout.trim() ? { file: r.stdout.trim(), transient: !dir } : null;
+}
+
+/// The read channel: RAM when the machine has it, transient temp file when
+/// it doesn't (never argv).
+export async function plantSecret(machine, secret) {
+  return (await plantVia(SHM_DIR, machine, secret)) ?? (await plantVia(null, machine, secret));
 }
 
 /// The terminal script wrapper: read the secret, DELETE the file at once
@@ -155,11 +184,15 @@ function handoffScript(file, body) {
 /// the required var, then runs body. The body sees the values through
 /// $NAME references — the RECORDED command line (terminals.json) keeps the
 /// references, never the values, which is the point: MCP server configs
-/// carry tokens in their env. Lives in RAM like every handoff file.
-async function handoffSourced(machine, assignments, required, body) {
+/// carry tokens in their env. Lives in a handoff file — RAM where the
+/// machine has it, the transient per-user temp channel otherwise (ADR 20).
+/// Exported as the rig seam: the claude/codex MCP-carry legs route through
+/// here, so the dead-RAM pin drives both without their db fixtures.
+export async function handoffSourced(machine, assignments, required, body) {
   const content = assignments.map(([n, v]) => n + "=" + shellQuote(String(v))).join("\n");
-  const file = await handoffFile(machine, content);
-  if (!file) return null;
+  const planted = await plantSecret(machine, content);
+  if (!planted) throw new Error(NO_CHANNEL);
+  const file = planted.file;
   const die = "{ echo 'provider credential file missing (session ended?) — relaunch from the menu'; exit 1; }";
   return ["bash", "-c",
     '[ -f ' + file + ' ] || ' + die + '; . ' + file + '; rm -f ' + file
@@ -266,9 +299,13 @@ function launchableCard(settings) {
 /// rc = {login} switches to the profile-following form: a shell-quoted
 /// command string under bash -[l]ic, so the person's aliases AND functions
 /// resolve claude (word vectors carry functions only). env -u still wraps it.
-/// mcp = {text, only} in the no-handoff fallback: the JSON rides the argv
-/// itself (tokens included — the documented fallback posture, same class
-/// as the credential's inline form; the cross-machine dialog asks first).
+/// mcp = {text, only}: the MCP JSON rides the argv here (tokens included —
+/// this builder is no longer a launch fallback; the launch path sources the
+/// MCP JSON through the handoff as $PMM).
+/// The inline argv shape (the credential rides the command line) — ADR 20
+/// removed it as a launch fallback (launches always plant; both channels
+/// dead → refusal). Kept as the rig's unit surface over the argv builders
+/// and the documented contrast shape.
 export function claudeArgv(settings, extra = [], rc = null, mcp = null) {
   const unset = UNSET.flatMap(u => ["-u", u]);
   const mcpWords = mcp ? ["--mcp-config", mcp.text, ...(mcp.only ? ["--strict-mcp-config"] : [])] : [];
@@ -351,8 +388,8 @@ const claudeHarness = {
 
   /// Reads the machine's live ~/.claude/settings.json first (unreadable →
   /// no blocks; upstream warns and proceeds the same way). The settings JSON
-  /// goes through the RAM handoff when the machine has /dev/shm; the inline
-  /// argv remains the fallback. mcp = {servers, only} (T11): the MCP JSON
+  /// goes through the handoff — RAM when the machine has /dev/shm, the
+  /// transient temp channel otherwise (ADR 20). mcp = {servers, only} (T11): the MCP JSON
   /// rides the same handoff as a second assignment ($PMM → --mcp-config,
   /// --strict-mcp-config when only), so its tokens stay off the recorded
   /// command line too.
@@ -376,25 +413,21 @@ const claudeHarness = {
       ? ' --mcp-config "$PMM"' + (mcp.only ? " --strict-mcp-config" : "")
       : "";
     if (mcp) {
-      const argv = await handoffSourced(machine, [
+      return handoffSourced(machine, [
         ["PMS", JSON.stringify(settings)],
         ["PMM", JSON.stringify({ mcpServers: mcp.servers })],
       ], "PMS", rc
         ? 'export PMS PMM; exec env ' + unset + " bash " + (rc.login ? "-lic" : "-ic") + " "
           + shellQuote('claude --settings "$PMS"' + mcpLine + (tail ? " " + tail : ""))
         : 'exec env ' + unset + ' claude --settings "$PMS"' + mcpLine + (tail ? " " + tail : ""));
-      if (argv) return argv;
-      return claudeArgv(settings, extra, rc, { text: JSON.stringify({ mcpServers: mcp.servers }), only: mcp.only });
     }
-    const file = await handoffFile(machine, JSON.stringify(settings));
-    if (file) {
-      // rc mode exports the JSON for the inner profile shell ($PMS); the
-      // plain mode uses "$s" directly — bash never re-evaluates var values.
-      return handoffScript(file, rc
-        ? 'export PMS="$s"; exec env ' + unset + " bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote('claude --settings "$PMS"' + (tail ? " " + tail : ""))
-        : 'exec env ' + unset + ' claude --settings "$s"' + (tail ? " " + tail : ""));
-    }
-    return claudeArgv(settings, extra, rc);
+    const planted = await plantSecret(machine, JSON.stringify(settings));
+    if (!planted) throw new Error(NO_CHANNEL);
+    // rc mode exports the JSON for the inner profile shell ($PMS); the
+    // plain mode uses "$s" directly — bash never re-evaluates var values.
+    return handoffScript(planted.file, rc
+      ? 'export PMS="$s"; exec env ' + unset + " bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote('claude --settings "$PMS"' + (tail ? " " + tail : ""))
+      : 'exec env ' + unset + ' claude --settings "$s"' + (tail ? " " + tail : ""));
   },
 };
 
@@ -774,8 +807,8 @@ export async function stageCatalog(machine, slug, json) {
 /// the command line — env_key beats a leftover bearer, upstream §codex_terminal);
 /// CODEX_HOME is pinned so a shell-exported one cannot redirect the process.
 /// rc = {login} switches to the profile-following bash -[l]ic form, same as claude.
-/// mcp = {overrides} in the no-handoff fallback: the -c strings ride the
-/// argv (tokens included — the documented fallback posture).
+/// The inline argv builder — like claudeArgv, no longer a launch fallback
+/// (ADR 20); the rig exercises the override/refusal machinery through it.
 export function codexArgv(card, liveText, liveLogin, extra = [], rc = null, homeDir = null, mcp = null, plain = false, staged = null) {
   const env = [CODEX_KEY_ENV + "=" + (card.key || "")];
   if (homeDir) env.push("CODEX_HOME=" + homeDir.replace(/\/+$/, "") + "/.codex");
@@ -879,8 +912,8 @@ const codexHarness = {
 
   /// Reads the machine's live ~/.codex/config.toml (unreadable → no
   /// neutralization) and auth.json (login flag), pins CODEX_HOME. The key
-  /// goes through the RAM handoff when the machine has /dev/shm; the inline
-  /// env word remains the fallback. mcp = {servers, only} (T11): each
+  /// goes through the handoff — RAM when the machine has /dev/shm, the
+  /// transient temp channel otherwise (ADR 20). mcp = {servers, only} (T11): each
   /// carried server becomes a -c mcp_servers.<name>={…} override; with the
   /// handoff the strings travel as sourced assignments ($PMMn → -c
   /// "$PMMn"), so their env tokens stay off the recorded command line.
@@ -942,7 +975,7 @@ const codexHarness = {
       const overrides = mcpOverrides(mcp);
       const names = overrides.map((_, i) => "PMM" + i);
       const mcpWords = overrides.map((_, i) => ' -c "$PMM' + i + '"').join("");
-      const argv = await handoffSourced(machine,
+      return handoffSourced(machine,
         [[CODEX_KEY_ENV, String(card.key ?? "")], ...overrides.map((o, i) => ["PMM" + i, o])],
         CODEX_KEY_ENV,
         "export " + [CODEX_KEY_ENV, ...names].join(" ") + "; " + homeEnv + (rc
@@ -951,18 +984,14 @@ const codexHarness = {
               + (extra.length ? " " + extra.map(shellQuote).join(" ") : ""))
           : "exec codex --no-daemon " + codexOverrides(card, liveText, login, plain, staged).map(shellQuote).join(" ") + mcpWords
             + (extra.length ? " " + extra.map(shellQuote).join(" ") : "")));
-      if (argv) return argv;
-      return codexArgv(card, liveText, login, extra, rc, homeDir, { overrides }, plain, staged);
     }
-    const file = await handoffFile(machine, String(card.key ?? ""));
-    if (file) {
-      const quoted = ["codex", "--no-daemon", ...codexOverrides(card, liveText, login, plain, staged), ...extra].map(shellQuote).join(" ");
-      const head = "export " + CODEX_KEY_ENV + '="$s"; ' + homeEnv;
-      return handoffScript(file, rc
-        ? head + "exec bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote(quoted)
-        : head + "exec " + quoted);
-    }
-    return codexArgv(card, liveText, login, extra, rc, homeDir, null, plain, staged);
+    const planted = await plantSecret(machine, String(card.key ?? ""));
+    if (!planted) throw new Error(NO_CHANNEL);
+    const quoted = ["codex", "--no-daemon", ...codexOverrides(card, liveText, login, plain, staged), ...extra].map(shellQuote).join(" ");
+    const head = "export " + CODEX_KEY_ENV + '="$s"; ' + homeEnv;
+    return handoffScript(planted.file, rc
+      ? head + "exec bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote(quoted)
+      : head + "exec " + quoted);
   },
 };
 
@@ -1445,17 +1474,19 @@ export async function poolCards(machine, poolId) {
   if (providers.reason) throw new Error(poolError(providers));
   const groups = await mgmtGet(machine, profile, "routing-groups");
   if (groups.reason) throw new Error(poolError(groups));
-  if (!Array.isArray(providers.json) || !Array.isArray(groups.json))
+  const plist = unwrapList(providers.json, "providers");
+  const glist = unwrapList(groups.json, "groups");
+  if (!plist || !glist)
     throw new Error("gateway " + String(poolId) + ": the Management API answer is not the expected list — server version mismatch?");
   return [
-    ...providers.json.map(p => ({
+    ...plist.map(p => ({
       id: poolId + "/" + String(p.id ?? p.name),
       name: String(p.name ?? p.id),
       kind: "pool-provider",
       payload: p,
       pool_prefix: poolId,
     })),
-    ...groups.json.map(g => ({
+    ...glist.map(g => ({
       id: poolId + "/group/" + String(g.id ?? g.name),
       name: String(g.name ?? g.id),
       kind: "pool-group",
@@ -1463,6 +1494,17 @@ export async function poolCards(machine, poolId) {
       pool_prefix: poolId,
     })),
   ];
+}
+
+/// The deployed server wraps each Management-API list in its report object
+/// (the providers route answers {providers: [...], presets, …}, the
+/// routing-groups route {groups: [...], models, …}) while older builds
+/// answer with the bare array — accept both, keyed by the list's own field
+/// name; anything else is the version-mismatch error above.
+function unwrapList(json, field) {
+  if (Array.isArray(json)) return json;
+  if (json && typeof json === "object" && Array.isArray(json[field])) return json[field];
+  return null;
 }
 
 /// The Management API's base URL: the user-asserted endpoint (Connect page /
@@ -1520,17 +1562,23 @@ function poolError(reply) {
 }
 
 /// One authenticated GET on the common wire: the key never rides argv
-/// (terminals.json keeps argv, ps shows it) — it is planted in a RAM
-/// handoff file and consumed by curl --header @file, which the script
-/// deletes right after (the unified exposure model, §5). curl is the
+/// (terminals.json keeps argv, ps shows it) — it is planted in a handoff
+/// file (RAM, or the transient temp channel) and consumed by curl --header
+/// @file, which the script deletes right after (the unified model, §5). curl is the
 /// prerequisite (the sqlite3 precedent — RECIPE names it).
 async function curlGet(machine, url, key) {
-  const file = await handoffFile(machine, "Authorization: Bearer " + key);
-  if (!file)
-    throw new Error("no RAM handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
+  const planted = await plantSecret(machine, "Authorization: Bearer " + key);
+  if (!planted)
+    throw new Error("no RAM or temp handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
+  // The file path is shell-quoted (a TMPDIR with whitespace must not
+  // word-split the rm), and the trap removes it on TERM/INT/EXIT too —
+  // a killed or timed-out read must not leave the key behind (a SIGKILL
+  // can still, and the OS temp sweep is then the backstop).
+  const f = shellQuote(planted.file);
   const r = await exec("sh", ["-c",
-    'out=$(curl -sS --max-time 8 --header @' + file + " " + shellQuote(url)
-    + " -w '\\n%{http_code}'); rc=$?; rm -f " + file + "; printf '%s\\n%s' \"$rc\" \"$out\""],
+    'f=' + f + "; trap 'rm -f \"$f\"' EXIT TERM INT; "
+    + 'out=$(curl -sS --max-time 8 --header @"$f" ' + shellQuote(url)
+    + " -w '\\n%{http_code}'); rc=$?; rm -f \"$f\"; printf '%s\\n%s' \"$rc\" \"$out\""],
     { on: machine, timeout: 15000 });
   return readMgmtReply(r.stdout, r.stderr);
 }
@@ -1608,9 +1656,9 @@ function tomlSafe(value, what) {
 
 /// The codex leg (D4): the magpie wiring table's provider entry as -c
 /// overrides — one process, the live config.toml untouched. The launch key
-/// rides the RAM handoff as $s (the recorded argv keeps the MAGPIE_API_KEY
-/// reference, never the value); the inline fallback (no /dev/shm) is the
-/// cc-switch codex path's accepted argv shape, same one exposure model.
+/// rides the handoff as $s (the recorded argv keeps the MAGPIE_API_KEY
+/// reference, never the value) — RAM channel, transient temp file otherwise
+/// (ADR 20); no inline fallback remains anywhere.
 async function poolCodexArgv(machine, endpoint, key, model, extra, rc) {
   const ep = tomlSafe(endpoint, "endpoint");
   const overrides = [
@@ -1620,18 +1668,18 @@ async function poolCodexArgv(machine, endpoint, key, model, extra, rc) {
   if (model) overrides.push("model='" + tomlSafe(model, "model id") + "'");
   const tail = extra.map(shellQuote).join(" ");
   const words = ["codex", "--no-daemon", ...overrides.flatMap(o => ["-c", shellQuote(o)]), ...(tail ? [tail] : [])].join(" ");
-  const file = await handoffFile(machine, key);
-  if (file) return handoffScript(file, rc
+  const planted = await plantSecret(machine, key);
+  if (!planted)
+    throw new Error("no RAM or temp handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
+  return handoffScript(planted.file, rc
     ? 'export MAGPIE_API_KEY="$s"; exec env MAGPIE_API_KEY="$MAGPIE_API_KEY" bash ' + (rc.login ? "-lic" : "-ic") + " " + shellQuote(words)
     : 'exec env MAGPIE_API_KEY="$s" ' + words);
-  return ["env", "MAGPIE_API_KEY=" + key, "codex", "--no-daemon",
-    ...overrides.flatMap(o => ["-c", o]), ...extra];
 }
 
 /// The launch verb for a pool card (D4): resolve the per-machine endpoint,
 /// then synthesize per harness — claude gets a pool env card through the
-/// existing harness launch (its leak-blocks, hooks policy, RAM handoff and
-/// audit all apply unchanged; a pool carries no MCP set), codex gets the
+/// existing harness launch (its leak-blocks, hooks policy, handoff channel
+/// and audit all apply unchanged; a pool carries no MCP set), codex gets the
 /// provider-entry overrides. Model ids pass through verbatim (the pool
 /// namespace spells `<pool>/<provider>/<model>`); no model given, the agent
 /// picks natively in its own /model. `info.pool` carries the endpoint
@@ -1729,18 +1777,23 @@ export async function poolProvisionArgv(machine, poolId, install) {
   if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
   const base = poolBase(profile.endpoint);
   if (!base) throw new Error("the gateway profile has no endpoint — reconnect the gateway in the panel");
-  const file = await handoffFile(machine, String(profile.launchKey));
-  if (!file)
-    throw new Error("no RAM handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
+  const planted = await plantSecret(machine, String(profile.launchKey));
+  if (!planted)
+    throw new Error("no RAM or temp handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
+  const file = planted.file;
   const die = '{ echo \'provider credential file missing (session ended?) — retry from the menu\'; exit 1; }';
-  const join = 'PMK="$(cat ' + file + ' 2>/dev/null)"; [ -n "$PMK" ] || ' + die + "; rm -f " + file
+  // the trap opens the SCRIPT, before the installer: an install failure
+  // still removes the planted key file (the join-only variant is unchanged
+  // in effect — rm -f on an already-removed path is a no-op)
+  const head = "trap 'rm -f " + file + "' EXIT INT TERM; ";
+  const join = "PMK=\"$(cat " + file + " 2>/dev/null)\"; [ -n \"$PMK\" ] || " + die + "; rm -f " + file
     + '; echo "adding gateway ' + shellQuote(String(poolId)) + ' (additive — gateways already on this machine stay)…"; '
     + "magpie provider add remote-magpie \"$PMK\" url=" + shellQuote(base) + " id=" + shellQuote(String(poolId))
     + '; st=$?; echo; [ $st -eq 0 ] && echo "added gateway ' + shellQuote(String(poolId))
     + ' — click the card again to launch" || echo "join failed (exit $st) — check the address and gateway id"';
-  return ["bash", "-c", install
+  return ["bash", "-c", head + (install
     ? "echo 'installing magpie (official installer)…'; curl -fsSL https://usemagpie.ai/install.sh | sh; st=$?; [ $st -eq 0 ] || { echo \"install failed (exit $st) — install manually and retry\"; exit $st; }; echo; " + join
-    : join];
+    : join)];
 }
 
 /// The panel's rows for one machine+app — the source seam, one call: the

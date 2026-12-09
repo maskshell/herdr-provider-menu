@@ -225,6 +225,7 @@ export default class ProviderMenu extends View {
     this.src = shared(SRC) ?? {};
     this.agents = shared(KNOWN)?.[""] ?? []; // section icons render at once, re-check below
     this.note = "";
+    this.channelNote = "";
     this.launchNote = "";
     this.notice = "";
     // An in-flight session move (T12): staged in shared() so it survives
@@ -305,6 +306,11 @@ export default class ProviderMenu extends View {
         setShared(SRC, this.src);
         const pool = this.pool ?? Object.keys(poolProfiles())[0] ?? null;
         this.poolStatusRow = this.source === "magpie" && pool ? await poolStatus(machine, pool) : null;
+        // ADR 19/20: no /dev/shm on macOS — every secret (reads, launches,
+        // join) travels via a transient per-user 0600 file instead of the
+        // RAM channel; say so instead of silently differing.
+        this.channelNote = !(await handoffAvailable(machine))
+          ? "this machine has no RAM channel — credentials and gateway keys travel via a transient per-user file, removed when used" : "";
         this.note = "";
       } catch (e) {
         this.note = String(e?.message ?? e);
@@ -324,11 +330,12 @@ export default class ProviderMenu extends View {
   }
 
   /// A cross-machine launch (the shown list came from another machine than
-  /// the active space — REVIEW Pass 33) only needs consent when the launch
-  /// would PERSIST the credential: with the RAM handoff (Pass 37, /dev/shm)
-  /// nothing lands on disk and the command line stays clean, so no dialog.
-  /// Machines without /dev/shm (macOS) fall back to the inline argv — there
-  /// the first launch per source>target pair asks (Pass 36).
+  /// the active space — REVIEW Pass 33) asks on the first launch per
+  /// source>target pair when the target has no RAM channel: there the
+  /// credential travels via a transient per-user file that touches the
+  /// target's disk until its terminal reads it (RAM machines land nothing,
+  /// so they never ask — Pass 36/37; ADR 20 removed the old inline-argv
+  /// fallback that used to make this dialog about the command line).
   launch(p, cx, app) {
     // T12: an armed move reroutes the provider click — same harness, other
     // machine, and the confirm dialog runs the transfer. While a transfer
@@ -856,7 +863,7 @@ export default class ProviderMenu extends View {
       .child(line("The target keeps its own MCP definitions; carried ones are added, and on the same name the carried definition wins for that session.", 8))
       .child(line("Only mine: that session uses just the carried set — the target's own MCP servers stay off for it.", 8))
       .child(line("hooks: off by default for cross-machine launches — the card's hooks point at this machine's files. The hooks switch carries them as-is, riding the session's settings.", 8))
-      .child(line("MCP definitions and settings blobs can hold tokens in their env. They travel the same RAM-only handoff as credentials; where the target has no /dev/shm they ride the launch command itself, and the cross-machine dialog asks first. The path audit names env keys, never values.", 8))
+      .child(line("MCP definitions and settings blobs can hold tokens in their env. They travel the same handoff as credentials: the machine's RAM channel where it has one, otherwise a transient per-user file removed when the terminal reads it — and the cross-machine dialog asks first. The path audit names env keys, never values.", 8))
       .child(previewBlock())
       .child(h_flex().pt(14).gap(8).justify_end()
         .child(h_flex().id("pm-ok").h(30).px(12).items_center().rounded(8)
@@ -1430,7 +1437,7 @@ export default class ProviderMenu extends View {
       .child(div().pt(8).text_size(12.3)
         .child((this.bProvider?.name ?? "This provider") + " comes from " + name(this.bSrc) + "'s database. The launch runs on " + name(this.bDst) + "."))
       .child(div().pt(8).text_size(12.3)
-        .child("The credential (and any carried MCP definitions) travels in the launch command. Herdr's core on " + name(this.bDst) + " records that command in its state file terminals.json. The record stays after the terminal closes; nothing cleans it automatically. Live sessions also show the command in /proc."))
+        .child("The target machine has no RAM channel, so the credential (and any carried MCP definitions) travels via a transient per-user file on " + name(this.bDst) + ": the file is 0600 and is removed as soon as the terminal reads it. The recorded command keeps only the file's path — but until the read, the credential briefly sits in that machine's temp directory."))
       .child(div().pt(8).text_size(11.5).text_color(t.dim)
         .child("To keep a credential off a machine, launch from that machine's own database instead."))
       .when(this.bCross, el => el.child(div().pt(8).text_size(12.3).text_color(t.foreground)
@@ -1703,6 +1710,8 @@ export default class ProviderMenu extends View {
       .when(this.source !== "magpie", el => el.child(this.mcpRow()))
       .when(this.source !== "magpie", el => el.child(this.hooksRow()))
       .when(this.source === "magpie", el => el.child(this.poolRow()))
+      .when(!this.note && this.channelNote,
+        el => el.child(div().px(6).text_size(10.5).text_color(t.dim).child(this.channelNote)))
       .child(this.foldRow())
       .when(!unix, el => el.child(div().flex_1().px(6).py(8).text_color(t.dim)
         .child("Windows lands in Phase 2 (test T3).")))
