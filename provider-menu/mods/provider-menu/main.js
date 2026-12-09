@@ -1521,9 +1521,9 @@ export default class ProviderMenu extends View {
   connectDialog() {
     const t = theme();
     const p = props() ?? {};
-    const field = (key, label, hint, secret) => v_flex().pt(8).gap(2)
+    const field = (key, label, hint, secret) => v_flex().pt(7).gap(2)
       .child(div().text_size(11).text_color(t.dim).child(label))
-      .child(Input.new(this.cInput[key]).h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.3))
+      .child(Input.new(this.cInput[key]).h(28).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.3))
       .when(hint, el => el.child(div().text_size(10.5).text_color(t.dim).child(hint)));
     const save = cx => {
       const profile = {
@@ -1550,23 +1550,32 @@ export default class ProviderMenu extends View {
     };
     return v_flex().id("connect-pool-dialog").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
-      .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
+      // h_full takes the overlay's definite height — without it the root is
+      // content-sized and any growth (the refusal note, tall fonts) pushes
+      // the footer past the overlay's clip line, where the buttons vanish.
+      .w_full().h_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(15).font_semibold().child("Connect a magpie pool"))
         .child(this.escChip(p)))
       .child(div().pt(4).text_size(11.5).text_color(t.dim)
         .child("Recorded on this machine only. The pool id prefixes every model id; the endpoint is yours to assert — copy it from the server's Gateway → Connect page (a bare host gets the gateway's :3425)."))
-      .child(field("id", "pool id", "a short slug — lowercase letters, digits, dashes; reusing an existing id updates that profile"))
-      .child(field("name", "display name (optional)", ""))
-      .child(field("endpoint", "endpoint", ""))
-      .child(field("adminKey", "admin key", "admin “any” gateway key, made once on the server — reads the pool only"))
-      .child(field("launchKey", "launch key", "a regular enabled gateway key — launches use this, never the admin key"))
-      .when(this.cNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.cNote)))
-      .child(h_flex().pt(12).gap(8).justify_end()
-        .child(h_flex().id("pc-cancel").h(30).px(12).items_center().rounded(8).border_1().border_color(t.input).bg(t.raised).cursor_pointer()
-          .on_click(() => closeOverlay(p.overlay)).child("Cancel"))
-        .child(h_flex().id("pc-save").h(30).px(12).items_center().rounded(8).border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground).cursor_pointer()
-          .on_click((_e, cx) => save(cx)).child("Save")));
+      // The fields scroll when they don't fit (zoom, long hints); the
+      // footer stays pinned — a dialog whose buttons clip is a dialog you
+      // cannot dismiss. The refusal note sits OUTSIDE the scroll region:
+      // the region shrinks to make room, so the error is always readable
+      // and never scrolled out of sight.
+      .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
+        .child(field("id", "pool id", "a short slug — lowercase letters, digits, dashes; reusing an existing id updates that profile"))
+        .child(field("name", "display name (optional)", ""))
+        .child(field("endpoint", "endpoint", ""))
+        .child(field("adminKey", "admin key", "admin “any” gateway key, made once on the server — reads the pool only"))
+        .child(field("launchKey", "launch key", "a regular enabled gateway key — launches use this, never the admin key")))
+      .when(this.cNote, el => el.child(div().flex_none().pt(6).text_size(11.5).text_color(t.blocked).child(this.cNote)))
+      .child(h_flex().pt(10).flex_none().gap(8).justify_end()
+        .child(h_flex().id("pc-cancel").h(28).px(12).items_center().rounded(8).border_1().border_color(t.input).bg(t.raised).cursor_pointer()
+          .on_click(() => closeOverlay(p.overlay)).child(div().text_size(11.5).child("Cancel")))
+        .child(h_flex().id("pc-save").h(28).px(12).items_center().rounded(8).border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground).cursor_pointer()
+          .on_click((_e, cx) => save(cx)).child(div().text_size(11.5).child("Save"))));
   }
 
   /// The T3 gate dialog: this space's machine runs Windows; provider launches

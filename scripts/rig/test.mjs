@@ -1606,6 +1606,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert.match(String(prov.validPoolProfile({ id: "Office", endpoint: "x", adminKey: "m", launchKey: "g" })), /slug/, "an uppercase id refuses (it prefixes model ids)");
   assert.match(String(prov.validPoolProfile({ id: "", endpoint: "x", adminKey: "m", launchKey: "g" })), /slug/, "an empty id refuses");
   assert.match(String(prov.validPoolProfile({ id: "office", endpoint: "", adminKey: "m", launchKey: "g" })), /endpoint is required/, "a missing endpoint refuses");
+  assert.match(String(prov.validPoolProfile({ id: "office", endpoint: "http://nas:3430/?k=abc", adminKey: "m", launchKey: "g" })), /\?k=.*sign-in secret/, "the web page's sign-in link refuses (?k= is a browser secret, never a profile field)");
   assert.match(String(prov.validPoolProfile({ id: "office", endpoint: "x", adminKey: "", launchKey: "g" })), /admin key is required/, "a missing admin key refuses");
   assert.match(String(prov.validPoolProfile({ id: "office", endpoint: "x", adminKey: "m", launchKey: "" })), /launch key is required/, "a missing launch key refuses");
   assert.match(String(prov.validPoolProfile(null)), /fill in/, "null is just empty form");

@@ -1834,7 +1834,12 @@ export function validPoolProfile(p) {
   if (!p || typeof p !== "object") return "fill in the pool's details";
   const id = String(p.id ?? "").trim();
   if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) return "the pool id must be a short slug (lowercase letters, digits, dashes) — it prefixes every model id, e.g. office";
-  if (!String(p.endpoint ?? "").trim()) return "the endpoint is required — copy it from the server's Gateway → Connect page";
+  const endpoint = String(p.endpoint ?? "").trim();
+  if (!endpoint) return "the endpoint is required — copy it from the server's Gateway → Connect page";
+  // The web page's sign-in link carries ?k=<web key> — pasting it would glue
+  // the query onto every API URL and store the browser secret in the
+  // profile. The endpoint is the gateway's own origin, never the link.
+  if (endpoint.includes("?")) return "the endpoint is the gateway's own address (scheme, host, port) — not the web page's link: drop the ?k= part, that k is the browser sign-in secret";
   if (!String(p.adminKey ?? "").trim()) return "the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <id> any)";
   if (!String(p.launchKey ?? "").trim()) return "the launch key is required — a regular enabled gateway key (never reuse the admin key for launches)";
   return null;
