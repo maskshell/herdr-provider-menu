@@ -270,7 +270,7 @@ async function writeB64(machine, path, b64, mode) {
   for (let i = 0; i === 0 || i < b64.length; i += CHUNK) {
     const chunk = b64.slice(i, i + CHUNK);
     const r = await exec("sh", ["-c",
-      'd=${1%/*}; [ "$d" = "$1" ] || mkdir -p "$d";'
+      'umask 077; d=${1%/*}; [ "$d" = "$1" ] || mkdir -p "$d";'
       + ' printf %s "$2" | base64 ' + dflag + ' ' + (i === 0 ? ">" : ">>") + ' "$1"',
       "sh", path, chunk], { on: machine });
     if (r.code !== 0) throw new Error("write failed: " + path + " (" + (r.stderr || "exit " + r.code) + ")");
@@ -313,7 +313,7 @@ async function writeTextChunked(machine, path, text) {
   const pieces = splitText(text);
   for (let i = 0; i < pieces.length; i++) {
     const r = await exec("sh", ["-c",
-      'd=${1%/*}; [ "$d" = "$1" ] || mkdir -p "$d";'
+      'umask 077; d=${1%/*}; [ "$d" = "$1" ] || mkdir -p "$d";'
       + ' printf %s ' + shellQuote(pieces[i]) + (i === 0 ? ">" : ">>") + ' "$1"',
       "sh", path], { on: machine });
     if (r.code !== 0) throw new Error("write failed: " + path + " (" + (r.stderr || "exit " + r.code) + ")");
@@ -377,7 +377,7 @@ async function packFrom(machine, tmp, root, rels) {
     // knew (they then pollute the next drift count). GNU tar ignores the
     // variable — tool-try, not platform-naming.
     const r = await exec("sh", ["-c",
-      'p1=$1; p2=$2; shift 2; COPYFILE_DISABLE=1 tar ' + (i === 0 ? "c" : "r") + 'f "$p1" -C "$p2" "$@" && echo ok',
+      'umask 077; p1=$1; p2=$2; shift 2; COPYFILE_DISABLE=1 tar ' + (i === 0 ? "c" : "r") + 'f "$p1" -C "$p2" "$@" && echo ok',
       "sh", tmp, root, ...rels.slice(i, i + batch)], { on: machine });
     if (r.code !== 0 || r.stdout.trim() !== "ok")
       throw new Error("could not pack the workspace (" + (r.stderr || "exit " + r.code) + ")");
@@ -440,7 +440,7 @@ async function runPacked(srcMachine, srcRoot, dstMachine, dstRoot, plan, onProgr
       const b64 = r.stdout.replace(/\s+/g, "");
       for (let j = 0; j === 0 || j < b64.length; j += CHUNK) {
         const w = await exec("sh", ["-c",
-          'printf %s "$2" | base64 ' + dflag + ((i === 0 && j === 0) ? " > " : " >> ") + '"$1"',
+          'umask 077; printf %s "$2" | base64 ' + dflag + ((i === 0 && j === 0) ? " > " : " >> ") + '"$1"',
           "sh", dstTmp, b64.slice(j, j + CHUNK)], { on: dstMachine });
         if (w.code !== 0) throw new Error("pack write failed at chunk " + (i + 1));
       }

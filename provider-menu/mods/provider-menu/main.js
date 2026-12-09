@@ -126,6 +126,9 @@ export default class ProviderMenu extends View {
         adminKey: InputState.new({ value: "" }),
         launchKey: InputState.new({ value: "" }),
       };
+      // security round F9: the two key fields draw masked (screen-share/recording)
+      this.cInput.adminKey.set_masked(true);
+      this.cInput.launchKey.set_masked(true);
       this.cNote = "";
       this.handle = cx.focus_handle();
       this.handle.focus();
@@ -196,6 +199,15 @@ export default class ProviderMenu extends View {
       this.mStat = "";
       this.mErr = false;
       this.mBusy = false;
+      // security round F1: the copy dialog carries its own credential-channel
+      // disclosure (the borrow gate does not run on this path)
+      this.mChannel = { loading: true };
+      cx.spawn(async cx2 => {
+        const tm = p.move?.target?.machine ?? "";
+        try { this.mChannel = { ok: await handoffAvailable(tm === "" ? null : tm) }; }
+        catch { this.mChannel = { ok: false }; }
+        cx2.notify();
+      });
       // The default comes from launch()'s probes (props.prompt): the new
       // root, the platform, the regenerables left behind — context the
       // resumed agent can act on, never the herdr machine name.
@@ -480,6 +492,13 @@ export default class ProviderMenu extends View {
     const dst = spaces().find(s => s.active)?.machine ?? "";
     cx.spawn(async cx => {
       try {
+        // security round F11: the provision path composes bash/sh scripts —
+        // a Windows target gets the same honest gate as launches
+        if (await machinePlatform(dst === "" ? null : dst) === "windows") {
+          openOverlay({ mod: "provider-menu", kind: "dialog", width: 520, height: 250, props: { mode: "windows", machine: dst } });
+          cx.notify();
+          return;
+        }
         const state = await provisionState(dst === "" ? null : dst, p.pool_prefix);
         if (state.action === "none") return this.doPoolLaunch(p, cx, app);
         if (state.action === "blocked") { this.launchNote = state.detail; cx.notify(); return; }
@@ -822,6 +841,31 @@ export default class ProviderMenu extends View {
   /// path preview (computed by this overlay instance itself — its
   /// constructor spawns it; the same facts DESIGN.md §T11 + ADR 14 record,
   /// in panel-sized sentences).
+  /// "Always for this pair" consents (security round F8): the map was
+  /// write-only — a pair agreed to years ago kept planting credentials with
+  /// no way back. Listed here with a per-pair forget.
+  borrowPairsBlock(t, p) {
+    const pairs = Object.keys(shared(BORROW) ?? {});
+    if (!pairs.length) return div();
+    const rows = pairs.map(key => h_flex().pt(4).gap(6).items_center()
+      .child(div().flex_1().text_size(11).text_color(t.dim).child(key.split(">").map(m => m === "" ? "this machine" : m).join(" → ")))
+      .child(h_flex().id("bp-forget-" + key.replace(/[^a-zA-Z0-9]/g, "-")).h(22).px(8).items_center().rounded(6)
+        .border_1().border_color(t.input).cursor_pointer().hover(s => s.bg(t.raised))
+        .on_click((_e, cx2) => {
+          const all = shared(BORROW) ?? {};
+          delete all[key];
+          setShared(BORROW, all);
+          cx2.notify();
+        })
+        .child(div().text_size(10.5).text_color(t.dim).child("forget"))));
+    // the fixed-height Carry-over dialog: many pairs must not push the OK
+    // row past the overlay's clip line — the rows scroll, the footer stays
+    return v_flex().pt(10).flex_none().max_h(132).overflow_y_scrollbar()
+      .child(div().text_size(11.5).text_color(t.foreground).child("Consented cross-machine pairs"))
+      .child(div().text_size(10.5).text_color(t.dim).child("These pairs launch without the cross-machine ask. Forget one to be asked again."))
+      .children(rows);
+  }
+
   mcpDialog() {
     const t = theme();
     const p = props() ?? {};
@@ -865,6 +909,7 @@ export default class ProviderMenu extends View {
       .child(line("hooks: off by default for cross-machine launches — the card's hooks point at this machine's files. The hooks switch carries them as-is, riding the session's settings.", 8))
       .child(line("MCP definitions and settings blobs can hold tokens in their env. They travel the same handoff as credentials: the machine's RAM channel where it has one, otherwise a transient per-user file removed when the terminal reads it — and the cross-machine dialog asks first. The path audit names env keys, never values.", 8))
       .child(previewBlock())
+      .child(this.borrowPairsBlock(t, p))
       .child(h_flex().pt(14).gap(8).justify_end()
         .child(h_flex().id("pm-ok").h(30).px(12).items_center().rounded(8)
           .border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground).cursor_pointer()
@@ -1303,6 +1348,8 @@ export default class ProviderMenu extends View {
         .child((this.mProvider?.name ?? "This provider") + " resumes the staged " + HARNESS[m.app]?.title + " session on " + (m.target?.machine === "" ? "this machine" : m.target?.machine) + "."))
       .child(line("Workspace " + m.root + " copies to " + m.target?.dir + " — every file, including any .env or credentials it holds. The transcript lands in that machine's home.", 8))
       .child(line("Regenerables stay behind and are reinstalled there: " + EXCLUDE.slice(0, 6).join(", ") + ", …", 8))
+      .when(this.mChannel?.loading, el => el.child(line("Reading the target's channel…", 8)))
+      .when(this.mChannel && this.mChannel.ok === false, el => el.child(line("The target has no RAM channel — the provider credential travels via a transient per-user 0600 file there, removed when its terminal reads it.", 8)))
       .when(p.drift > 0, el => el.child(line("The target drifted since the last copy: " + p.drift + " file" + (p.drift === 1 ? "" : "s") + " differ"
         + (p.srcBranch && p.dstBranch && p.srcBranch !== p.dstBranch
           ? " (source on " + p.srcBranch + ", target on " + p.dstBranch + ")" : "")
@@ -1512,7 +1559,7 @@ export default class ProviderMenu extends View {
           ? "Install the magpie client with its official installer, then add this gateway to it. Additive by design: gateways already on a machine stay, this one just joins them. Recommended — the launch then runs on a local gateway: usage visible, failover configured."
           : "Adding this gateway is additive — nothing on the machine changes except that this gateway joins the client's others. Recommended — the launch then runs on a local gateway: usage visible, failover configured."))
       .child(div().pt(8).text_size(12.3)
-        .child("Or launch direct: the session talks to the gateway over the network, nothing installs. The launch key travels in RAM and never lands on disk."))
+        .child("Or launch direct: the session talks to the gateway over the network, nothing installs. The launch key travels via the handoff channel — RAM where the machine has it, a transient 0600 temp file otherwise — never the command line."))
       .when(this.pvNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.pvNote)))
       .child(h_flex().pt(16).gap(8).justify_end()
         .child(btn("pv-cancel", "Cancel", false, cx => closeOverlay(p.overlay)))
@@ -1528,7 +1575,7 @@ export default class ProviderMenu extends View {
   connectDialog() {
     const t = theme();
     const p = props() ?? {};
-    const field = (key, label, hint, secret) => v_flex().pt(7).gap(2)
+    const field = (key, label, hint) => v_flex().pt(7).gap(2)
       .child(div().text_size(11).text_color(t.dim).child(label))
       .child(Input.new(this.cInput[key]).h(28).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.3))
       .when(hint, el => el.child(div().text_size(10.5).text_color(t.dim).child(hint)));
@@ -1574,7 +1621,7 @@ export default class ProviderMenu extends View {
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .child(field("id", "gateway id", "a short slug — lowercase letters, digits, dashes; reusing an existing id updates that profile"))
         .child(field("name", "display name (optional)", ""))
-        .child(field("endpoint", "endpoint", ""))
+        .child(field("endpoint", "endpoint", "a bare host speaks http:// — prefix https:// (or run a tunnel) when this crosses an untrusted network"))
         .child(field("adminKey", "admin key", "admin “any” gateway key, made once on the server — reads the gateway only"))
         .child(field("launchKey", "launch key", "a regular enabled gateway key — launches use this, never the admin key")))
       .when(this.cNote, el => el.child(div().flex_none().pt(6).text_size(11.5).text_color(t.blocked).child(this.cNote)))

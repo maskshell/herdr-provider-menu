@@ -175,8 +175,9 @@ export async function plantSecret(machine, secret) {
 /// is already gone (a terminal restarted after its session died), run body
 /// with the secret in the shell variable $s.
 function handoffScript(file, body) {
+  const q = shellQuote(file);
   return ["bash", "-c",
-    's="$(cat ' + file + ' 2>/dev/null)"; [ -n "$s" ] || { echo \'provider credential file missing (session ended?) — relaunch from the menu\'; exit 1; }; rm -f ' + file + "; " + body];
+    's="$(cat ' + q + ' 2>/dev/null)"; [ -n "$s" ] || { echo \'provider credential file missing (session ended?) — relaunch from the menu\'; exit 1; }; rm -f ' + q + "; " + body];
 }
 
 /// The many-value form of the handoff (T11): the RAM file holds shell
@@ -194,8 +195,9 @@ export async function handoffSourced(machine, assignments, required, body) {
   if (!planted) throw new Error(NO_CHANNEL);
   const file = planted.file;
   const die = "{ echo 'provider credential file missing (session ended?) — relaunch from the menu'; exit 1; }";
+  const q = shellQuote(file);
   return ["bash", "-c",
-    '[ -f ' + file + ' ] || ' + die + '; . ' + file + '; rm -f ' + file
+    '[ -f ' + q + ' ] || ' + die + '; . ' + q + '; rm -f ' + q
     + '; [ -n "$' + required + '" ] || ' + die + "; " + body];
 }
 
@@ -1470,9 +1472,14 @@ export async function readCards(source, machine, app = "claude", poolId = null) 
 export async function poolCards(machine, poolId) {
   const profile = poolProfiles()[String(poolId)];
   if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
-  const providers = await mgmtGet(machine, profile, "providers");
+  // security round: the admin key is a panel-host asset — gateway reads
+  // exec HERE, never on the browsed machine (which would become a transit
+  // node for pool-management power). machine stays in the signature (the
+  // callers pass it) but no longer carries the read.
+  void machine;
+  const providers = await mgmtGet(null, profile, "providers");
   if (providers.reason) throw new Error(poolError(providers));
-  const groups = await mgmtGet(machine, profile, "routing-groups");
+  const groups = await mgmtGet(null, profile, "routing-groups");
   if (groups.reason) throw new Error(poolError(groups));
   const plist = unwrapList(providers.json, "providers");
   const glist = unwrapList(groups.json, "groups");
@@ -1785,8 +1792,10 @@ export async function poolProvisionArgv(machine, poolId, install) {
   // the trap opens the SCRIPT, before the installer: an install failure
   // still removes the planted key file (the join-only variant is unchanged
   // in effect — rm -f on an already-removed path is a no-op)
-  const head = "trap 'rm -f " + file + "' EXIT INT TERM; ";
-  const join = "PMK=\"$(cat " + file + " 2>/dev/null)\"; [ -n \"$PMK\" ] || " + die + "; rm -f " + file
+  // the curlGet shape — assign then single-quoted trap body: immune to
+  // every metachar the path could carry
+  const head = "f=" + shellQuote(file) + "; trap 'rm -f \"$f\"' EXIT INT TERM; ";
+  const join = "PMK=\"$(cat \"$f\" 2>/dev/null)\"; [ -n \"$PMK\" ] || " + die + "; rm -f \"$f\""
     + '; echo "adding gateway ' + shellQuote(String(poolId)) + ' (additive — gateways already on this machine stay)…"; '
     + "magpie provider add remote-magpie \"$PMK\" url=" + shellQuote(base) + " id=" + shellQuote(String(poolId))
     + '; st=$?; echo; [ $st -eq 0 ] && echo "added gateway ' + shellQuote(String(poolId))
@@ -1828,10 +1837,12 @@ export async function panelSource(machine) {
 export async function poolStatus(machine, poolId) {
   const profile = poolProfiles()[String(poolId)];
   if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
+  void machine; // the probe rides the panel host (see poolCards)
   const base = poolBase(profile.endpoint);
   let usageOn = false;
   try {
-    const r = await curlGet(machine, base + "/v1/magpie/limit", profile.launchKey);
+    // panel-host exec, same reason as poolCards above
+    const r = await curlGet(null, base + "/v1/magpie/limit", profile.launchKey);
     usageOn = !r.reason && r.json?.quotas === true;
   } catch { usageOn = false; }
   return { id: String(poolId), name: String(profile.name ?? poolId), endpoint: base, usageOn };

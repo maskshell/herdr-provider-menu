@@ -1032,7 +1032,7 @@ ok("targetPlatform on this machine");
     statusLine: { type: "command", command: A + "/hooks/x.sh" },
   } };
   const settingsOf = async argv => {
-    const m = String(argv[argv.length - 1]).match(/cat (\S+)/);
+    const m = String(argv[argv.length - 1]).match(/cat '([^']+)'/);
     assert.ok(m, "handoff form carries a RAM file: " + argv[argv.length - 1].slice(0, 120));
     const blob = JSON.parse(await herdr.readTextFile(m[1]));
     fs.rmSync(m[1], { force: true }); // read-then-rm: the rig never runs the script, so sweep the 0600 file itself (N6)
@@ -1286,6 +1286,22 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   ok("forgetPool: profile + all-machine provision records, unknown id no-op");
 }
 
+// --- security round F4: pack and transcript writes (base64 >) run under a
+// private umask — the pack holds the whole workspace, transcripts hold the
+// conversation; both must not be world-readable on shared hosts
+{
+  const { EXEC_LOG } = await import("herdr");
+  const isWrite = t => /printf %s "\$2" \| base64/.test(t) && />/.test(t);
+  const writes = EXEC_LOG.filter(e => typeof e.args?.[1] === "string" && isWrite(e.args[1]));
+  const texts = EXEC_LOG.filter(e => typeof e.args?.[1] === "string" && /mkdir -p "\$d";/.test(e.args[1]) && /printf %s '/.test(e.args[1]));
+  const tars = EXEC_LOG.filter(e => typeof e.args?.[1] === "string" && /COPYFILE_DISABLE=1 tar [cr]f/.test(e.args[1]));
+  assert(writes.length > 0 && texts.length > 0 && tars.length > 0, "the rig exercised all three write shapes (base64 " + writes.length + ", text " + texts.length + ", tar " + tars.length + ")");
+  assert(writes.every(e => e.args[1].trim().startsWith("umask 077")), "every base64 write runs under umask 077 (" + writes.length + " scripts)");
+  assert(texts.every(e => e.args[1].trim().startsWith("umask 077")), "every text-chunk write (codex rollouts) runs under umask 077 (" + texts.length + " scripts)" + (texts.find(e => !e.args[1].trim().startsWith("umask 077")) ? " — offender: " + JSON.stringify(texts.find(e => !e.args[1].trim().startsWith("umask 077"))?.args[1]?.slice(0, 120)) : ""));
+  assert(tars.every(e => e.args[1].trim().startsWith("umask 077")), "every tar pack runs under umask 077 (" + tars.length + " scripts)");
+  ok("transfer writes: private umask on every pack/transcript script (F4, all three shapes)");
+}
+
 // --- magpie round T2: pool read backend — Management API client via the
 // curl stub, card casting, four-state read taxonomy -------------------------
 {
@@ -1325,6 +1341,12 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
 
   herdr.setShared(prov.POOLS, { nas: nas("mk-rig") });
   const shmBefore = fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length;
+  // security round F2: the admin key is a panel-host asset — gateway reads
+  // exec HERE even when a browsed machine is passed in
+  process.env.HERDR_RIG_NO_REMOTE = "1";
+  const localCards = await prov.readCards("magpie", "A", "claude", "nas");
+  assert.deepEqual(localCards.map(c => c.id), ["nas/deepseek", "nas/relay", "nas/group/office"], "gateway reads exec on the panel host — the browsed machine is not transit");
+  delete process.env.HERDR_RIG_NO_REMOTE;
   const cards = await prov.readCards("magpie", "A", "claude", "nas");
   assert.deepEqual(cards.map(c => c.id), ["nas/deepseek", "nas/relay", "nas/group/office"], "one card per provider then per group, pool-namespaced ids");
   assert.deepEqual(cards.map(c => c.kind), ["pool-provider", "pool-provider", "pool-group"], "kinds follow each card's origin (D3)");
@@ -1391,7 +1413,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
   const poolCard = { id: "nas/deepseek", name: "DeepSeek", kind: "pool-provider", payload: { id: "deepseek" }, pool_prefix: "nas" };
   const settingsOf = async argv => { // read-then-rm: the rig never runs the launch (N6)
-    const m = String(argv[argv.length - 1]).match(/cat (\S+)/);
+    const m = String(argv[argv.length - 1]).match(/cat '([^']+)'/);
     assert.ok(m, "the payload rides a RAM file: " + String(argv[argv.length - 1]).slice(0, 120));
     const blob = JSON.parse(await herdr.readTextFile(m[1]));
     fs.rmSync(m[1], { force: true });
@@ -1448,7 +1470,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert(un.includes("model='nas/deepseek/deepseek-reasoner'"), "the model id passes through verbatim");
   assert(flat.includes("--search"), "extra argv rides");
   assert(!flat.includes("gk-1"), "the key is a MAGPIE_API_KEY reference, never a value");
-  const m4 = flat.match(/cat (\S+)/);
+  const m4 = flat.match(/cat '([^']+)'/);
   assert.ok(m4, "the key rides the RAM file");
   assert.equal(await herdr.readTextFile(m4[1]), "gk-1", "the handoff file holds exactly the launch key");
   fs.rmSync(m4[1], { force: true });
@@ -1512,7 +1534,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert(jflat.includes("http://pool.rig.invalid:3425") && jflat.includes("id='nas'"), "address and pool id ride as spelled args");
   assert(jflat.includes("gateways already on this machine stay"), "the additive wording is in the terminal itself");
   assert(!jflat.includes("gk-1"), "the pool key never rides argv");
-  const jm = jflat.match(/cat (\S+)/);
+  const jm = jflat.match(/f='([^']+)'/);
   assert.ok(jm, "the join reads the key late");
   assert.equal(await herdr.readTextFile(jm[1]), "gk-1", "the handoff file holds exactly the key");
   fs.rmSync(jm[1], { force: true });
@@ -1521,7 +1543,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   // install+join compose in one terminal: installer first, join reads late
   const both = (await prov.poolProvisionArgv("A", "nas", true)).join(" ");
   assert(both.includes("usemagpie.ai/install.sh") && both.includes('remote-magpie "$PMK"'), "provision = install then join, one terminal");
-  const bm = both.match(/cat (\S+)/);
+  const bm = both.match(/f='([^']+)'/);
   assert.ok(bm, "the combined script reads the key after the installer");
   assert.equal(await herdr.readTextFile(bm[1]), "gk-1");
   fs.rmSync(bm[1], { force: true });
@@ -1669,6 +1691,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
         ["menu", '? "pool" :'],
     [panel, "travels in the launch command"], [panel, "ride the launch command itself"],
     [panel, "no RAM channel — gateway reads"], ["providers", "remains the fallback"],
+    [panel, "never lands on disk"],
   ];
   for (const [where, frag] of oldFragments)
     assert(!src(where === "menu" ? "/agent-menu/mods/agent-menu/main.js" : where === "providers" ? "/provider-menu/mods/provider-menu/providers.js" : "/provider-menu/mods/provider-menu/main.js").includes(frag),
@@ -1677,6 +1700,8 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     [panel, '"＋ gateway"'], [panel, '"No gateway connected."'], [panel, '"Connect a gateway"'],
     [panel, '"Connect a magpie gateway"'], [panel, '"gateway id"'], [panel, 'usage on the gateway'],
     [panel, "no RAM channel — credentials and gateway keys"], [panel, "transient per-user file on "],
+    [panel, "no RAM channel — the provider credential travels"], [panel, "Consented cross-machine pairs"],
+    [panel, "speaks http://"],
     [twin, "the gateway does not accept"], [twin, "the gateway id must be"],
     [menu, "not on gateway "],
   ];
@@ -1705,6 +1730,16 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     }
     const none = await prov.plantVia("/nonexistent-herdr-rig-dir", null, "sk-verify-no");
     assert(none === null, "an unusable directory plants nothing (null, not a wrong file)");
+    // security round F5: a metachar TMPDIR must reach the composed script
+    // QUOTED (a raw path would let the metachars run as commands) — needs
+    // the dead-RAM posture or the plant never reaches the temp dir
+    await withDeadShm(ROOT + "/x;y-meta", async () => {
+      const planted = await prov.plantVia(null, null, "sk-meta");
+      assert(planted && planted.file.includes("x;y-meta"), "a metachar TMPDIR still plants");
+      const hs = await prov.handoffSourced(null, [["K", "v-meta"]], "K", "echo ok");
+      assert(/'[^']*x;y-meta[^']*'/.test(hs[2]), "the metachar path is quoted in the composed script");
+      if (planted) fs2.unlinkSync(planted.file);
+    });
     ok("plantVia/plantSecret: RAM channel, transient channel, 0600 both, null on unusable dir (ADR 19)");
   } finally {
     for (const f of fs2.readdirSync("/tmp").filter(n => n.startsWith("herdr-pm."))) try { fs2.unlinkSync("/tmp/" + f); } catch {}
@@ -1803,8 +1838,8 @@ async function withDeadShm(tmpdir, run) {
       // join: un-blocked on a no-RAM machine — the key rides the temp file
       const join = await prov.poolProvisionArgv(null, "nas", false);
       assert(!join.join("").includes("gk-1"), "join: the gateway key never rides argv");
-      assert(join.join("").includes(tmp) && /cat \S*herdr-pm\./.test(join.join("")), "join: the key is cat'd from the temp file");
-      assert(/^trap 'rm -f \S+herdr-pm\.[A-Za-z0-9.\/]*' EXIT INT TERM; /.test(join[2]), "join: the key file's trap opens the script — it fires even when the installer fails first");
+      assert(join.join("").includes(tmp) && /f='[^']*herdr-pm\./.test(join.join("")), "join: the key is read from the temp file via the f= assignment");
+      assert(/^f='[^']*herdr-pm\.[A-Za-z0-9.\/]*'; trap 'rm -f "\$f"' EXIT INT TERM; /.test(join[2]), "join: the key file's trap opens the script (curlGet shape) — it fires even when the installer fails first");
       assert.equal(fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length, shmBefore, "nothing landed in /dev/shm anywhere (the RAM leg is dead)");
     });
   } finally {
