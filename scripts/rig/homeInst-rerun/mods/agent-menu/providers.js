@@ -1,0 +1,2172 @@
+// herdr-provider-menu — read cc-switch's provider store, build per-launch argv.
+// Idea-level reference only (cc-switch & ccs, both MIT; no code copied): DESIGN.md §8.
+//
+// Structure: one STRATEGY per harness (claude, codex, …) registered in HARNESS.
+// A strategy implements classify(settings, meta, category) — can herdr rebuild
+// this card per launch, and why not — and launch(card, machine, extra, rc) —
+// the argv for one launch on one machine. Shared plumbing (DB query, live-file
+// reads, extras, rc mode) lives here as the context; readProviders/launchArgv
+// are thin dispatchers. A new harness is one new entry, no call-site branching.
+import { exec, home, readTextFile, shared, setShared, window } from "herdr";
+
+/// shared() key for the last good read (menu opens instantly, then re-checks).
+export const CACHE = "provider-menu.claude";
+
+/// shared() key for per-machine persistent extra argv ("" = this machine).
+/// Explicit by design — the mod never adds flags itself (DESIGN.md §4.1);
+/// this is the person's recorded choice, visible in the panel and in argv.
+export const EXTRA = "provider-menu.extraArgs";
+
+/// Shell-lite split for the extras string: whitespace-separated, single or
+/// double quotes group (the same shape cc-switch's dialog input parses).
+export function splitArgs(text) {
+  const out = [];
+  for (const m of String(text ?? "").matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g))
+    out.push(m[1] ?? m[2] ?? m[3]);
+  return out;
+}
+
+/// shared() key for the per-machine "resolve the CLI through the shell
+/// profile" mode ("" = this machine). Word-vector launches (herdr runs argv
+/// as "$@" words) resolve FUNCTIONS but never ALIASES — aliases expand only
+/// while the shell parses a command string, not on expansion results. The rc
+/// mode builds that string (bash -[l]ic; -lic when a login rc file exists —
+/// the upstream PR farion1231/cc-switch#9015/#9013 trick), so both apply.
+/// In rc mode the profile IS the trust boundary: it runs before the CLI and
+/// may export over what env -u cleaned.
+export const RC = "provider-menu.rcLaunch";
+
+/// shared() key for the machine each harness list was last read from
+/// ({app: name | ""} — "" is this computer). The panel writes it; launches
+/// read it to know where the shown cards (and the MCP set) came from.
+export const SRC = "provider-menu.src";
+
+/// shared() key for the per-machine "carry the MCP set on cross-machine
+/// launches" mode ("" = this machine). T11: a launch into ANOTHER machine
+/// also takes the cc-switch MCP servers enabled for that harness on the
+/// machine the cards came from. The mcp_servers table is one shared pool
+/// with per-harness enable flags (enabled_claude / enabled_codex …), so
+/// each harness carries its own subset. Same-machine launches never carry:
+/// cc-switch has already written that set into the target's live config.
+export const MCP = "provider-menu.mcp";
+
+/// shared() key for the per-machine strict form of the carry ("" = this
+/// machine): the session uses ONLY the carried set. Claude takes
+/// --strict-mcp-config; codex has no flag, an empty-table override
+/// (mcp_servers={}) clears the target's own first. Default off: carry is
+/// additive — the target keeps its own definitions, and on the same name
+/// the carried definition wins for that session (measured, 2026-11-23:
+/// --mcp-config > target's user scope > target's project scope).
+export const MCPONLY = "provider-menu.mcpOnly";
+
+/// shared() key for the per-machine hooks carry mode ("" = this machine):
+/// default OFF = a cross-machine launch strips the card's settings.hooks
+/// (they point at the source machine's files; on the target they are noise
+/// at best). ON = carry as-is. Same-machine launches never strip. The cross
+/// gate is (machine ?? "") !== (src ?? "") — deliberately NOT mcpContext's
+/// `src ?? dst` (docs/arch-carry-path-audit.md §4 D2): the MCP carry must
+/// read a SET from the source database, so an unknown source cannot carry;
+/// hooks ride the card itself, and the move flow's normalized null src
+/// (main.js, a local machine onto a remote) is a real cross for the blob.
+export const HOOKS = "provider-menu.hooks";
+
+/// shared() key for magpie pool profiles: {[poolId]: {name, endpoint,
+/// adminKey, launchKey}}. Profiles live on the PANEL host (the Management
+/// API is read from there), so they are not per-machine — one pool serves
+/// every machine. Written by the panel's Connect flow; read by the source
+/// layer (docs/arch-magpie-source.md §3.1, §5).
+export const POOLS = "provider-menu.pools";
+
+/// shared() key for the per-machine active source ("" = this machine):
+/// "cc-switch" | "magpie". Absent reads "cc-switch" — the incumbent view
+/// wins so existing setups see no behavior change (D9).
+export const SOURCE = "provider-menu.source";
+
+/// The same-machine spelling, shared by every gate site (N2): one formula,
+/// one home.
+const sameMachine = (machine, src) => (machine ?? "") === (src ?? "");
+
+/// The policy, pure for the rig: "same-machine" | "stripped" | "carried".
+/// ("absent" is decided at the audit site against the actual blob.)
+export function hooksState(machine, src, flag) {
+  if (sameMachine(machine, src)) return "same-machine";
+  return flag ? "carried" : "stripped";
+}
+
+/// Single-quote wrap with the '\'' escape — safe for arbitrary bytes.
+function shellQuote(word) {
+  return "'" + String(word).replace(/'/g, "'\\''") + "'";
+}
+
+// ---------------------------------------------------------------------------
+// RAM-only credential handoff (Phase 3, Pass 35/37). The launch command is
+// the only transport herdr offers (tab.new has no env channel), and the
+// target machine's core records that command in terminals.json — forever,
+// with no cleanup. So the secret must NOT ride in the terminal argv at all:
+// an exec (whose argv is NOT persisted) plants it in a 0600 file under
+// /dev/shm (RAM-backed: never on disk, gone on reboot), and the terminal
+// script only reads the PATH, deletes itself on exit, and refuses loudly
+// when the file is gone (herdr may restart a terminal after its session
+// died). Machines without /dev/shm (macOS) have no RAM channel: every
+// channel — reads, launches, join — plants a transient 0600 file in the
+// machine's temp dir instead (the same never-in-argv discipline; reads
+// delete it at once, launches when the terminal reads it) — ADR 19 for
+// reads, ADR 20 for launches and join, whose old inline-argv fallback is
+// gone. The panel says so in the view, and a CROSS-machine launch onto a
+// no-RAM machine asks first (a same-machine launch never asks).
+
+const SHM_DIR = "/dev/shm";
+const shmAvailable = new Map();
+
+/// True when the machine can take the RAM-only handoff (probed once).
+export async function handoffAvailable(machine = null) {
+  const key = machine ?? "";
+  if (shmAvailable.has(key)) return shmAvailable.get(key);
+  let ok = false;
+  try {
+    const r = await exec("sh", ["-c", `test -d ${SHM_DIR} && test -w ${SHM_DIR}`], { on: machine });
+    ok = r.code === 0;
+  } catch { ok = false; }
+  shmAvailable.set(key, ok);
+  return ok;
+}
+
+// ADR 20 removed the inline argv fallback (and handoffFile with it):
+// launches and join plant through plantSecret (RAM channel, then the
+// transient per-user temp file) and refuse when both channels are dead — a
+// credential that rides the command line is recorded in terminals.json
+// FOREVER, strictly worse than a 0600 temp file that dies with its reader.
+
+/// Both channels dead — the honest refusal (the old inline fallback is the
+/// one exposure that never comes back).
+const NO_CHANNEL = "no handoff channel on this machine (neither /dev/shm nor a usable temp dir) — the credential refuses to ride the command line";
+
+/// The planting wire, generalized over the directory (the rig seam): dir
+/// set = that directory (the RAM channel); dir null = the machine's temp
+/// dir — the no-RAM-channel fallback (macOS has no /dev/shm). A temp file
+/// is disk-backed for a millisecond window: deleted by the consumer at
+/// once, never in argv, nothing persistent (ADR 19). Returns
+/// {file, transient} — transient true means the temp-dir channel was used
+/// and the caller may want to say so — or null when nothing could be
+/// planted. mktemp names are [A-Za-z0-9./], safe to embed unquoted in the
+/// scripts below (a TMPDIR with whitespace fails at plant time and refuses
+/// honestly); export also serves as the rig seam.
+export async function plantVia(dir, machine, secret) {
+  if (!secret) return null;
+  const spec = dir ? dir + "/herdr-pm.XXXXXXXXXXXX" : "${TMPDIR:-/tmp}/herdr-pm.XXXXXXXXXXXX";
+  let r = null;
+  try {
+    r = await exec("sh", ["-c",
+      "f=$(mktemp " + spec + ") && chmod 600 \"$f\" && printf %s " + shellQuote(secret) + " > \"$f\" && printf %s \"$f\""],
+      { on: machine });
+  } catch { r = null; }
+  return r && r.code === 0 && r.stdout.trim() ? { file: r.stdout.trim(), transient: !dir } : null;
+}
+
+/// The read channel: RAM when the machine has it, transient temp file when
+/// it doesn't (never argv).
+export async function plantSecret(machine, secret) {
+  return (await plantVia(SHM_DIR, machine, secret)) ?? (await plantVia(null, machine, secret));
+}
+
+/// The terminal script wrapper: read the secret, DELETE the file at once
+/// (lifetime ≈ milliseconds — a trap would never fire past exec, and a KILL
+/// would leak it; read-then-rm leaks nothing), refuse loudly when the file
+/// is already gone (a terminal restarted after its session died), run body
+/// with the secret in the shell variable $s.
+function handoffScript(file, body) {
+  const q = shellQuote(file);
+  return ["bash", "-c",
+    's="$(cat ' + q + ' 2>/dev/null)"; [ -n "$s" ] || { echo \'provider credential file missing (session ended?) — relaunch from the menu\'; exit 1; }; rm -f ' + q + "; " + body];
+}
+
+/// The many-value form of the handoff (T11): the RAM file holds shell
+/// assignments NAME='<quoted>', the script sources it, deletes it, guards
+/// the required var, then runs body. The body sees the values through
+/// $NAME references — the RECORDED command line (terminals.json) keeps the
+/// references, never the values, which is the point: MCP server configs
+/// carry tokens in their env. Lives in a handoff file — RAM where the
+/// machine has it, the transient per-user temp channel otherwise (ADR 20).
+/// Exported as the rig seam: the claude/codex MCP-carry legs route through
+/// here, so the dead-RAM pin drives both without their db fixtures.
+export async function handoffSourced(machine, assignments, required, body) {
+  const content = assignments.map(([n, v]) => n + "=" + shellQuote(String(v))).join("\n");
+  const planted = await plantSecret(machine, content);
+  if (!planted) throw new Error(NO_CHANNEL);
+  const file = planted.file;
+  const die = "{ echo 'provider credential file missing (session ended?) — relaunch from the menu'; exit 1; }";
+  const q = shellQuote(file);
+  return ["bash", "-c",
+    '[ -f ' + q + ' ] || ' + die + '; . ' + q + '; rm -f ' + q
+    + '; [ -n "$' + required + '" ] || ' + die + "; " + body];
+}
+
+function parse(text, fallback) {
+  try { return JSON.parse(text); } catch { return fallback; }
+}
+
+/// `over` wins on conflicts, objects merge recursively, arrays replace.
+function deepMerge(base, over) {
+  for (const k of Object.keys(over)) {
+    const v = over[k];
+    if (v && typeof v === "object" && !Array.isArray(v)
+      && base[k] && typeof base[k] === "object" && !Array.isArray(base[k])) deepMerge(base[k], v);
+    else base[k] = v;
+  }
+  return base;
+}
+
+// ---------------------------------------------------------------------------
+// Shared context.
+
+async function query(machine, sql) {
+  // sqlite3 -json needs >= 3.33 and prints nothing for zero rows.
+  const r = await exec("sqlite3", ["-readonly", "-json", dbPath(machine), sql], { on: machine });
+  // A nonzero exit (missing/unreadable db, bad sql) prints nothing on stdout:
+  // throw, or empty output would read as "no providers" (wrong hint).
+  if (r.code !== 0) throw new Error("cc-switch.db: " + (r.stderr || ("exit " + r.code)).trim());
+  return parse(r.stdout.trim() || "[]", []);
+}
+
+/// Relative on a remote (exec/readTextFile there resolve against THAT machine's
+/// home — herdr.d.ts: "on that machine … its home by default"); absolute via
+/// home() locally, where a relative path would land in the app process's cwd.
+function dbPath(machine) {
+  return machine ? ".cc-switch/cc-switch.db" : home() + "/.cc-switch/cc-switch.db";
+}
+
+/// The rc-mode probe result for one machine: {login} when a login rc file
+/// exists (macOS keeps aliases in .bash_profile, which plain -ic never
+/// reads — upstream issues #9013/#9015).
+async function rcMode(machine) {
+  if (!(shared(RC) ?? {})[machine ?? ""]) return null;
+  let login = false;
+  try { await readTextFile(machine ? ".bash_profile" : home() + "/.bash_profile", { on: machine }); login = true; } catch {}
+  return { login };
+}
+
+/// The machine's home dir, absolute: home() locally; one exec on a remote,
+/// memoized (paths must not depend on the app process's cwd or the cwd).
+/// Exported for migrate.js: paths built as "$HOME/…" strings do NOT expand
+/// when they travel as argv ($1) — callers need the real absolute form.
+const homeCache = new Map();
+export async function machineHome(machine) {
+  if (!machine) return home();
+  if (homeCache.has(machine)) return homeCache.get(machine);
+  const r = await exec("sh", ["-c", 'printf %s "$HOME"'], { on: machine });
+  if (r.code !== 0 || !r.stdout.trim()) throw new Error("could not read $HOME on " + machine);
+  homeCache.set(machine, r.stdout.trim());
+  return homeCache.get(machine);
+}
+
+/// Read one text file on the machine (null when absent/unreadable — each
+/// strategy decides whether that blocks the launch or just drops a guard).
+async function readText(machine, rel, abs) {
+  try { return await readTextFile(machine ? rel : abs, { on: machine }); } catch { return null; }
+}
+
+/// The person's per-machine extra argv, appended after caller-given ones.
+function extraArgs(machine, extra) {
+  return [...extra, ...splitArgs(String((shared(EXTRA) ?? {})[machine ?? ""] ?? ""))];
+}
+
+// ---------------------------------------------------------------------------
+// Claude strategy.
+
+/// Env names that would redirect claude to another identity; unset per launch
+/// because settings.json's env block can only set, never unset. Names are facts;
+/// the list mirrors cc-switch's CLAUDE_ACCOUNT_UNSET. DESIGN.md §4.1, test T2.
+export const UNSET = [
+  "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_MODEL", "ANTHROPIC_CUSTOM_HEADERS",
+  "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES",
+  "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+];
+
+/// A card herdr can rebuild per-launch: an env block carrying its own token
+/// identity (BASE_URL optional — token-only means the official endpoint).
+/// Official-account OAuth cards and routed contracts have no such env form:
+/// they only work through cc-switch itself. DESIGN.md §4.3, test T10.
+function launchableCard(settings) {
+  const env = settings?.env;
+  if (!env || typeof env !== "object" || Array.isArray(env)) return false;
+  const has = k => typeof env[k] === "string" && env[k].trim() !== "";
+  return has("ANTHROPIC_AUTH_TOKEN") || has("ANTHROPIC_API_KEY");
+}
+
+/// Per-launch argv for claude (Unix; Windows is Phase 2, DESIGN.md §4.2).
+/// Takes the FINAL settings (launchSettings output). Never adds
+/// --dangerously-skip-permissions: extra args are the caller's choice.
+/// rc = {login} switches to the profile-following form: a shell-quoted
+/// command string under bash -[l]ic, so the person's aliases AND functions
+/// resolve claude (word vectors carry functions only). env -u still wraps it.
+/// mcp = {text, only}: the MCP JSON rides the argv here (tokens included —
+/// this builder is no longer a launch fallback; the launch path sources the
+/// MCP JSON through the handoff as $PMM).
+/// The inline argv shape (the credential rides the command line) — ADR 20
+/// removed it as a launch fallback (launches always plant; both channels
+/// dead → refusal). Kept as the rig's unit surface over the argv builders
+/// and the documented contrast shape.
+export function claudeArgv(settings, extra = [], rc = null, mcp = null) {
+  const unset = UNSET.flatMap(u => ["-u", u]);
+  const mcpWords = mcp ? ["--mcp-config", mcp.text, ...(mcp.only ? ["--strict-mcp-config"] : [])] : [];
+  if (rc) {
+    const line = ["claude", "--settings", JSON.stringify(settings), ...mcpWords, ...extra].map(shellQuote).join(" ");
+    return ["env", ...unset, "bash", rc.login ? "-lic" : "-ic", line];
+  }
+  return ["env", ...unset, "claude", "--settings", JSON.stringify(settings), ...mcpWords, ...extra];
+}
+
+/// Top-level keys blocked with same-shape empties: T8-verified safe as empty
+/// values, and identity-relevant (model routing, terminal look, picker note).
+const TOP_DROPS = ["model", "theme", "attribution"];
+
+/// The /model menu for a per-launch terminal: only tiers this card explicitly
+/// configured (a leaked picker would offer another provider's models here);
+/// no rows → replaceBuiltInOptions=false shows the built-in menu.
+const TIERS = [
+  ["opus", "Opus", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME", "ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION"],
+  ["fable", "Fable", "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME", "ANTHROPIC_DEFAULT_FABLE_MODEL_DESCRIPTION"],
+  ["sonnet", "Sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME", "ANTHROPIC_DEFAULT_SONNET_MODEL_DESCRIPTION"],
+  ["haiku", "Haiku", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME", "ANTHROPIC_DEFAULT_HAIKU_MODEL_DESCRIPTION"],
+];
+
+function envString(env, key) {
+  const v = env[key];
+  return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+}
+
+/// The 1M context marker is case-insensitive `[1m]` at the end of the model id.
+function hasOneM(model) { return /\[1m\]\s*$/i.test(model ?? ""); }
+function stripOneM(model) { return (model ?? "").replace(/\[1m\]\s*$/i, "").trim(); }
+
+function modelPicker(env, providerName) {
+  const rows = [];
+  for (const [alias, label, key, nameKey, descKey] of TIERS) {
+    const up = envString(env, key);
+    if (!up) continue; // only tiers the card explicitly configured
+    const name = envString(env, nameKey) || stripOneM(up);
+    const fallback = (providerName.trim() ? providerName.trim() + " · " : "") + stripOneM(up) + (hasOneM(up) ? " · 1M" : "");
+    rows.push({ model: alias, label: label + " · " + name, description: envString(env, descKey) || fallback });
+  }
+  return { replaceBuiltInOptions: rows.length > 0, options: rows };
+}
+
+/// Final per-launch settings = merged card + leak blocks + modelPicker.
+/// Blocks: live-only env keys as "" (empty reads as unset), and live-only
+/// TOP_DROPS keys as same-shape empties (verified safe). Every other live-only
+/// top-level key inherits — machine preferences, and an unverified empty value
+/// could invalidate the whole file (autoUpdatesChannel incident, 2026-11-19).
+export function launchSettings(provider, liveText) {
+  const ours = JSON.parse(JSON.stringify(provider.settings ?? {}));
+  if (!ours.env || typeof ours.env !== "object" || Array.isArray(ours.env)) ours.env = {};
+  const live = parse(liveText, null);
+  if (live && typeof live === "object" && !Array.isArray(live)) {
+    for (const [k, v] of Object.entries(live)) {
+      if (k === "env") {
+        if (v && typeof v === "object" && !Array.isArray(v))
+          for (const name of Object.keys(v)) if (!(name in ours.env)) ours.env[name] = "";
+      } else if (TOP_DROPS.includes(k) && !(k in ours)) {
+        if (typeof v === "string") ours[k] = "";
+        else if (v && typeof v === "object") ours[k] = Array.isArray(v) ? [] : {};
+      }
+    }
+  }
+  // a card-supplied lineup wins (a pool launch ships the pool's entries);
+  // otherwise the env tiers spell the rows (the cc-switch card path)
+  ours.modelPicker = (provider.settings && provider.settings.modelPicker) || modelPicker(ours.env, provider.name);
+  return ours;
+}
+
+const claudeHarness = {
+  /// Tab/section title for the UIs (panel header, new-tab name).
+  title: "Claude",
+
+  /// The common-config merge for claude: JSON objects, deep, common wins.
+  mergeCommon(settings, common) { return deepMerge(settings, common); },
+
+  classify(settings) {
+    return { launchable: launchableCard(settings), reason: "" };
+  },
+
+  /// Reads the machine's live ~/.claude/settings.json first (unreadable →
+  /// no blocks; upstream warns and proceeds the same way). The settings JSON
+  /// goes through the handoff — RAM when the machine has /dev/shm, the
+  /// transient temp channel otherwise (ADR 20). mcp = {servers, only} (T11): the MCP JSON
+  /// rides the same handoff as a second assignment ($PMM → --mcp-config,
+  /// --strict-mcp-config when only), so its tokens stay off the recorded
+  /// command line too.
+  async launch(card, machine, extra, rc, mcp, src, info = null) {
+    const liveText = await readText(machine, ".claude/settings.json", home() + "/.claude/settings.json");
+    const settings = launchSettings(card, liveText);
+    // Hooks carry policy (docs/arch-carry-path-audit.md D1/D2): cross-machine
+    // default strips the blob's hooks at this choke point — after
+    // launchSettings, before anything stringifies. Advisory audit rides out
+    // via info.audit for every cross launch (D3); same-machine: zero execs.
+    const state = hooksState(machine, src, Boolean((shared(HOOKS) ?? {})[machine ?? ""]));
+    const hadHooks = !!(settings.hooks && typeof settings.hooks === "object" && !Array.isArray(settings.hooks) && Object.keys(settings.hooks).length);
+    if (state === "stripped") delete settings.hooks;
+    if (info)
+      info.audit = await carryAudit(state === "same-machine" ? null
+        : claudeAuditPayload(settings, mcp),
+        machine, src, state === "same-machine" ? "same-machine" : (hadHooks ? state : "absent"));
+    const tail = extra.map(shellQuote).join(" ");
+    const unset = UNSET.map(u => "-u " + shellQuote(u)).join(" ");
+    const mcpLine = mcp
+      ? ' --mcp-config "$PMM"' + (mcp.only ? " --strict-mcp-config" : "")
+      : "";
+    if (mcp) {
+      return handoffSourced(machine, [
+        ["PMS", JSON.stringify(settings)],
+        ["PMM", JSON.stringify({ mcpServers: mcp.servers })],
+      ], "PMS", rc
+        ? 'export PMS PMM; exec env ' + unset + " bash " + (rc.login ? "-lic" : "-ic") + " "
+          + shellQuote('claude --settings "$PMS"' + mcpLine + (tail ? " " + tail : ""))
+        : 'exec env ' + unset + ' claude --settings "$PMS"' + mcpLine + (tail ? " " + tail : ""));
+    }
+    const planted = await plantSecret(machine, JSON.stringify(settings));
+    if (!planted) throw new Error(NO_CHANNEL);
+    // rc mode exports the JSON for the inner profile shell ($PMS); the
+    // plain mode uses "$s" directly — bash never re-evaluates var values.
+    return handoffScript(planted.file, rc
+      ? 'export PMS="$s"; exec env ' + unset + " bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote('claude --settings "$PMS"' + (tail ? " " + tail : ""))
+      : 'exec env ' + unset + ' claude --settings "$s"' + (tail ? " " + tail : ""));
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Codex strategy (Phase 2). cc-switch stores a codex card as settings_config =
+// { auth: {OPENAI_API_KEY} | string, config: "<toml text>" } and mirrors the
+// card into the live ~/.codex/config.toml on switch. A per-launch terminal
+// swaps the provider for ONE process with `codex -c key=value`, which layers
+// ON config.toml per key: values change, keys never delete. The recipe
+// mirrors cc-switch's terminal launcher (services/provider/codex_terminal.rs):
+// the route table is rewritten under model_providers.custom with the key
+// passed as env_key (never on the command line), live-only keys are either
+// neutralized to no-effect values or the launch refuses ("switch to this
+// card in cc-switch first"), matching upstream's uncovered-keys refusals.
+
+/// The env var the rewritten route table reads the key from (upstream name).
+export const CODEX_KEY_ENV = "CC_SWITCH_CODEX_API_KEY";
+const CODEX_ROUTE = "custom";
+const CODEX_BUILTIN = ["amazon-bedrock", "amazon-bedrock-runtime", "openai", "ollama", "lmstudio"];
+const CODEX_RESERVED = ["openai", "ollama", "lmstudio"];
+
+/// Floor/exclusive key sets as in cc-switch live/floor.rs — the keys a provider
+/// switch writes (and therefore the keys a previous provider may leave behind).
+const CODEX_FLOOR_TOP = ["model_provider", "openai_base_url", "model", "review_model", "model_reasoning_effort", "plan_mode_reasoning_effort", "disable_response_storage", "model_catalog_json", "experimental_bearer_token", "base_url", "wire_api"];
+const CODEX_FLOOR_NESTED = [["agents", "default_subagent_model"], ["agents", "default_subagent_reasoning_effort"], ["memories", "extract_model"], ["memories", "consolidation_model"]];
+const CODEX_EXCLUSIVE_TOP = ["web_search", "model_context_window", "model_auto_compact_token_limit", "model_supports_reasoning_summaries", "model_verbosity",
+  // The row's own catalog pointer rides the overrides verbatim (Pi review):
+  // same-machine it is honored as this provider's -c value (the spec's
+  // "同机行内指针照旧通过"); cross-machine launch() refuses before we get here.
+  "model_catalog_json"];
+/// Live route-table keys that are client behavior, not credentials: leaving
+/// them behind is harmless (upstream PROXY_KEPT_CLIENT_KEYS).
+const CODEX_KEPT = ["request_max_retries", "stream_max_retries", "stream_idle_timeout_ms"];
+
+/// Line-oriented TOML subset for cc-switch-written configs: [table] headers,
+/// key = value with raw TOML values kept verbatim (strings, numbers, bools,
+/// inline tables, flat arrays). Values are stored as their source text so
+/// re-rendering needs no quoting round-trip; tomlString() only unwraps
+/// quoted strings for comparisons.
+function parseToml(text) {
+  const out = {};
+  let prefix = [];
+  for (let line of String(text ?? "").split(/\r?\n/)) {
+    line = line.trim();
+    if (!line || line.startsWith("#")) continue;
+    const h = line.match(/^\[\s*(.+?)\s*\]$/);
+    if (h) { prefix = h[1].split(".").map(k => tomlString(k) ?? k); continue; }
+    const m = line.match(/^([^=]+?)\s*=\s*(.+)$/);
+    if (!m) continue;
+    const key = tomlString(m[1].trim()) ?? m[1].trim();
+    out[[...prefix, key].join(".")] = stripTomlComment(m[2].trim());
+  }
+  return out;
+}
+
+/// Drop a trailing unquoted comment: quoted values keep any '#' inside the
+/// quotes (a URL or token may contain one); bare values cut at " #".
+function stripTomlComment(val) {
+  if (val.startsWith('"')) return (val.match(/^"(?:[^"\\]|\\.)*"/) || [val])[0];
+  if (val.startsWith("'")) return (val.match(/^'[^']*'/) || [val])[0];
+  const i = val.indexOf(" #");
+  return (i >= 0 ? val.slice(0, i) : val).trim();
+}
+
+/// The string inside a TOML quoted value, or null when raw is not a string.
+function tomlString(raw) {
+  if (raw == null) return null;
+  const lit = raw.match(/^'([^']*)'$/);
+  if (lit) return lit[1];
+  const bas = raw.match(/^"((?:[^"\\]|\\.)*)"$/);
+  if (bas) return bas[1].replace(/\\(["\\nrt])/g, (_, c) => ({ '"': '"', "\\": "\\", n: "\n", r: "\r", t: "\t" })[c]);
+  return null;
+}
+
+function tomlKey(key) {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : "'" + key + "'";
+}
+
+/// Route classification for one codex card (mirrors live/project/codex.rs
+/// third_party_route + the frontend's codexHasOwnRoute whitelist): launchable
+/// ONLY when the card carries its own third-party route (a base_url table)
+/// and a key. Everything else — official (follows Codex's own sign-in),
+/// router-only formats, built-ins, keyless cards — refuses with a reason.
+function classifyCodex(settings, meta, category) {
+  if (category === "official") return { launchable: false, reason: "official" };
+  if (meta?.is_full_url === true) return { launchable: false, reason: "router" };
+  if (meta?.api_format === "openai_chat" || meta?.api_format === "anthropic") return { launchable: false, reason: "router" };
+  const auth = settings?.auth;
+  const key = typeof auth === "string" ? auth.trim()
+    : auth && typeof auth === "object" && typeof auth.OPENAI_API_KEY === "string" ? auth.OPENAI_API_KEY.trim() : "";
+  const toml = parseToml(settings?.config ?? "");
+  const selector = tomlString(toml["model_provider"] ?? "") || null;
+  const tablePath = id => "model_providers." + id;
+  const tableOf = id => {
+    const t = {};
+    for (const [path, raw] of Object.entries(toml))
+      if (path.startsWith(tablePath(id) + ".")) t[path.slice(tablePath(id).length + 1)] = raw;
+    return t;
+  };
+  let table = null;
+  if (!selector || selector === "openai") {
+    // No selector (or "openai"): the legacy openai_base_url detour still names
+    // a third-party endpoint; anything else follows Codex's own login.
+    const detour = tomlString(toml["openai_base_url"] ?? "");
+    if (!detour) return { launchable: false, reason: "follows-login" };
+    table = { name: "'Custom'", base_url: JSON.stringify(detour), wire_api: "'responses'" };
+  }
+  else if (CODEX_RESERVED.includes(selector)) {
+    // A reserved id with its own table: upstream rewrites those to custom.
+    table = tableOf(selector);
+    if (Object.keys(table).length === 0) return { launchable: false, reason: "builtin" };
+  }
+  else if (!CODEX_BUILTIN.includes(selector)) {
+    table = tableOf(selector);
+    if (Object.keys(table).length === 0) return { launchable: false, reason: "no-table" };
+  }
+  else return { launchable: false, reason: "builtin" }; // bedrock/ollama/lmstudio without a custom table
+  if (!tomlString(table.base_url ?? "")) return { launchable: false, reason: "no-table" };
+  if (tomlString(table.wire_api ?? "") === "chat") return { launchable: false, reason: "router" };
+  const bearer = tomlString(table.experimental_bearer_token ?? "");
+  if (!key && !bearer) return { launchable: false, reason: "no-key" };
+  return { launchable: true, reason: "", toml, table, key: key || bearer };
+}
+
+// ---------------------------------------------------------------------------
+// codex model-catalog synthesis (docs/arch-codex-catalog-synthesis.md).
+// When the launch machine's live config.toml keeps a model_catalog_json
+// pointer and the provider row sets no key of its own, codex would accept only
+// the models that foreign catalog lists (upstream reads it ONCE at startup,
+// unlocked, no fallback — a torn or missing file is a hard abort). Instead of
+// refusing the launch, we synthesize a single-model catalog for the pinned
+// model: an official name mirrors the machine's own `codex debug models
+// --bundled` entry (the same binary that will parse it) with cc-switch's
+// forced third-party mutations applied; anything else gets the neutral
+// vendored entry. The coupling is to codex, not to cc-switch's tuning.
+
+/// Vendored from cc-switch's codex_native_responses_template.json (MIT,
+/// Copyright (c) 2025 Jason Young, github.com/farion1231/cc-switch): the
+/// neutral third-party entry. Native /responses gateways reject `custom`
+/// tools, so edits flow through shell_type="shell_command" with no freeform
+/// apply_patch; reasoning keeps the conservative none/high pair.
+const CODEX_NEUTRAL_CATALOG_ENTRY = {
+  "slug": "native-responses-template",
+  "display_name": "native-responses-template",
+  "description": "native-responses-template",
+  "base_instructions": "You are Codex, a coding agent. You and the user share the same workspace and collaborate to achieve the user's goals.",
+  "default_reasoning_level": "high",
+  "supported_reasoning_levels": [
+    {
+      "effort": "none",
+      "description": "Disable Thinking"
+    },
+    {
+      "effort": "high",
+      "description": "Enabled Thinking"
+    }
+  ],
+  "shell_type": "shell_command",
+  "visibility": "list",
+  "supported_in_api": true,
+  "priority": 0,
+  "supports_reasoning_summaries": true,
+  "default_reasoning_summary": "none",
+  "support_verbosity": false,
+  "truncation_policy": {
+    "mode": "bytes",
+    "limit": 10000
+  },
+  "supports_parallel_tool_calls": false,
+  "supports_image_detail_original": false,
+  "context_window": 262144,
+  "max_context_window": 262144,
+  "effective_context_window_percent": 95,
+  "experimental_supported_tools": [],
+  "input_modalities": [
+    "text",
+    "image"
+  ],
+  "supports_search_tool": false
+};
+
+/// Parser-required fields (codex 0.148.0 rejects a catalog whose entries lack
+/// supports_parallel_tool_calls — cc-switch#6661, openai/codex#38934) and the
+/// preamble: rows missing them are backfilled from the neutral entry before
+/// they count as a hit; rows that stay invalid are dropped. Backfillable =
+/// hit, garbage or empty = null — the reference's normalize posture.
+export function normalizeBundled(text) {
+  let d = null;
+  try { d = parse(text); } catch { return null; }
+  const rows = d && Array.isArray(d.models) ? d.models : null;
+  if (!rows || !rows.length) return null;
+  const out = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object" || typeof row.slug !== "string" || !row.slug) continue;
+    // Parser-required fields backfill from the CLASSIC template's values
+    // (both true — the reference's fill_template_fields_from_static reads
+    // gpt5_5_template.json, not the third-party neutral entry; a false
+    // parallel flag would silently disable parallel tool calls on every
+    // official row — hetero review, reference divergence).
+    for (const k of ["supports_reasoning_summaries", "supports_parallel_tool_calls"])
+      if (row[k] === undefined) row[k] = true;
+    // base_instructions: the row's own model_messages.instructions_template,
+    // verbatim (empty included — same as codex-rs's serializer); a row with
+    // neither instructions form is invalid and dropped. Never fabricate the
+    // neutral preamble onto an official row — that is the exact persona
+    // replacement this synthesizer exists to avoid (hetero review).
+    if (typeof row.base_instructions !== "string") {
+      const t = row.model_messages && row.model_messages.instructions_template;
+      if (typeof t !== "string") continue;
+      row.base_instructions = t;
+    }
+    out.push(row);
+  }
+  // Deviation from the reference, deliberate: cc-switch nulls the WHOLE
+  // catalog when any row stays invalid (it must list every model); we look
+  // up one pinned model, so an unrelated broken row must not degrade it.
+  return out.length ? { models: out } : null;
+}
+
+/// Codex's own model lookup (codex-rs construct_model_info_from_candidates,
+/// via the reference's find_codex_official_model): longest slug-prefix first,
+/// then one namespace level stripped (`openai/gpt-5.5`); case-sensitive. An
+/// alias like `gpt-5.5-high` resolves to `gpt-5.5` instead of falling to the
+/// neutral entry — the preamble-replacement degradation triggered needlessly
+/// (hetero review, alias matching).
+function officialHit(models, model) {
+  const byPrefix = (m) => {
+    let best = null;
+    for (const r of models) {
+      const slug = r && typeof r.slug === "string" ? r.slug : "";
+      if (slug && m.startsWith(slug) && (!best || slug.length > best.slug.length)) best = { slug, row: r };
+    }
+    return best;
+  };
+  let hit = byPrefix(model);
+  if (!hit && model.includes("/")) {
+    const i = model.indexOf("/");
+    const ns = model.slice(0, i), suffix = model.slice(i + 1);
+    if (ns && !/[^A-Za-z0-9_-]/.test(ns) && !suffix.includes("/")) hit = byPrefix(suffix);
+  }
+  return hit;
+}
+
+/// The single-model catalog for one launch (pure). An official hit applies the
+/// reference's forced third-party mutations — slug/priority/visibility, tier
+/// and nux stripping, use_responses_lite=false (official-account protocol must
+/// not leak to a third-party gateway), and the conditional window rewrite
+/// (codex clamps context_window to max_context_window, so a configured window
+/// rewrites BOTH or a stale official maximum silently caps it). A miss returns
+/// the neutral entry with paired windows (config value or 128000), degraded.
+export function catalogEntry(card, official) {
+  const toml = card.toml ?? {};
+  const model = tomlString(toml["model"] ?? "");
+  // tomlString only unwraps quoted literals; a window is usually a bare TOML
+  // number, so coerce both shapes (and reject garbage) here.
+  const confWin = Number(String(toml["model_context_window"] ?? "").replace(/^['"]/, "").replace(/['"]$/, "")) || null;
+  const hit = official && Array.isArray(official.models) ? officialHit(official.models, model) : null;
+  if (hit) {
+    const row = { ...hit.row };
+    row.slug = model;
+    row.priority = 1000; // single-model: index 0
+    row.visibility = "list";
+    row.service_tiers = [];
+    row.additional_speed_tiers = [];
+    row.availability_nux = null;
+    row.upgrade = null;
+    row.use_responses_lite = false;
+    if (hit.slug !== model) row.display_name = model;
+    else if (typeof row.display_name !== "string" || !row.display_name) row.display_name = model;
+    if (confWin) { row.context_window = confWin; row.max_context_window = confWin; }
+    const win = confWin || (typeof hit.row.context_window === "number" ? hit.row.context_window : null) || 128000;
+    return { json: JSON.stringify({ models: [row] }), degraded: false, contextWindow: win };
+  }
+  const row = { ...CODEX_NEUTRAL_CATALOG_ENTRY,
+    slug: model, display_name: model, description: model, use_responses_lite: false,
+    // The reference's neutral builder applies the same five inserts on its
+    // template (codex_catalog_model_entry) — mirrored so the fallback stays
+    // byte-comparable with what cc-switch would emit (Pi review).
+    priority: 1000, visibility: "list", service_tiers: [], additional_speed_tiers: [],
+    availability_nux: null, upgrade: null };
+  const win = confWin || 128000;
+  row.context_window = win;
+  row.max_context_window = win;
+  return { json: JSON.stringify({ models: [row] }), degraded: official ? "model" : "probe", contextWindow: win };
+}
+
+/// The launch machine's own bundled catalog, normalized; cached per machine
+/// for the session. Resolution parity with the launch (CS2): under rc mode the
+/// probe rides the same bash -[l]ic form the launch uses — herdr's exec
+/// carries the app process's environment, not a login shell's, so the two
+/// would otherwise resolve different codex binaries. Any failure → null
+/// (never throws): the neutral entry is the fallback.
+const bundledCache = new Map();
+export async function bundledModels(machine, rc = null) {
+  // Keyed by machine AND resolution form: plain and rc launches resolve
+  // codex through different environments (app-process vs login shell), so
+  // one form's result must never answer for the other (review B1). Only
+  // successful parses cache — a failed probe (absent codex, narrow PATH,
+  // unreachable machine) retries next launch instead of degrading the
+  // whole session (review W3).
+  const key = (machine ?? "") + "\0" + (rc ? (rc.login ? "lic" : "ic") : "plain");
+  if (bundledCache.has(key)) return bundledCache.get(key);
+  let text = null;
+  try {
+    // debug models --bundled answers in milliseconds; 8s bounds a hung
+    // wrapper script without ever racing a healthy probe (Pi review, N6).
+    const r = rc
+      ? await exec("bash", [rc.login ? "-lic" : "-ic", "codex debug models --bundled"], { on: machine, timeout: 8000 })
+      : await exec("codex", ["debug", "models", "--bundled"], { on: machine, timeout: 8000 });
+    if (r && r.code === 0 && typeof r.stdout === "string") text = r.stdout;
+  } catch { /* absent codex / narrow PATH / bad output -> neutral fallback */ }
+  const out = text ? normalizeBundled(text) : null;
+  if (out) bundledCache.set(key, out);
+  return out;
+}
+
+/// Pre-spawn staging (CS3): plant the catalog at the deterministic $TMPDIR
+/// path via write-.part + atomic rename — codex reads the file once, unlocked,
+/// at startup, so a plain overwrite could hand a concurrent same-provider
+/// launch a torn read; rename is atomic on POSIX. A staging failure throws
+/// HERE, before any tab exists. exec takes no stdin, so the body rides argv.
+const tmpdirCache = new Map();
+async function machineTmpdir(machine) {
+  const key = machine ?? "";
+  if (!tmpdirCache.has(key)) {
+    const r = await exec("sh", ["-c", 'printf %s "${TMPDIR:-/tmp}"'], { on: machine });
+    tmpdirCache.set(key, (r && typeof r.stdout === "string" && r.stdout.trim()) || "/tmp");
+  }
+  return tmpdirCache.get(key);
+}
+
+export async function stageCatalog(machine, slug, json) {
+  let dest = "";
+  let r = null;
+  try {
+    const dir = (await machineTmpdir(machine)).replace(/\/+$/, "");
+    dest = dir + "/.herdr-codex-catalog-" + slug + ".json";
+    // mktemp gives the part file a unique unpredictable name: concurrent
+    // same-provider launches never share a part (a shared one re-opens the
+    // torn-write window the rename exists to close), and a pre-planted
+    // symlink at a predictable path cannot redirect the write. The body
+    // rides MULTIPLE argv words (~96KB each, migrate.js CHUNK precedent):
+    // the kernel caps a single argument at MAX_ARG_STRLEN (131,072 bytes on
+    // 4KB pages — measured), and a real official entry already runs ~90KB,
+    // so one word is one preamble-growth away from E2BIG (Pi review).
+    // POSIX mv moves INTO a directory and reports success (mv -T is not
+    // portable), so a directory squatting on the dest is detected upfront
+    // and falls back to an unpredictable sibling name; a rename that FAILS
+    // (a foreign regular file squatting in a sticky $TMPDIR — EPERM) falls
+    // back the same way, keeping availability instead of a permanent
+    // honest-looking refusal. stdout carries the path actually planted.
+    // Chunk by BYTES (Buffer.byteLength), never by string length: a CJK
+    // model name makes 96k characters ≈ 288k bytes and re-opens the cliff
+    // (Pi review). Code points are never split, so the file is byte-exact.
+    const chunks = [];
+    let cur = "", bytes = 0;
+    for (const ch of json) {
+      const b = Buffer.byteLength(ch);
+      if (bytes + b > 90000) { chunks.push(cur); cur = ch; bytes = b; }
+      else { cur += ch; bytes += b; }
+    }
+    if (cur) chunks.push(cur);
+    r = await exec("sh",
+      ["-c", 'd="$1"; shift; if [ -d "$d" ]; then d="$(mktemp "${d%.json}.blocked.XXXXXX")" || exit 1; fi; p="$(mktemp "$d.XXXXXX")" || exit 1; for c in "$@"; do printf %s "$c" >> "$p" || { rm -f "$p"; exit 1; }; done; if mv "$p" "$d"; then printf %s "$d"; else f="$(mktemp "${d%.json}.blocked.XXXXXX")" && mv "$p" "$f" && printf %s "$f" || { rm -f "$p" "$f"; exit 1; }; fi', "sh", dest, ...chunks],
+      { on: machine });
+  } catch (e) {
+    throw new Error("could not stage the model catalog on " + (machine ?? "this machine") + " (" + dest + "): " + String(e?.message ?? e));
+  }
+  const planted = r && r.code === 0 && typeof r.stdout === "string" ? r.stdout.trim() : "";
+  if (planted.startsWith("/")) return planted;
+  const why = r && r.stderr && String(r.stderr).trim() ? ": " + String(r.stderr).trim().slice(0, 160) : "";
+  throw new Error("could not stage the model catalog on " + (machine ?? "this machine") + " (" + dest + ")" + why);
+}
+
+/// Per-launch argv for codex (Unix). Takes classifyCodex's output plus the
+/// machine's live config.toml text. Key travels in the environment (never on
+/// the command line — env_key beats a leftover bearer, upstream §codex_terminal);
+/// CODEX_HOME is pinned so a shell-exported one cannot redirect the process.
+/// rc = {login} switches to the profile-following bash -[l]ic form, same as claude.
+/// The inline argv builder — like claudeArgv, no longer a launch fallback
+/// (ADR 20); the rig exercises the override/refusal machinery through it.
+export function codexArgv(card, liveText, liveLogin, extra = [], rc = null, homeDir = null, mcp = null, plain = false, staged = null) {
+  const env = [CODEX_KEY_ENV + "=" + (card.key || "")];
+  if (homeDir) env.push("CODEX_HOME=" + homeDir.replace(/\/+$/, "") + "/.codex");
+  const mcpWords = mcp ? mcp.overrides.flatMap(o => ["-c", o]) : [];
+  const words = ["codex", "--no-daemon", ...codexOverrides(card, liveText, liveLogin, plain, staged), ...mcpWords, ...extra];
+  if (rc) return ["env", ...env, "bash", rc.login ? "-lic" : "-ic", words.map(shellQuote).join(" ")];
+  return ["env", ...env, ...words];
+}
+
+/// The -c overrides: rewritten route table, the provider's own top/nested
+/// fields, and neutralization of live-only leftovers (medium efforts, false
+/// summaries); leftovers with no neutral form (catalog pointer, context
+/// window, uncovered route-table keys, a selected profile) refuse the
+/// launch, as upstream does. plain (cc-switch's own terminal's plain path):
+/// the live file IS this provider's — every live-dependent check stands down.
+function codexOverrides(card, liveText, liveLogin, plain = false, staged = null) {
+  const toml = card.toml ?? {};
+  const live = parseToml(liveText ?? "");
+  const fail = keys => { throw new Error("codex config.toml keeps " + keys + " from the machine's current provider — switch to this provider in cc-switch first"); };
+  if (!plain && "profile" in live) fail("a selected profile");
+
+  const ours = {};
+  for (const [k, raw] of Object.entries(card.table)) {
+    if (k === "experimental_bearer_token") continue; // moved into the env var
+    ours[k] = raw;
+  }
+  ours.env_key = JSON.stringify(CODEX_KEY_ENV);
+  ours.requires_openai_auth = liveLogin ? "true" : "false";
+  if (!ours.wire_api) ours.wire_api = "'responses'";
+  if (!ours.supports_websockets) ours.supports_websockets = "false";
+  const liveTablePrefix = "model_providers." + CODEX_ROUTE + ".";
+  const uncovered = Object.keys(live).filter(p => p.startsWith(liveTablePrefix))
+    .map(p => p.slice(liveTablePrefix.length))
+    .filter(k => !(k in ours) && k !== "experimental_bearer_token" && !CODEX_KEPT.includes(k));
+  if (!plain && uncovered.length) fail("model_providers.custom." + uncovered.join(", "));
+
+  const out = ["model_provider='" + CODEX_ROUTE + "'",
+    "model_providers." + CODEX_ROUTE + "=" + "{" + Object.entries(ours).map(([k, v]) => tomlKey(k) + "=" + v).join(",") + "}"];
+
+  const model = tomlString(toml["model"] ?? "");
+  const set = (path, raw) => out.push(path + "=" + raw);
+  for (const k of ["model", "review_model", "model_reasoning_effort", "plan_mode_reasoning_effort"])
+    if (toml[k] != null) set(k, toml[k]);
+  for (const k of CODEX_EXCLUSIVE_TOP)
+    if (toml[k] != null) set(k, toml[k]);
+  for (const segs of CODEX_FLOOR_NESTED)
+    if (toml[segs.join(".")] != null) set(segs.join("."), toml[segs.join(".")]);
+
+  // Neutralize what the previous provider left in live and this provider
+  // does not set. Stands down for plain: the live file is this provider's
+  // own state — its "leftovers" are values cc-switch wrote for it on the
+  // last switch (the catalog pointer, planned windows).
+  if (!plain) {
+    const written = new Set(out.map(o => o.slice(0, o.indexOf("="))));
+    const neutral = { model_reasoning_effort: "'medium'", plan_mode_reasoning_effort: "'medium'", model_supports_reasoning_summaries: "false", model_verbosity: "'medium'" };
+    for (const k of [...CODEX_FLOOR_TOP, ...CODEX_EXCLUSIVE_TOP]) {
+      if (!(k in live) || written.has(k)) continue;
+      if (["model_provider", "openai_base_url", "experimental_bearer_token", "base_url", "wire_api", "disable_response_storage", "web_search"].includes(k)) continue;
+      if (k === "model_catalog_json" || k === "model_context_window" || k === "model_auto_compact_token_limit") {
+        if (k === "model_catalog_json" && staged) { set(k, JSON.stringify(staged.pointer)); continue; }
+        if (k === "model_context_window" && staged && staged.contextWindow) { set(k, String(staged.contextWindow)); continue; }
+        fail(k);
+      }
+      if (k === "model" || k === "review_model") { if (model == null) fail(k); set(k, toml["model"]); continue; }
+      if (neutral[k]) { set(k, neutral[k]); continue; }
+      fail(k);
+    }
+    for (const segs of CODEX_FLOOR_NESTED) {
+      const path = segs.join(".");
+      if (!(path in live) || written.has(path)) continue;
+      if (path.endsWith("default_subagent_reasoning_effort")) { set(path, "'medium'"); continue; }
+      if (model == null) fail(path);
+      set(path, toml["model"]);
+    }
+  }
+  return out.flatMap(o => ["-c", o]);
+}
+
+/// Whether the live codex auth.json carries credential material (decides
+/// requires_openai_auth, as upstream computes it from the disk login).
+async function codexLiveLogin(machine) {
+  const text = await readText(machine, ".codex/auth.json", home() + "/.codex/auth.json");
+  const auth = parse(text, null);
+  if (!auth || typeof auth !== "object") return false;
+  return (typeof auth.OPENAI_API_KEY === "string" && auth.OPENAI_API_KEY.trim() !== "") || !!auth.tokens;
+}
+
+const codexHarness = {
+  title: "Codex",
+
+  /// The common-config merge for codex: TOML texts concatenated, the snippet's
+  /// keys win (the parser lets later lines override earlier ones).
+  mergeCommon(settings, common) {
+    if (typeof common !== "string" || common.trim() === "") return settings;
+    return { auth: settings.auth, config: String(settings.config ?? "") + "\n" + common };
+  },
+
+  classify(settings, meta, category) {
+    return classifyCodex(settings, meta, category);
+  },
+
+  /// Reads the machine's live ~/.codex/config.toml (unreadable → no
+  /// neutralization) and auth.json (login flag), pins CODEX_HOME. The key
+  /// goes through the handoff — RAM when the machine has /dev/shm, the
+  /// transient temp channel otherwise (ADR 20). mcp = {servers, only} (T11): each
+  /// carried server becomes a -c mcp_servers.<name>={…} override; with the
+  /// handoff the strings travel as sourced assignments ($PMMn → -c
+  /// "$PMMn"), so their env tokens stay off the recorded command line.
+  async launch(card, machine, extra, rc, mcp, src, info = null) {
+    const liveText = await readText(machine, ".codex/config.toml", home() + "/.codex/config.toml");
+    // cc-switch's own terminal logic (codex_terminal.rs): a launch on the
+    // machine whose database the providers came from, of the provider that
+    // database marks current, runs against a live config.toml that IS this
+    // provider's own state — catalog pointer included (cc-switch maintains
+    // it per switch). Nothing in it is a foreign leftover, so every
+    // live-dependent check stands down. Cross-machine never qualifies: the
+    // current flag speaks for the source database, the live file lives on
+    // the target.
+    const plain = (machine ?? "") === (src ?? "") && !!card.current;
+    // A row-carried catalog pointer dangles on any other machine — codex reads
+    // it once at startup with no fallback, so the launch would abort before
+    // the first turn (upstream-evidenced). Refuse before anything is staged.
+    const rowCatalog = card.toml && card.toml["model_catalog_json"] != null;
+    if (rowCatalog && (machine ?? "") !== (src ?? ""))
+      throw new Error("this provider's config points model_catalog_json at its own machine's file — on another machine the path dangles and codex aborts at startup. Launch it on its machine, or clear the key from the provider's config");
+    // The synthesis (arch-design layering): a foreign catalog pointer in the
+    // live file, no key of our own -> stage a single-model catalog. D4's
+    // consume point: responses routes only (exact or defaulted — chat-class
+    // cards never get past classify; other spellings keep the old refusal).
+    let staged = null;
+    if (!plain && !rowCatalog) {
+      const liveCatalog = parseToml(liveText ?? "")["model_catalog_json"];
+      const wire = tomlString((card.table ?? {}).wire_api ?? "");
+      const pinned = tomlString(card.toml?.["model"] ?? "");
+      // A model-less row must keep the old refusal: synthesis without a
+      // pinned model would write a null-slug entry codex rejects at startup
+      // (review W4 — the error direction stays "admit less").
+      if (liveCatalog !== undefined && pinned && (wire === null || wire === "responses")) {
+        const official = await bundledModels(machine, rc);
+        const entry = catalogEntry(card, official);
+        // The dest mixes the pinned model into the name: two providers whose
+        // names slugify alike must not share one catalog (review N1).
+        // The name part folds (display only); the model part keeps case —
+        // two providers pinning GPT-5.5 and gpt-5.5 must not share one
+        // address while their staged entries differ (Pi review).
+        const namePart = String(card.name ?? "x").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        const modelPart = pinned.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        const slug = (namePart + "-" + modelPart).slice(0, 80) || "x";
+        staged = { pointer: await stageCatalog(machine, slug, entry.json), contextWindow: entry.contextWindow, degraded: entry.degraded };
+      }
+    }
+    if (info) {
+      info.degraded = staged ? staged.degraded : false;
+      // Cross-machine advisory audit (docs/arch-carry-path-audit.md): the
+      // codex card toml carries no path-consuming slots beyond what the
+      // route refusal already guards, so the carried MCP set is the walk.
+      info.audit = await carryAudit(!sameMachine(machine, src)
+        ? { settings: null, servers: mcp ? mcp.servers : null } : null, machine, src, undefined);
+    }
+    const homeDir = await machineHome(machine);
+    const login = await codexLiveLogin(machine);
+    const homeEnv = "export CODEX_HOME=" + shellQuote(homeDir.replace(/\/+$/, "") + "/.codex") + "; ";
+    if (mcp) {
+      const overrides = mcpOverrides(mcp);
+      const names = overrides.map((_, i) => "PMM" + i);
+      const mcpWords = overrides.map((_, i) => ' -c "$PMM' + i + '"').join("");
+      return handoffSourced(machine,
+        [[CODEX_KEY_ENV, String(card.key ?? "")], ...overrides.map((o, i) => ["PMM" + i, o])],
+        CODEX_KEY_ENV,
+        "export " + [CODEX_KEY_ENV, ...names].join(" ") + "; " + homeEnv + (rc
+          ? 'exec bash ' + (rc.login ? "-lic" : "-ic") + " "
+            + shellQuote(["codex", "--no-daemon", ...codexOverrides(card, liveText, login, plain, staged)].map(shellQuote).join(" ") + mcpWords
+              + (extra.length ? " " + extra.map(shellQuote).join(" ") : ""))
+          : "exec codex --no-daemon " + codexOverrides(card, liveText, login, plain, staged).map(shellQuote).join(" ") + mcpWords
+            + (extra.length ? " " + extra.map(shellQuote).join(" ") : "")));
+    }
+    const planted = await plantSecret(machine, String(card.key ?? ""));
+    if (!planted) throw new Error(NO_CHANNEL);
+    const quoted = ["codex", "--no-daemon", ...codexOverrides(card, liveText, login, plain, staged), ...extra].map(shellQuote).join(" ");
+    const head = "export " + CODEX_KEY_ENV + '="$s"; ' + homeEnv;
+    return handoffScript(planted.file, rc
+      ? head + "exec bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote(quoted)
+      : head + "exec " + quoted);
+  },
+};
+
+// ---------------------------------------------------------------------------
+// MCP carry (T11). cc-switch keeps one shared mcp_servers pool with
+// per-harness enable flags; the carry projects the same subset cc-switch
+// itself writes into the source machine's live config. Claude takes the
+// set as a --mcp-config JSON file ({"mcpServers": {…}}, merge semantics:
+// the target keeps its own, same name → carried wins). Codex has no flag:
+// each server becomes a -c mcp_servers.<name>={<inline table>} override,
+// layered on the target's config.toml per whole-server key.
+
+/// The MCP servers enabled for one harness on one machine, {name: config},
+/// name order. Empty when the table is missing (a cc-switch old enough not
+/// to manage MCPs projects to exactly nothing).
+export async function readMcps(machine, app = "claude") {
+  const col = app === "codex" ? "enabled_codex" : "enabled_claude";
+  let rows = [];
+  try {
+    rows = await query(machine,
+      "SELECT name, server_config FROM mcp_servers WHERE " + col + "=1 ORDER BY name ASC");
+  } catch { return {}; }
+  const out = {};
+  for (const r of rows) {
+    const cfg = parse(r.server_config ?? "{}", null);
+    if (cfg && typeof cfg === "object" && !Array.isArray(cfg)) out[String(r.name)] = cfg;
+  }
+  return out;
+}
+
+/// One JSON value as a TOML value: JSON strings are TOML basic strings
+/// (same escapes), arrays/objects render inline. null values drop their
+/// key — a TOML value cannot be null.
+function tomlInline(v) {
+  if (v == null || typeof v === "function") return null;
+  if (typeof v === "string") return JSON.stringify(v);
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v)) {
+    const items = v.map(tomlInline).filter(x => x !== null);
+    return items.length === v.length ? "[" + items.join(",") + "]" : null;
+  }
+  const entries = Object.entries(v)
+    .map(([k, x]) => [k, tomlInline(x)]).filter(([, x]) => x !== null);
+  return "{" + entries.map(([k, x]) => tomlKey(k) + "=" + x).join(",") + "}";
+}
+
+/// The -c override strings for one carried set: mcp_servers.<name>={…} per
+/// server; strict prepends the empty-table override that clears whatever
+/// the target's own config.toml carries under mcp_servers.
+function mcpOverrides(mcp) {
+  const out = [];
+  if (mcp.only) out.push("mcp_servers={}");
+  for (const [name, cfg] of Object.entries(mcp.servers)) {
+    const t = tomlInline(cfg);
+    if (t) out.push("mcp_servers." + tomlKey(name) + "=" + t);
+  }
+  return out;
+}
+
+/// The carry context for one launch, or null when nothing carries: the
+/// person's per-TARGET-machine switch gates it, and the set comes from the
+/// machine the launched CARDS were read from (src) — a launch never
+/// carries a set from a database its cards did not come from, and a
+/// same-machine launch never carries at all (the live config already has
+/// the set; a carried copy would only shadow it, same name, same content).
+async function mcpContext(target, src, app) {
+  const dst = target ?? "";
+  const from = src ?? dst;
+  if (from === dst) return null;
+  if (!(shared(MCP) ?? {})[dst]) return null;
+  try {
+    const servers = await readMcps(from === "" ? null : from, app);
+    if (Object.keys(servers).length === 0) return null;
+    return { servers, only: Boolean((shared(MCPONLY) ?? {})[dst]) };
+  } catch { return null; }
+}
+
+// ---------------------------------------------------------------------------
+// Carry path audit (docs/arch-carry-path-audit.md). Advisory by design (D7):
+// findings never block a launch — they name the paths a cross-machine carry
+// takes and whether they resolve on either end. Slot-directed (D4): only
+// strings a harness consumes as a command or a path are walked; notify is
+// absent on purpose (codexOverrides never transports it).
+
+/// D5 classifier: which path shape a string STARTS with. url and portable
+/// never become findings; a bare $HOME/~ without a slash is not path-shaped.
+export function classifyPath(s) {
+  const v = String(s ?? "");
+  if (!v) return "portable";
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return "url";
+  if (v.startsWith("/")) return "absolute";
+  if (/^[A-Za-z]:[\\/]/.test(v) || /^%[^%\s]+%/.test(v)) return "windows";
+  if (/^~\//.test(v) || /^\$HOME\//.test(v) || /^\$\{HOME\}\//.test(v)) return "home";
+  if (/^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\//.test(v)) return "var";
+  return "portable";
+}
+
+/// Shell-string tokenizer (D5): the tokens of a command string that START
+/// with a path shape, bounded by whitespace, shell metachars and `=`. Quotes
+/// never open — a quoted token containing a space splits (the documented
+/// advisory miss: under-report, never over-report). argv-form values are NOT
+/// tokenized — the caller classifies the whole value.
+const PATH_TOKEN = /(?:^|[\s;|&'"()=])(\/[^\s;|&'"()]*|~\/[^\s;|&'"()]*|\$\{?HOME\}?\/[^\s;|&'"()]*|\$\{?[A-Za-z_][A-Za-z0-9_]*\}\/[^\s;|&'"()]*|\$[A-Za-z_][A-Za-z0-9_]*\/[^\s;|&'"()]*|[A-Za-z]:[\\/][^\s;|&'"()]*|%[^%\s]+%[^\s;|&'"()]*)/g;
+
+export function pathTokens(cmd) {
+  const out = [];
+  for (const m of String(cmd ?? "").matchAll(PATH_TOKEN)) {
+    const kind = classifyPath(m[1]);
+    if (kind !== "portable" && kind !== "url") out.push(m[1]);
+  }
+  return out;
+}
+
+const AUDITED_KINDS = { absolute: 1, windows: 1, home: 1, var: 1 };
+
+/// One finding per audited slot value; env-family values are hidden (token
+/// null — the value itself still rides `candidates` for the existence batch,
+/// where only booleans ever cross back). `hide` marks those slots.
+function pushFinding(out, candidates, where, value, hide) {
+  const kind = classifyPath(value);
+  if (!AUDITED_KINDS[kind]) return;
+  candidates.push(String(value));
+  out.push({ where, kind, token: hide ? null : String(value), cand: candidates.length - 1 });
+}
+
+/// The closed slot walk (D4): claude settings slots (hooks commands,
+/// statusLine.command, apiKeyHelper, env values) + the carried MCP set
+/// (command/args/cwd/env). settings or servers may be null (codex leg runs
+/// servers only). Returns {findings, candidates} — unresolved existence;
+/// checkPaths fills it (T2).
+export function slotFindings(settings, servers) {
+  const findings = [], candidates = [];
+  const walkShell = (where, cmd) => {
+    const toks = pathTokens(cmd);
+    toks.forEach((t, i) => pushFinding(findings, candidates, toks.length > 1 ? where + "#" + (i + 1) : where, t, false));
+  };
+  if (settings && typeof settings === "object" && !Array.isArray(settings)) {
+    const hooks = settings.hooks;
+    if (hooks && typeof hooks === "object" && !Array.isArray(hooks))
+      for (const [event, rows] of Object.entries(hooks)) {
+        if (!Array.isArray(rows)) continue;
+        rows.forEach((row, i) => {
+          if (!row || !Array.isArray(row.hooks)) return;
+          row.hooks.forEach((h, j) => {
+            if (h && h.type === "command" && typeof h.command === "string")
+              walkShell("hooks." + event + "[" + i + "].hooks[" + j + "].command", h.command);
+          });
+        });
+      }
+    if (settings.statusLine && typeof settings.statusLine.command === "string")
+      walkShell("statusLine.command", settings.statusLine.command);
+    if (typeof settings.apiKeyHelper === "string")
+      walkShell("apiKeyHelper", settings.apiKeyHelper);
+    if (settings.env && typeof settings.env === "object" && !Array.isArray(settings.env))
+      for (const [k, v] of Object.entries(settings.env))
+        if (typeof v === "string") pushFinding(findings, candidates, "env." + k, v, true);
+  }
+  if (servers && typeof servers === "object" && !Array.isArray(servers))
+    for (const [name, cfg] of Object.entries(servers)) {
+      if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) continue;
+      const p = "mcpServers." + name;
+      if (typeof cfg.command === "string") pushFinding(findings, candidates, p + ".command", cfg.command, false);
+      if (Array.isArray(cfg.args))
+        cfg.args.forEach((a, i) => { if (typeof a === "string") pushFinding(findings, candidates, p + ".args[" + i + "]", a, false); });
+      if (typeof cfg.cwd === "string") pushFinding(findings, candidates, p + ".cwd", cfg.cwd, false);
+      if (cfg.env && typeof cfg.env === "object" && !Array.isArray(cfg.env))
+        for (const [k, v] of Object.entries(cfg.env))
+          if (typeof v === "string") pushFinding(findings, candidates, p + ".env." + k, v, true);
+    }
+  return { findings, candidates };
+}
+
+/// One sentence for the panel notice (D9): what was checked, what will not
+/// resolve on the target, what was already missing at home, what stays
+/// unknown. Empty when there is nothing to name. Env values cannot leak —
+/// env findings carry no token by construction. `dst` is the target's
+/// display name (auditNote never derives it).
+export function auditNote(audit, dst) {
+  const fs = (audit && audit.findings) ?? [];
+  if (!fs.length) return "";
+  const cut = s => { s = String(s); return s.length > 40 ? s.slice(0, 39) + "…" : s; };
+  const miss = fs.filter(f => f.dstExists === false);
+  const home = fs.filter(f => f.srcExists === false);
+  const unk = fs.filter(f => f.dstExists !== false && f.srcExists !== false && (f.srcExists === null || f.dstExists === null));
+  let out = fs.length + " carried path" + (fs.length === 1 ? "" : "s") + " checked";
+  if (miss.length) out += "; " + miss.length + " will not resolve on " + (dst || "the target") + ": "
+    + miss.slice(0, 2).map(f => f.where + (f.token ? " " + cut(f.token) : "")).join(", ") + (miss.length > 2 ? ", …" : "");
+  if (home.length) out += "; " + home.length + " already missing at home: " + home.slice(0, 2).map(f => f.where).join(", ");
+  if (unk.length) out += "; " + unk.length + " unknown (env-dependent or unchecked)";
+  return out;
+}
+
+/// D6: existence batch for ONE machine — a single exec no matter the count,
+/// candidate strings riding argv words (never interpolated into the script).
+/// ~/$HOME/${HOME} expand against THAT machine's home (machineHome). var and
+/// windows kinds stay null by design (indeterminate — a literal-$ test would
+/// answer a question nobody asked). Any failure (absent machine, timeout,
+/// odd output) -> null per candidate: "unknown", never a wrong answer and
+/// never a throw into the launch path.
+export async function checkPaths(machine, candidates) {
+  if (machine === "") machine = null; // the panel's local spelling (shared(SRC), space machine) reads like the launch's
+  const list = Array.isArray(candidates) ? candidates : [];
+  if (!list.length) return [];
+  let homeDir = null;
+  try { homeDir = (await machineHome(machine)).replace(/\/+$/, ""); } catch { homeDir = null; }
+  const real = list.map(p => {
+    if (typeof p !== "string" || p === "") return null;
+    const kind = classifyPath(p);
+    if (kind !== "absolute" && kind !== "home") return null;
+    const m = p.match(/^(?:~\/|\$HOME\/|\$\{HOME\}\/)(.*)$/);
+    return m ? (homeDir == null ? null : homeDir + "/" + m[1]) : p;
+  });
+  if (real.every(v => v == null)) return list.map(() => null); // all indeterminate: no exec (N3)
+  try {
+    const r = await exec("sh",
+      ["-c", 'for p do if [ -e "$p" ]; then printf "y\\n"; else printf "n\\n"; fi; done', "sh", ...real.map(v => v ?? "/nonexistent-herdr-pm")],
+      { on: machine, timeout: 8000 });
+    if (r.code !== 0) return list.map(() => null);
+    const flags = r.stdout.split("\n").filter(l => l === "y" || l === "n");
+    if (flags.length !== real.length) return list.map(() => null);
+    return real.map((v, i) => (v == null ? null : flags[i] === "y"));
+  } catch { return list.map(() => null); }
+}
+
+/// The info.audit assembly (D3): the slot walk over exactly what travels,
+/// then both ends' existence batches. payload null (same-machine) -> zero
+/// findings, zero execs. `label` undefined omits the hooks field (the codex
+/// leg has no hooks concept); the literal "same-machine" / "stripped" /
+/// "carried" / "absent" values come from the caller per the contract.
+async function carryAudit(payload, machine, src, label) {
+  const shape = (findings, hooks) => ({
+    ...(hooks !== undefined ? { hooks } : {}),
+    findings,
+    counts: {
+      total: findings.length,
+      missingSrc: findings.filter(f => f.srcExists === false).length,
+      missingDst: findings.filter(f => f.dstExists === false).length,
+      indeterminate: findings.filter(f => f.srcExists === null || f.dstExists === null).length,
+    },
+  });
+  if (!payload) return shape([], label === undefined ? undefined : "same-machine");
+  const { findings, candidates } = slotFindings(payload.settings, payload.servers);
+  let srcFlags = [], dstFlags = [];
+  if (candidates.length)
+    [srcFlags, dstFlags] = await Promise.all([
+      checkPaths(src ?? null, candidates), checkPaths(machine ?? null, candidates)]);
+  return shape(findings.map(f => ({
+    where: f.where, kind: f.kind, token: f.token,
+    srcExists: srcFlags[f.cand] ?? null, dstExists: dstFlags[f.cand] ?? null,
+  })), label);
+}
+
+/// The claude audit payload's server merge (D4): the blob's own embedded
+/// mcpServers (hand-written into a provider's settings) plus the carried
+/// set — both travel, the carried one wins on the same name (ADR 11's
+/// precedence spirit). One spelling for launch and pre-launch alike.
+function claudeAuditPayload(settings, mcp) {
+  return { settings, servers: {
+    ...(settings.mcpServers && typeof settings.mcpServers === "object" && !Array.isArray(settings.mcpServers) ? settings.mcpServers : {}),
+    ...(mcp ? mcp.servers : {}) } };
+}
+
+/// The per-launch audit without launching (D8's borrow line): exactly what
+/// info.audit will say for this provider on this pair, policy included
+/// (stripped hooks make no findings here either). null when same-machine.
+/// Advisory; throws only on read failures — callers render that honestly.
+export async function launchAudit(provider, machine, src, app) {
+  if (sameMachine(machine, src)) return null;
+  const mcp = await mcpContext(machine, src, app);
+  if (app === "codex")
+    return carryAudit({ settings: null, servers: mcp ? mcp.servers : null }, machine, src, undefined);
+  const settings = JSON.parse(JSON.stringify(provider.settings ?? {}));
+  const state = hooksState(machine, src, Boolean((shared(HOOKS) ?? {})[machine ?? ""]));
+  const had = !!(settings.hooks && typeof settings.hooks === "object" && !Array.isArray(settings.hooks) && Object.keys(settings.hooks).length);
+  if (state === "stripped") delete settings.hooks;
+  return carryAudit(claudeAuditPayload(settings, mcp), machine, src, state === "same-machine" ? "same-machine" : (had ? state : "absent"));
+}
+
+/// Dialog-time projection (D8): what a launch from `src` onto `dst` would
+/// carry for one app — every launchable card's path slots (hooks included
+/// regardless of the strip switch: the preview is the would-carry picture)
+/// plus each blob's embedded mcpServers and the carried MCP set, with both
+/// ends' existence batches. `where` labels gain the card name — they are
+/// display lines, not the info.audit contract. null when same-machine; the
+/// caller renders the nothing-carries sentence. Throws on read failure.
+export async function carryPreview(src, dst, app) {
+  if (src === "") src = null; // the panel stores local as "" (shared(SRC)); read like the launch path does
+  if (sameMachine(src, dst)) return null;
+  const cards = (await readProviders(src ?? null, app)).filter(c => c.launchable !== false);
+  const mcpSet = await readMcps(src ?? null, app);
+  const finds = [], cands = [];
+  const add = (r, prefix) => {
+    for (const f of r.findings) {
+      cands.push(r.candidates[f.cand]);
+      finds.push({ ...f, where: prefix + " · " + f.where, cand: cands.length - 1 });
+    }
+  };
+  let withHooks = 0;
+  for (const c of cards) {
+    const h = c.settings?.hooks;
+    if (h && typeof h === "object" && Object.keys(h).length) withHooks++;
+    add(slotFindings(c.settings ?? null, null), c.name);
+    const embedded = c.settings?.mcpServers;
+    if (embedded && typeof embedded === "object" && !Array.isArray(embedded))
+      add(slotFindings(null, embedded), c.name);
+  }
+  const setFinds = finds.length;
+  add(slotFindings(null, Object.keys(mcpSet).length ? mcpSet : null), "carried mcp");
+  let srcFlags = [], dstFlags = [];
+  if (cands.length)
+    [srcFlags, dstFlags] = await Promise.all([checkPaths(src ?? null, cands), checkPaths(dst ?? null, cands)]);
+  const findings = finds.map(f => ({
+    where: f.where, kind: f.kind, token: f.token,
+    srcExists: srcFlags[f.cand] ?? null, dstExists: dstFlags[f.cand] ?? null }));
+  const counts = {
+    total: findings.length,
+    missingSrc: findings.filter(f => f.srcExists === false).length,
+    missingDst: findings.filter(f => f.dstExists === false).length,
+    indeterminate: findings.filter(f => f.srcExists === null || f.dstExists === null).length };
+  return { cards: cards.length, withHooks, mcpCount: Object.keys(mcpSet).length, mcpFindings: finds.length - setFinds, findings, counts };
+}
+
+/// The mcp clause of the Carry-over preview's summary line (D8): definite
+/// counts with the target's mcp switch on, the conditional form with it
+/// off (the preview data itself is the same would-carry picture either
+/// way — only the words claim carriage). Empty when nothing would carry.
+export function mcpPreviewWords(count, finds, on) {
+  if (!count) return "";
+  const serv = count === 1 ? "server" : "servers";
+  return on ? ", " + count + " carried MCP " + serv
+    : ", and with mcp on it would carry " + count + " MCP " + serv + ", " + finds + " path " + (finds === 1 ? "finding" : "findings");
+}
+
+// ---------------------------------------------------------------------------
+// Registry + dispatch.
+
+export const HARNESS = { claude: claudeHarness, codex: codexHarness };
+
+/// The refusal sentence for a card herdr cannot launch — the single source
+/// for both UIs (the docked panel and the agent-menu submenu show the same
+/// words). Codex notes mirror cc-switch's own terminal gating: official cards
+/// follow Codex's sign-in, router-only formats need its local proxy.
+export function cardNote(card, app = "claude") {
+  const notes = {
+    codex: {
+      official: "follows Codex's own sign-in — switch to it in cc-switch, not here.",
+      router: "needs cc-switch's local router — switch there, not here.",
+      "no-key": "has no API key — add one in cc-switch first.",
+      "no-table": "has no route table (base_url) — fix the card in cc-switch first.",
+      "follows-login": "has no route of its own — switch to it in cc-switch first.",
+      builtin: "selects a built-in provider — switch to it in cc-switch first.",
+    },
+  };
+  return card.name + " " + ((notes[app] ?? {})[card.reason]
+    || "is not an env-form API card (official or routed?) — switch to it in cc-switch, not here.");
+}
+
+// ---------------------------------------------------------------------------
+// Platform gate (until T3, the Windows recipes). The launch argv is Unix-
+// shaped (env, bash, sh, /dev/shm); herdr on Windows spawns through a
+// PowerShell wrapper where none of those resolve. Rather than spawn a
+// terminal that dies with a cryptic toast, callers can ask whether the
+// target machine can take provider launches at all. The local machine uses
+// the app's own platform; a remote is probed once with uname (MINGW/MSYS/
+// CYGWIN report *_NT — Git Bash counts as Windows too: untested there until
+// T3). A failed probe is "unknown": never block on a possibly-offline core —
+// the launch itself fails honestly then.
+
+const platformCache = new Map();
+
+export async function machinePlatform(machine = null) {
+  const key = machine ?? "";
+  if (platformCache.has(key)) return platformCache.get(key);
+  let plat = "unknown";
+  if (!machine) {
+    plat = window()?.platform === "windows" ? "windows" : "unix";
+  }
+  else {
+    try {
+      const r = await exec("uname", ["-s"], { on: machine });
+      const out = (r.stdout ?? "").trim();
+      if (r.code === 0 && out) plat = /^(mingw|msys|cygwin)/i.test(out) || /_nt/i.test(out) ? "windows" : "unix";
+    } catch { /* offline or no uname: unknown */ }
+  }
+  platformCache.set(key, plat);
+  return plat;
+}
+
+// ---------------------------------------------------------------------------
+// Source layer (magpie round T1): which identity manager a machine's cards
+// come from. cc-switch is per-machine (its sqlite db); magpie is a pool —
+// profiles live on the panel host (POOLS) and the read path is the
+// Management API from there, so a machine needs no magpie file of its own
+// for pool cards to be offered (docs/arch-magpie-source.md §3.1).
+
+/// The recorded pool profiles ({} when none). Guarded read: shared() may
+/// hold anything a past version wrote.
+export function poolProfiles() {
+  const p = shared(POOLS);
+  return p && typeof p === "object" && !Array.isArray(p) ? p : {};
+}
+
+/// Forget a pool profile (the panel's arm-to-confirm "forget" control): the
+/// profile goes, and every machine's provision record for it (MAGPIE_OK)
+/// goes with it — a re-connect starts clean instead of skipping straight to
+/// "connected" off a stale record.
+export function forgetPool(poolId) {
+  const all = shared(POOLS);
+  if (all && typeof all === "object" && !Array.isArray(all)) {
+    delete all[String(poolId)];
+    setShared(POOLS, all);
+  }
+  const ok = shared(MAGPIE_OK);
+  if (ok && typeof ok === "object" && !Array.isArray(ok)) {
+    let touched = false;
+    for (const m of Object.keys(ok)) {
+      if (ok[m] && typeof ok[m] === "object" && String(poolId) in ok[m]) {
+        delete ok[m][String(poolId)];
+        if (Object.keys(ok[m]).length === 0) delete ok[m]; // no empty per-machine husks
+        touched = true;
+      }
+    }
+    if (touched) setShared(MAGPIE_OK, ok);
+  }
+}
+
+/// What each machine has: {ccswitch, magpie}. ccswitch probes the db FILE
+/// on that machine — one exec, a plain shell test (checkPaths precedent),
+/// so it works even before sqlite3 is present; magpie is panel-side
+/// (profiles recorded), the same for every machine. An unreachable machine
+/// reads ccswitch null ("unknown") — never a throw, never a wrong answer.
+export async function sourceDetect(machine) {
+  let ccswitch = null;
+  try {
+    ccswitch = (await exec("sh", ["-c", 'test -f "$1"', "sh", dbPath(machine)], { on: machine, timeout: 8000 })).code === 0;
+  } catch { /* absent machine */ }
+  return { ccswitch, magpie: Object.keys(poolProfiles()).length > 0 };
+}
+
+/// The source this machine's panel view shows. With the tabs always visible
+/// (2026-12-08), a recorded choice IS the view selector: the magpie tab with
+/// no pools shows its empty state, a cc-switch tab without a db shows that
+/// machine's read note — each view carries its own unavailable story, and
+/// the other tab is one click away. Only the FALLBACK chain (no recorded
+/// choice) consults availability: the incumbent cc-switch, then magpie,
+/// else null (nothing to show yet).
+export function activeSource(machine, avail) {
+  const want = (shared(SOURCE) ?? {})[machine ?? ""];
+  if (want === "cc-switch" || want === "magpie") return want;
+  const a = avail ?? {};
+  if (a.ccswitch === true) return "cc-switch";
+  if (a.magpie === true) return "magpie";
+  return null;
+}
+
+/// The unified card seam (docs/arch-magpie-source.md §5): every source
+/// renders the same shape {id, name, kind, payload, pool_prefix?} and the
+/// launch path only ever sees cards. The cc-switch branch wraps
+/// readProviders' output VERBATIM — kind "vendor", payload IS the existing
+/// card object, so consumers keep reading exactly what they read before
+/// (zero drift). The pool branch (T2) casts Management-API providers and
+/// routing groups into the same shape.
+export async function readCards(source, machine, app = "claude", poolId = null) {
+  if (source === "cc-switch")
+    return (await readProviders(machine, app)).map(card =>
+      ({ id: card.name, name: card.name, kind: "vendor", payload: card }));
+  if (source === "magpie") return poolCards(machine, poolId);
+  throw new Error("unknown provider source: " + String(source));
+}
+
+/// The pool's cards (magpie round T2): the Management API's Providers list
+/// (kind "pool-provider") and Routing groups (kind "pool-group") — a card
+/// per provider, a card per group (D3); one list serves every harness. The
+/// cards carry no model of their own: the launch pins from the gateway's
+/// own catalog (launchModelPicker — the launch key's /v1/models is the one
+/// source whose spelling the target gateway actually answers to), and the
+/// card picks WHICH entry — a provider's first, or the group's ref.
+export async function poolCards(machine, poolId) {
+  const profile = poolProfiles()[String(poolId)];
+  if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
+  // security round: the admin key is a panel-host asset — gateway reads
+  // exec HERE, never on the browsed machine (which would become a transit
+  // node for pool-management power). machine stays in the signature (the
+  // callers pass it) but no longer carries the read.
+  void machine;
+  const providers = await mgmtGet(null, profile, "providers");
+  if (providers.reason) throw new Error(poolError(providers));
+  const groups = await mgmtGet(null, profile, "routing-groups");
+  if (groups.reason) throw new Error(poolError(groups));
+  const plist = unwrapList(providers.json, "providers");
+  const glist = unwrapList(groups.json, "groups");
+  if (!plist || !glist)
+    throw new Error("gateway " + String(poolId) + ": the Management API answer is not the expected list — server version mismatch?");
+  return [
+    ...plist.map(p => ({
+      id: poolId + "/" + String(p.id ?? p.name),
+      name: String(p.name ?? p.id),
+      kind: "pool-provider",
+      payload: p,
+      pool_prefix: poolId,
+    })),
+    ...glist.map(g => ({
+      id: poolId + "/group/" + String(g.id ?? g.name),
+      name: String(g.name ?? g.id),
+      kind: "pool-group",
+      payload: g,
+      pool_prefix: poolId,
+    })),
+  ];
+}
+
+/// The deployed server wraps each Management-API list in its report object
+/// (the providers route answers {providers: [...], presets, …}, the
+/// routing-groups route {groups: [...], models, …}) while older builds
+/// answer with the bare array — accept both, keyed by the list's own field
+/// name; anything else is the version-mismatch error above.
+function unwrapList(json, field) {
+  if (Array.isArray(json)) return json;
+  if (json && typeof json === "object" && Array.isArray(json[field])) return json[field];
+  return null;
+}
+
+/// The Management API's base URL: the user-asserted endpoint (Connect page /
+/// MAGPIE_PUBLIC_URL), plus the documented conveniences — schemeless hosts
+/// get http://, portless hosts get the gateway's :3425. A URL with a path
+/// means a reverse proxy: no port is invented there. Exported for the rig —
+/// the convenience is a §5 contract, worth pinning.
+export function poolBase(endpoint) {
+  let e = String(endpoint ?? "").trim().replace(/\/+$/, "");
+  if (!e) return null;
+  if (!/^https?:\/\//i.test(e)) e = "http://" + e;
+  if (/^https?:\/\/[^/:]+$/.test(e)) e += ":3425"; // bare host, no port, no path
+  return e;
+}
+
+/// The reply wire: first line curl's exit code; on success the body then the
+/// HTTP status as the last line (-w appends it). Classifies the four read
+/// states of docs/arch-magpie-source.md §7: unreachable (curl could not
+/// talk), invalid-key (401), not-admin (403 gateway_key_not_admin), and
+/// allowed-ips (the other 403 — the refusal that names an address).
+function readMgmtReply(out, err) {
+  const nl = out.indexOf("\n");
+  const rc = (nl < 0 ? out : out.slice(0, nl)).trim();
+  if (!/^\d+$/.test(rc)) return { reason: "unreachable", detail: "no answer" };
+  const code = Number(rc);
+  if (code !== 0) {
+    const line = String(err ?? "").trim().split("\n").pop() ?? "";
+    if (code === 127) return { reason: "no-curl", detail: line };
+    return { reason: "unreachable", detail: line || "curl exit " + code };
+  }
+  const rest = out.slice(nl + 1);
+  const snl = rest.lastIndexOf("\n");
+  const status = Number(rest.slice(snl + 1));
+  const body = snl >= 0 ? rest.slice(0, snl) : "";
+  if (status === 200) return { json: parse(body, null) };
+  if (status === 401) return { reason: "invalid-key", detail: body };
+  if (status === 403)
+    return { reason: body.includes("gateway_key_not_admin") ? "not-admin" : "allowed-ips", detail: body };
+  return { reason: "unreachable", detail: "HTTP " + status };
+}
+
+/// A read failure as one sentence the panel hint row shows verbatim — the
+/// §7 copy, one state each, with the D6 boundary sentence on unreachable.
+function poolError(reply) {
+  if (reply.reason === "invalid-key")
+    return "the gateway does not accept this admin key — check the profile's two keys";
+  if (reply.reason === "not-admin")
+    return "reading the gateway needs an admin “any” key (magpie gateway-key admin <id> any, made once) — a plain sharing key gets this refusal";
+  if (reply.reason === "allowed-ips")
+    return "the gateway's Allowed addresses refused this machine — add the panel host's address to the list";
+  if (reply.reason === "no-curl")
+    return "curl is missing on this machine — the gateway view needs it the way cc-switch views need sqlite3; install curl and retry";
+  return "the gateway is unreachable from this machine (" + (reply.detail || "no answer")
+    + ") — network reachability is yours to arrange (VPN, tunnel, LAN); the mod does not configure networks";
+}
+
+/// One authenticated GET on the common wire: the key never rides argv
+/// (terminals.json keeps argv, ps shows it) — it is planted in a handoff
+/// file (RAM, or the transient temp channel) and consumed by curl --header
+/// @file, which the script deletes right after (the unified model, §5). curl is the
+/// prerequisite (the sqlite3 precedent — RECIPE names it).
+async function curlGet(machine, url, key, ua = null) {
+  const planted = await plantSecret(machine, "Authorization: Bearer " + key);
+  if (!planted)
+    throw new Error("no RAM or temp handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
+  // The file path is shell-quoted (a TMPDIR with whitespace must not
+  // word-split the rm), and the trap removes it on TERM/INT/EXIT too —
+  // a killed or timed-out read must not leave the key behind (a SIGKILL
+  // can still, and the OS temp sweep is then the backstop).
+  const f = shellQuote(planted.file);
+  const r = await exec("sh", ["-c",
+    'f=' + f + "; trap 'rm -f \"$f\"' EXIT TERM INT; "
+    + 'out=$(curl -sS --max-time 8 --header @"$f" '
+    + (ua ? "--header " + shellQuote("User-Agent: " + ua) + " " : "")
+    + shellQuote(url)
+    + " -w '\\n%{http_code}'); rc=$?; rm -f \"$f\"; printf '%s\\n%s' \"$rc\" \"$out\""],
+    { on: machine, timeout: 15000 });
+  return readMgmtReply(r.stdout, r.stderr);
+}
+
+/// One Management API GET: the admin URL and the admin `any` key on the
+/// common wire.
+async function mgmtGet(machine, profile, route) {
+  return curlGet(machine, poolBase(profile?.endpoint) + "/v1/magpie/admin/" + route, profile.adminKey);
+}
+
+/// The gateway's model list as ids, each row's declared context window and
+/// output cap, and its display name ({"data":[…]} — anything else reads as
+/// a shape mismatch, which is a soft unreachability: the caller falls
+/// through instead of trusting a gateway it cannot read). The read presents
+/// as Claude Code — the gateway names the calling agent by the User-Agent
+/// and stamps that agent's window settings into every row before serving —
+/// so what comes back is what a Claude Code session would be told: the
+/// per-model, per-provider (<provider>/*) and global (*) context windows
+/// set for the claude agent in magpie ride each entry's context_window
+/// (CatalogFor -> withAgentWindows), beside the row's own max_output_tokens
+/// and display_name.
+async function gatewayModels(machine, base, key) {
+  const reply = await curlGet(machine, base + "/v1/models", key, "claude-cli/herdr");
+  if (reply.reason) return reply;
+  const data = Array.isArray(reply.json?.data) ? reply.json.data : null;
+  if (!data) return { reason: "unreachable", detail: "the model list came back in an unexpected shape" };
+  const ids = data.map(m => m?.id).filter(Boolean).map(String);
+  const windows = {}, outputs = {}, names = {};
+  for (const m of data) {
+    if (!m?.id) continue;
+    const id = String(m.id);
+    const w = Number(m.context_window), o = Number(m.max_output_tokens);
+    if (Number.isFinite(w) && w > 0) windows[id] = w;
+    if (Number.isFinite(o) && o > 0) outputs[id] = o;
+    if (typeof m.display_name === "string" && m.display_name.trim()) names[id] = m.display_name.trim();
+  }
+  return { ids, windows, outputs, names };
+}
+
+/// The local client's own provider table (`magpie providers`) — the reliable
+/// joined signal on a real machine: the joined remote is listed there as
+/// "Remote magpie <id> <url>". The loopback namespace check cannot see a
+/// join (the local gateway never knows the remote's launch key), so the
+/// launch endpoint and the provision state both fall back to this.
+/// Resolving magpie's own binary inside one exec: `command -v` alone misses
+/// a user-local install under the app's GUI environment — apps launch with
+/// the system's short PATH, and the curl installer puts magpie in
+/// ~/.local/bin without sudo (the real-machine install probe that kept
+/// re-offering the install). The two installer-known locations follow; no
+/// hit anywhere exits 1 and the caller reads the client as missing.
+const MAGPIE_BIN = "b=$(command -v magpie 2>/dev/null) || true; "
+  + "[ -n \"$b\" ] || b=$HOME/.local/bin/magpie; "
+  + "[ -x \"$b\" ] || b=/usr/local/bin/magpie; [ -x \"$b\" ]; ";
+
+/// The user's home, guarded: the app's mod sandbox exposes no host env
+/// object (a real-machine Mac launch died reading HOME off undefined —
+/// the Node rig masked it), while a local exec there already inherits the
+/// app's real HOME (spawn.rs's Command inherits the process env). An empty
+/// result means "pin nothing — inherit the exec environment".
+export function userHome(env) {
+  if (env === undefined)
+    env = typeof process === "undefined" || !process.env ? undefined : process.env;
+  return (env && env.HOME) ?? "";
+}
+
+async function localJoined(machine, poolId) {
+  // the id is a validated slug (validPoolProfile: lowercase letters,
+  // digits, dashes) — safe to embed in the grep pattern bare; quoting it
+  // would put literal quote characters INTO the pattern
+  const id = String(poolId).replace(/[^a-z0-9-]/g, "");
+  // magpie reads its provider table under the USER'S real home. Pin it only
+  // when the host exposes an env at all (userHome's guard): the rig's shim
+  // re-homes every exec so the pin defeats the re-homing there, while the
+  // app's sandbox inherits the real HOME un-pinned; a remote machine's exec
+  // already homes to its own user
+  const pinned = userHome();
+  const home = machine || !pinned ? "" : "HOME=" + shellQuote(pinned) + "; ";
+  // the ledger read is two greps, not one: the line must name the remote
+  // AND carry the id as a whole word (slug-char bounded). tr strips the
+  // client's own ANSI styling first — magpie renders the name and id
+  // columns through lipgloss, and a styled run puts escape bytes between
+  // the words (the real-machine join the probe missed)
+  try {
+    const r = await exec("sh", ["-c",
+      home + MAGPIE_BIN + "\"$b\" providers 2>/dev/null"
+      // full SGR sequences, not bare escape bytes: a leftover [2m would put
+      // the letter m right against the id and the slug-boundary grep would
+      // miss it (printf injects the ESC byte — portable across BSD/GNU sed)
+      + " | sed \"s/$(printf '\\033')\\[[0-9;]*m//g\""
+      + " | grep -i \"remote magpie\" | grep -q \"[^a-z0-9-]" + id + "[^a-z0-9-]\""],
+      { on: machine, timeout: 8000 });
+    return r.code === 0;
+  } catch { return false; }
+}
+
+/// P2: is anything answering on that base at all? Any HTTP status proves a
+/// listener (magpie's gateway answers before auth — an unknown key still
+/// gets 401/403); a curl transport failure does not. No RAM handoff needed:
+/// nothing secret rides this probe.
+async function poolPing(machine, base) {
+  const r = await exec("sh", ["-c",
+    "curl -sS --max-time 3 -o /dev/null " + shellQuote(base + "/v1/models") + " 2>/dev/null; exit $?"],
+    { on: machine, timeout: 8000 });
+  return r.code === 0;
+}
+
+/// The per-machine launch endpoint, D4's duality: P2 — the target's loopback
+/// gateway answers AND, asked with the LAUNCH key, lists models in this
+/// pool's namespace (a joined client of THIS pool) → launch loopback (local
+/// usage, routing); anything else on loopback (no client, another gateway's
+/// client, a stranger on the port) falls to P4 — the asserted endpoint
+/// reachable from the target → launch direct, zero install. Never launches
+/// with the admin key: only the launch gateway key travels (D4).
+export async function poolLaunchEndpoint(machine, profile, poolId) {
+  const base = poolBase(profile?.endpoint);
+  if (!base) throw new Error("the gateway profile has no endpoint — reconnect the gateway in the panel");
+  const id = String(poolId);
+  let note = null;
+  const LOOP = "http://127.0.0.1:3425";
+  if (await poolPing(machine, LOOP)) {
+    const v = await gatewayModels(machine, LOOP, profile.launchKey);
+    if (!v.reason && v.ids.some(x => x === id || x.startsWith(id + "/")))
+      // the catalog rides for the pin and the /model lineup: on loopback it
+      // is the CLIENT's spelling (<poolId>/ + the pool's ref — how a joined
+      // remote's entries read, wg/zhipu/glm-5.3-flash on the real machine)
+      return { mode: "loopback", endpoint: LOOP, ids: v.ids, windows: v.windows, outputs: v.outputs, names: v.names };
+    // a joined client whose gateway does not know this launch key (the
+    // normal real-machine shape) reads as "did not confirm" too — the
+    // launch goes direct either way (the loopback would refuse the key)
+    if (await localJoined(machine, id))
+      note = "the machine's client has gateway " + id + " joined but its loopback did not confirm this gateway — launching direct against " + base;
+    else {
+      note = "the machine's loopback gateway did not confirm this gateway — its client may serve another gateway; launching direct against " + base;
+      if (!v.reason) {
+        const theirs = v.ids.map(x => x.split("/")[0]).find(p => p && p !== id);
+        if (theirs) note = "the machine's client serves gateway " + theirs + ", not " + id + " — launching direct against " + base;
+      }
+    }
+  }
+  const p4 = await gatewayModels(machine, base, profile.launchKey);
+  if (p4.reason === "unreachable" || p4.reason === "no-curl") {
+    if (p4.reason === "no-curl") throw new Error(poolError(p4));
+    throw new Error("the gateway " + base + " is unreachable from " + (machine || "this machine")
+      + " (" + (p4.detail || "no answer")
+      + ") — network reachability is yours to arrange (VPN, tunnel, LAN); the mod does not configure networks");
+  }
+  if (p4.reason) throw new Error(poolError(p4)); // server up, key/ACL says no
+  // the catalog here is the POOL's own spelling (zhipu/glm-5.3-flash on the
+  // real deployment; a found group answers to auto/<model>, group.go:3134)
+  return note ? { mode: "direct", endpoint: base, note, ids: p4.ids, windows: p4.windows, outputs: p4.outputs, names: p4.names }
+    : { mode: "direct", endpoint: base, ids: p4.ids, windows: p4.windows, outputs: p4.outputs, names: p4.names };
+}
+
+/// Values that would break the single-quoted TOML spell (or the shell) —
+/// endpoints and model ids are server-controlled slugs, so this is a guard,
+/// not a parser.
+function tomlSafe(value, what) {
+  if (String(value).includes("'")) throw new Error("the gateway " + what + " contains a single quote — magpie ids and endpoints are slugs; fix the profile");
+  return String(value);
+}
+
+/// The codex leg (D4): the magpie wiring table's provider entry as -c
+/// overrides — one process, the live config.toml untouched. The launch key
+/// rides the handoff as $s (the recorded argv keeps the MAGPIE_API_KEY
+/// reference, never the value) — RAM channel, transient temp file otherwise
+/// (ADR 20); no inline fallback remains anywhere.
+async function poolCodexArgv(machine, endpoint, key, model, extra, rc) {
+  const ep = tomlSafe(endpoint, "endpoint");
+  const overrides = [
+    "model_provider='magpie'",
+    "model_providers.magpie={name='magpie',base_url='" + ep + "/v1',model_catalog_url='" + ep + "/v1/codex/models',env_key='MAGPIE_API_KEY',wire_api='responses',supports_websockets=false}",
+  ];
+  if (model) overrides.push("model='" + tomlSafe(model, "model id") + "'");
+  const tail = extra.map(shellQuote).join(" ");
+  const words = ["codex", "--no-daemon", ...overrides.flatMap(o => ["-c", shellQuote(o)]), ...(tail ? [tail] : [])].join(" ");
+  const planted = await plantSecret(machine, key);
+  if (!planted)
+    throw new Error("no RAM or temp handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
+  return handoffScript(planted.file, rc
+    ? 'export MAGPIE_API_KEY="$s"; exec env MAGPIE_API_KEY="$MAGPIE_API_KEY" bash ' + (rc.login ? "-lic" : "-ic") + " " + shellQuote(words)
+    : 'exec env MAGPIE_API_KEY="$s" ' + words);
+}
+
+/// The pool's /model lineup (the real-machine round): Claude Code's picker
+/// lists built-in names only, its gateway discovery keeps only
+/// claude/anthropic ids, and the env pin alone gives one row at most — so a
+/// pool launch ships its own lineup, built straight from the target's
+/// catalog (where.ids — already spelled the way that gateway answers), the
+/// clicked card's target first, built-ins replaced (their names 404 behind
+/// the gateway). Labels come from the Management API's display names; a
+/// failed mgmt read degrades the labels to bare ids, a missing catalog to
+/// no lineup (and then no pin either).
+async function poolModelPicker(poolId, card, where) {
+  const all = Array.isArray(where.ids) ? where.ids : [];
+  if (!all.length) return null;
+  // the leg DETERMINES the catalog's spelling (the Pass-74 lesson): on
+  // loopback the client's catalog spells every entry <poolId>/ + the pool's
+  // ref — narrow to THIS pool's entries and match in the pool spelling,
+  // keeping the client-spelled id as the model (it is what that gateway
+  // answers to); on direct the catalog is already the pool spelling
+  const prefixed = where.mode === "loopback";
+  const prefix = String(poolId) + "/";
+  const own = prefixed ? all.filter(x => x === poolId || x.startsWith(prefix)) : all;
+  const strip = ref => prefixed && ref.startsWith(prefix) ? ref.slice(prefix.length) : ref;
+  let cards;
+  try { cards = await poolCards(null, poolId); } catch { cards = []; }
+  const names = {};
+  let groupKey = "";
+  for (const c of cards) {
+    if (c.kind === "pool-group") groupKey = String(c.payload?.ref || c.payload?.id || "");
+    else if (c.payload?.id) names[String(c.payload.id)] = String(c.name ?? c.payload.id);
+  }
+  const rows = own.map(ref => {
+    const head = strip(ref).split("/")[0];
+    const known = names[head];
+    // no mgmt name for the provider: the catalog row's own display_name
+    // (a group answers with its group name) degrades the label to
+    // something readable instead of a bare namespaced id
+    return { model: ref, label: known ? known + " · " + strip(ref).slice(head.length + 1) : (where.names?.[ref] || ref) };
+  });
+  // the clicked card's target, found IN the catalog: a provider card leads
+  // with that provider's first catalog id; a group card with the group's
+  // ref (a found group answers to its auto/<model>), falling to the one
+  // group/auto entry when the catalog spells it another way
+  const pid = String(card.payload?.id ?? "");
+  const target = card.kind === "pool-group"
+    ? own.find(x => strip(x) === groupKey || strip(x) === "group/" + groupKey)
+      || own.find(x => { const h = strip(x).split("/")[0]; return h === "auto" || h === "group"; })
+    : own.find(x => strip(x).split("/")[0] === pid);
+  const pinned = rows.filter(r => r.model === target);
+  const rest = rows.filter(r => r.model !== target);
+  if (pinned.length && card.name) pinned[0].label = String(card.name);
+  const options = [...pinned, ...rest];
+  return { options, replaceBuiltInOptions: true, pinned: pinned.length ? pinned[0].model : null };
+}
+
+/// The launch verb for a pool card (D4): resolve the per-machine endpoint,
+/// then synthesize per harness — claude gets a pool env card through the
+/// existing harness launch (its leak-blocks, hooks policy, handoff channel
+/// and audit all apply unchanged; a pool carries no MCP set), codex gets the
+/// provider-entry overrides. Model ids pass through verbatim (the pool
+/// namespace spells `<pool>/<provider>/<model>`); no model given, the agent
+/// picks natively in its own /model — the pinned id and the /model lineup
+/// both come from the target's catalog, so they are always in a namespace
+/// that gateway answers to. `info.pool` and `info.model` carry the endpoint
+/// and model decisions for the consent dialog and the status line.
+export async function launchPool(card, extra = [], machine = null, app = "claude", info = null) {
+  if (await machinePlatform(machine) === "windows")
+    throw new Error("this machine runs Windows — provider launches need the Windows recipes (not built yet). Plain agent rows still work.");
+  const profile = poolProfiles()[String(card.pool_prefix)];
+  if (!profile) throw new Error('no gateway profile "' + String(card.pool_prefix) + '" — reconnect the gateway in the panel');
+  const where = await poolLaunchEndpoint(machine, profile, card.pool_prefix);
+  if (info) info.pool = where;
+  // the model comes from the target's own catalog: the clicked card picks
+  // WHICH entry (a provider's first, or the group's ref) and the catalog
+  // spells it exactly the way that gateway answers — no per-leg translation
+  const picker = await poolModelPicker(String(card.pool_prefix), card, where);
+  const model = (picker && picker.pinned) || null;
+  if (info) info.model = model;
+  const rc = await rcMode(machine);
+  if (app === "codex") return poolCodexArgv(machine, where.endpoint, profile.launchKey, model, extra, rc);
+  // the unknown-id valves: CLAUDE_CODE_MAX_CONTEXT_TOKENS is the client's
+  // own remedy for a model id it does not know (the launch ⚠ + a hard-coded
+  // 1m assumption) — with it set, the unknown id stays
+  // unrecognized-but-quiet and the auto-compact window is this value; its
+  // sibling CLAUDE_CODE_MAX_OUTPUT_TOKENS replaces the assumed reply cap
+  // the same way. The values are the gateway's own declarations for the
+  // pinned id (context_window / max_output_tokens off the catalog row —
+  // the per-model/per-provider/per-agent windows set in magpie ride the
+  // row already, the read presenting as Claude Code); undeclared falls to
+  // 1m, what the client itself assumes, and no output cap is invented.
+  // Known ids never read the context var (their catalog window wins), so
+  // it is inert on claude-shaped rows.
+  const env = { ANTHROPIC_BASE_URL: where.endpoint, ANTHROPIC_AUTH_TOKEN: profile.launchKey,
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String((model && where.windows?.[model]) || 1000000) };
+  if (model && where.outputs?.[model]) env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(where.outputs[model]);
+  // the pin rides the blob's `model` key, NOT env.ANTHROPIC_MODEL: the env
+  // var pins the ambient default and competes with the user's own settings
+  // env, the key is the user's configured choice — session-scoped either
+  // way, /model still overrides within the session.
+  const settings = { env };
+  if (model) settings.model = String(model);
+  if (picker) settings.modelPicker = { options: picker.options, replaceBuiltInOptions: picker.replaceBuiltInOptions };
+  // src spells same-machine on purpose: a pool card carries no hooks and no
+  // MCP set, so the carry policy has nothing to decide
+  return claudeHarness.launch({ name: card.name, settings }, machine, extra, rc, null, machine, info);
+}
+
+// ---------------------------------------------------------------------------
+// Provision layer (magpie round T4): bring a target machine onto the pool —
+// install the client (the official installer) and add the pool to it
+// (additive Remote magpie) — with consent before every heavy step (D5).
+
+/// shared() key for the per-target×pool provision memory:
+/// {[machine ?? ""]: {[poolId]: "direct" | "provision"}} — the choice the
+/// provision dialog made, so a settled pair skips the dialog from then on
+/// (D4's 选择按目标机记忆). "provision" pairs normally hit the connected
+/// fast path; the record is what remains if the client later goes missing.
+export const MAGPIE_OK = "provider-menu.magpie.ok";
+
+/// shared() key for the auto-provision master switch (per machine, "" = this
+/// machine): absent = on. Off = only already-connected machines launch;
+/// anything else gets the dialog again, whatever the memory says (D5).
+export const MAGPIE_AUTO = "provider-menu.magpie.auto";
+
+/// The provision state of one target×pool — the probe chain P4→P1→P3→P2
+/// (D5), blocking-cheapest first: P4 the gateway endpoint reachable from the
+/// target (asked with the launch key — a listener that does not know the
+/// key is no good to provision against); P1 the magpie CLI on the target;
+/// P3 the loopback gateway listing THIS pool's namespace (D4's pair: P2 the
+/// ping, then the namespace check). action: "none" (connected — launch
+/// straight away) | "join" (client, other pool) | "install" (no client) |
+/// "blocked" (P4 failed — nothing to provision against, and a direct launch
+/// would fail too; detail carries the copy).
+export async function provisionState(machine, poolId) {
+  const profile = poolProfiles()[String(poolId)];
+  if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
+  const base = poolBase(profile.endpoint);
+  const p4 = await gatewayModels(machine, base, profile.launchKey);
+  if (p4.reason) {
+    if (p4.reason === "no-curl") return { reachable: false, client: false, connected: false, action: "blocked", detail: poolError(p4) };
+    return { reachable: false, client: false, connected: false, action: "blocked", detail: p4.reason === "unreachable"
+      ? "the gateway " + base + " is unreachable from " + (machine || "this machine")
+        + " (" + (p4.detail || "no answer") + ") — network reachability is yours to arrange (VPN, tunnel, LAN); the mod does not configure networks"
+      : poolError(p4) };
+  }
+  let client = false;
+  try { client = (await exec("sh", ["-c", MAGPIE_BIN], { on: machine, timeout: 8000 })).code === 0; } catch { client = false; }
+  let connected = false;
+  if (await poolPing(machine, "http://127.0.0.1:3425")) {
+    const v = await gatewayModels(machine, "http://127.0.0.1:3425", profile.launchKey);
+    connected = !v.reason && v.ids.some(x => x === String(poolId) || x.startsWith(String(poolId) + "/"));
+  }
+  // the client's own provider table is the join ledger — it lists the
+  // joined remote whether or not the client's gateway is running right
+  // now (a headless box between reboots is still joined); the loopback
+  // namespace check cannot see a join at all (the local gateway never
+  // knows the REMOTE's launch key)
+  if (!connected && client) connected = await localJoined(machine, String(poolId));
+  return { reachable: true, client, connected, action: !client ? "install" : connected ? "none" : "join" };
+}
+
+/// The consent memory, read and written (choice null clears — un-remember).
+/// Pure helpers so the rig can drive the dialog's policy.
+export function provisionChoice(machine, poolId) {
+  return ((shared(MAGPIE_OK) ?? {})[machine ?? ""] ?? {})[String(poolId)] ?? null;
+}
+
+export function rememberProvision(machine, poolId, choice) {
+  const all = shared(MAGPIE_OK) ?? {};
+  const row = { ...(all[machine ?? ""] ?? {}) };
+  if (choice) row[String(poolId)] = choice; else delete row[String(poolId)];
+  setShared(MAGPIE_OK, { ...all, [machine ?? ""]: row });
+}
+
+/// The master switch read: absent is ON (D5 default).
+export function autoProvision(machine) {
+  return ((shared(MAGPIE_AUTO) ?? {})[machine ?? ""] ?? true) !== false;
+}
+
+/// The provision terminal: install (when asked) then join, ONE terminal the
+/// person watches. The launch key is planted now and read LATE — after the
+/// installer had its go — so the recorded command line keeps only the
+/// "$PMK" reference; nothing secret ever rides argv. The join is magpie's
+/// additive spell (`provider add remote-magpie … id=<pool>`): pools already
+/// on the machine stay, `id=<pool>` namespaces the new one.
+export async function poolProvisionArgv(machine, poolId, install, launchArgv, agentLabel) {
+  const profile = poolProfiles()[String(poolId)];
+  if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
+  const base = poolBase(profile.endpoint);
+  if (!base) throw new Error("the gateway profile has no endpoint — reconnect the gateway in the panel");
+  const planted = await plantSecret(machine, String(profile.launchKey));
+  if (!planted)
+    throw new Error("no RAM or temp handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
+  const file = planted.file;
+  const die = '{ echo \'provider credential file missing (session ended?) — retry from the menu\'; exit 1; }';
+  // the launch leg (the real-machine round): when given, the terminal ENDS
+  // by starting the agent — on a fresh add and on an already-joined one
+  // alike; a failed join leaves the terminal with magpie's words and starts
+  // nothing. The launch argv is the harness's own ["bash","-c", script]
+  // composition; its handoff file is swept by the head's trap together with
+  // the join key's, so a canceled gate or a failed join leaves nothing
+  // behind. (After the launch body's own read removes the file the trap is
+  // a no-op — and once exec starts the agent, it never returns to it.)
+  let launch = "";
+  if (launchArgv) {
+    if (!Array.isArray(launchArgv) || launchArgv[0] !== "bash" || launchArgv[1] !== "-c" || typeof launchArgv[2] !== "string")
+      throw new Error("the launch leg arrived in an unexpected shape — retry from the menu");
+    launch = launchArgv[2];
+  }
+  let sweep = "";
+  if (launch) {
+    const lm = launch.match(/^s="\$\(cat '([^']+)'/);
+    if (!lm) throw new Error("the launch leg lost its handoff file — retry from the menu");
+    sweep = "lf=" + shellQuote(lm[1]) + "; ";
+  }
+  // the trap opens the SCRIPT, before the installer: an install failure
+  // still removes the planted key file (the join-only variant is unchanged
+  // in effect — rm -f on an already-removed path is a no-op)
+  // the curlGet shape — assign then single-quoted trap body: immune to
+  // every metachar the path could carry
+  const head = "f=" + shellQuote(file) + "; " + sweep
+    + "trap '" + (sweep ? 'rm -f "$f" "$lf"' : 'rm -f "$f"') + "' EXIT INT TERM; ";
+  const startLine = launch
+    ? "; echo " + shellQuote("starting " + String(agentLabel ?? "the agent") + "…") + "; " + launch
+    : "";
+  const join = "PMK=\"$(cat \"$f\" 2>/dev/null)\"; [ -n \"$PMK\" ] || " + die + "; rm -f \"$f\""
+    + '; echo "adding gateway ' + shellQuote(String(poolId)) + ' (additive — gateways already on this machine stay)…"; '
+    + "out=$(magpie provider add remote-magpie \"$PMK\" url=" + shellQuote(base) + " id=" + shellQuote(String(poolId)) + " 2>&1); st=$?; echo; "
+    // re-joining an already-joined gateway is SUCCESS when magpie says the
+    // key matches (the exact real-machine second-run wording); anything
+    // else keeps the honest failure with magpie's own words shown
+    + "case \"$out\" in *\"already added\"*) echo \"already joined — the gateway is on this machine's client with this key; nothing to change\"" + startLine + " ;; "
+    // the arm keys on magpie's own refusal wording — magpie only emits it
+    // when the presented key EQUALS the stored one (the sameProvider-gated
+    // branch of provider.Add — "<name> is already added with that key (<id>)"), so
+    // a key-mismatch re-add cannot read as success today; a magpie wording
+    // change would flip this arm
+    + "*) [ $st -eq 0 ] && echo \"added gateway " + shellQuote(String(poolId)) + "\"" + startLine
+    + " || { echo \"$out\"; echo \"join failed (exit $st) — check the address and gateway id\"; } ;; esac";
+  // the install gate (this round): the exact command prints in the terminal
+  // and asks y/N before anything runs — before this, the first thing the
+  // person saw was the installer's own sudo password prompt. Canceling
+  // exits here and the head's trap removes the planted key: nothing was
+  // installed, nothing added. The join-only variant needs no gate (a local
+  // spell that already announces itself).
+  const gate = "echo 'Will run: curl -fsSL https://usemagpie.ai/install.sh | sh (the official magpie installer; it may ask for your password)'; "
+    + "printf 'Run it? [y/N] '; read -r ans; "
+    + "case \"$ans\" in y|Y) ;; *) echo 'Canceled — nothing ran, nothing was installed or added.'; exit 0 ;; esac; ";
+  return ["bash", "-c", head + (install
+    ? gate + "echo 'installing magpie…'; curl -fsSL https://usemagpie.ai/install.sh | sh; st=$?; [ $st -eq 0 ] || { echo \"install failed (exit $st) — install manually and retry\"; exit $st; }; echo; " + join
+    : join)];
+}
+
+/// The panel's rows for one machine+app — the source seam, one call: the
+/// incumbent cc-switch rows verbatim (byte-for-byte what readProviders
+/// returned before this round), or pool rows normalized to the same render
+/// contract ({name, current:false, launchable:true} plus the fields the
+/// launch branch reads). The pool list is harness-independent (D3): every
+/// harness section shows it, the click's app picks the leg. poolId null =
+/// the first recorded pool (the picker refines this in T5).
+export async function panelRows(machine, app, poolId = null) {
+  const source = activeSource(machine, await sourceDetect(machine));
+  if (source !== "magpie") return readProviders(machine, app);
+  const pool = String(poolId ?? Object.keys(poolProfiles())[0] ?? "");
+  if (!pool || !poolProfiles()[pool]) return [];
+  return (await readCards("magpie", machine, app, pool)).map(c => ({
+    name: c.name, current: false, launchable: true, reason: "",
+    kind: c.kind, pool_prefix: c.pool_prefix, payload: c.payload,
+  }));
+}
+
+/// The panel's view source for one machine — the picker, the row set and
+/// the status row all derive from this one call.
+export async function panelSource(machine) {
+  return activeSource(machine, await sourceDetect(machine));
+}
+
+/// The pool's status-row facts: display name, asserted endpoint, and
+/// whether the launch key may see usage (GET /v1/magpie/limit — a key reads
+/// only its own status). quotas off, an unreadable answer, or no answer at
+/// all all hide the usage entry — the §7 graceful degradation; the rest of
+/// the row stays.
+export async function poolStatus(machine, poolId) {
+  const profile = poolProfiles()[String(poolId)];
+  if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
+  void machine; // the probe rides the panel host (see poolCards)
+  const base = poolBase(profile.endpoint);
+  let usageOn = false;
+  try {
+    // panel-host exec, same reason as poolCards above
+    const r = await curlGet(null, base + "/v1/magpie/limit", profile.launchKey);
+    usageOn = !r.reason && r.json?.quotas === true;
+  } catch { usageOn = false; }
+  return { id: String(poolId), name: String(profile.name ?? poolId), endpoint: base, usageOn };
+}
+
+// ---------------------------------------------------------------------------
+// Cross-source carry classes (magpie round T6, D7): what a cc-switch card
+// does when its launch rides onto a machine whose manager is the pool.
+// "vendor" — the payload is self-sufficient (a global endpoint + its own
+// key): it carries; the advisory says the session pins the carried identity.
+// "manager" — the payload points at A manager (a loopback gateway, the
+// cc-switch router, an official/router contract): carried verbatim it hits
+// the wrong gateway or a 401, and translating needs to read the other
+// manager — refused in v1 (the deferred ODP). Pool cards never enter this:
+// their payload is re-synthesized at the target (D4), nothing carries.
+
+function hostIsLoopback(host) {
+  const h = String(host ?? "").toLowerCase().replace(/\.$/, "");
+  return h === "localhost" || h === "::1" || h === "[::1]" || /^127\.(?:\d{1,3})\.(?:\d{1,3})\.(?:\d{1,3})$/.test(h);
+}
+
+function urlHostIsLoopback(u) {
+  const s = String(u ?? "").trim();
+  if (!s) return false;
+  let rest = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/?#]/)[0].replace(/^[^@]*@/, "");
+  const host = rest.includes("]:") ? rest.slice(0, rest.indexOf("]:") + 1) : rest.split(":")[0];
+  return hostIsLoopback(host);
+}
+
+/// The carry class of one card (pure, for the rig): "vendor" | "manager" |
+/// "pool". codex table values are TOML raw (JSON-quoted strings) — stripped
+/// here before the host test.
+export function crossSourceClass(card, app) {
+  if (card?.kind === "pool-provider" || card?.kind === "pool-group") return "pool";
+  if (app === "codex") {
+    if (card.launchable === false || card.reason === "router") return "manager";
+    for (const [k, v] of Object.entries(card.table ?? {}))
+      if ((k === "base_url" || k.endsWith(".base_url")) && urlHostIsLoopback(String(v ?? "").replace(/^["']|["']$/g, "")))
+        return "manager";
+    return "vendor";
+  }
+  if (typeof card?.settings?.env?.ANTHROPIC_BASE_URL === "string" && urlHostIsLoopback(card.settings.env.ANTHROPIC_BASE_URL))
+    return "manager";
+  return "vendor";
+}
+
+/// Validate the Connect-pool form (pure, for the rig): a null return means
+/// the profile is writable as-is, a string is the sentence the dialog shows.
+/// The pool id becomes the profile key AND the model namespace prefix, so it
+/// is a slug; the two keys are both required — admin “any” for reading the
+/// pool, the launch gateway key for launching (D2/D4).
+export function validPoolProfile(p) {
+  if (!p || typeof p !== "object") return "fill in the gateway's details";
+  const id = String(p.id ?? "").trim();
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) return "the gateway id must be a short slug (lowercase letters, digits, dashes) — it prefixes every model id, e.g. office";
+  const endpoint = String(p.endpoint ?? "").trim();
+  if (!endpoint) return "the endpoint is required — copy it from the server's Gateway → Connect page";
+  // The web page's sign-in link carries ?k=<web key> — pasting it would glue
+  // the query onto every API URL and store the browser secret in the
+  // profile. The endpoint is the gateway's own origin, never the link.
+  if (endpoint.includes("?")) return "the endpoint is the gateway's own address (scheme, host, port) — not the web page's link: drop the ?k= part, that k is the browser sign-in secret";
+  if (!String(p.adminKey ?? "").trim()) return "the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <id> any)";
+  if (!String(p.launchKey ?? "").trim()) return "the launch key is required — a regular enabled gateway key (never reuse the admin key for launches)";
+  return null;
+}
+
+
+/// Providers of one machine (null: this one), cc-switch's order, current first.
+/// Throws when sqlite3 or the database is missing — callers show a hint row.
+export async function readProviders(machine, app = "claude") {
+  const harness = HARNESS[app] ?? claudeHarness;
+  const rows = await query(machine,
+    "SELECT name, category, settings_config, meta, is_current FROM providers"
+    + " WHERE app_type='" + app + "' ORDER BY is_current DESC, sort_index ASC, name ASC");
+  const commonRows = await query(machine, "SELECT value FROM settings WHERE key='common_config_" + app + "'");
+  const common = commonRows[0]?.value ? parse(commonRows[0].value, null) : null;
+  const commonEmpty = !common || (typeof common === "object" && Object.keys(common).length === 0);
+  return rows.map(row => {
+    const settings = parse(row.settings_config ?? "{}", {});
+    const meta = parse(row.meta ?? "{}", {});
+    // cc-switch semantics: the common config applies only when this provider
+    // opted in (meta.commonConfigEnabled), and it wins over the provider's own.
+    const merged = meta.commonConfigEnabled && !commonEmpty ? harness.mergeCommon(settings, common) : settings;
+    const card = { name: String(row.name), current: Number(row.is_current) === 1, settings: merged, ...harness.classify(merged, meta, row.category) };
+    return card;
+  });
+}
+
+/// The launch argv for one provider on one machine: the harness strategy
+/// builds it; extras (caller + the person's recorded per-machine ones) and
+/// the rc mode resolve here, shared. src names the machine the CARDS were
+/// read from (the panel's refresh source): when it differs from the launch
+/// target and the person's per-target mcp switch is on, the source's MCP
+/// set for this harness carries along (mcpContext). Dynamic env
+/// conventions live in the rc mode (RC key): the profile is the general
+/// mechanism, the mod hardcodes none.
+/// info (optional out-param): on return info.degraded is false, or the
+/// reason the launch ran on the neutral preamble — "model" (the probe ran,
+/// the pinned name missed) or "probe" (codex could not be probed at all).
+export async function launchArgv(provider, extra = [], machine = null, app = "claude", src, info = null) {
+  if (await machinePlatform(machine) === "windows")
+    throw new Error("this machine runs Windows — provider launches need the Windows recipes (not built yet). Plain agent rows still work.");
+  const harness = HARNESS[app] ?? claudeHarness;
+  return harness.launch(provider, machine, extraArgs(machine, extra), await rcMode(machine),
+    await mcpContext(machine, src, app), src, info);
+}

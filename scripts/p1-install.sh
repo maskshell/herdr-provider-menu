@@ -464,6 +464,24 @@ for p in sorted(glob.glob(os.path.join(d, "*.json"))):
         stamp_boundary(body_spot(doc))
         print(f"  {os.path.basename(p)}: the panel boundary got the divider (drag affordance)" if got_divider
               else f"  {os.path.basename(p)}: the panel boundary became draggable (the row's resizable flag is on)")
+    # The row's resizable flag turns every adjacent-pair divider in it into a
+    # drag handle, and the trailing 8px margin after the panel made the
+    # panel's RIGHT edge one too — a handle against the window edge, where
+    # nothing useful can drag. Hide the margin: a hidden child drops out of
+    # the divider walk (a last visible child has no divider after it), the
+    # panel hugs the window edge, and the useful boundary — the panel's
+    # left one, against the sheet — stays the only handle. Reversible: the
+    # margin block stays in the file, hidden.
+    body = body_spot(doc)
+    if body is not None and in_body(body):
+        kids = body.get("children", [])
+        at = next((i for i, ch in enumerate(kids)
+                   if isinstance(ch, dict) and ch.get("id") == "provider-menu-panel"), None)
+        if at is not None and at + 1 < len(kids):
+            nxt = kids[at + 1]
+            if isinstance(nxt, dict) and str(nxt.get("id", "")).endswith("-margin") and nxt.get("hidden") is not True:
+                nxt["hidden"] = True
+                print(f"  {os.path.basename(p)}: the {nxt.get('id')} margin hides — the panel hugs the window edge, no drag handle on its right")
     if moved:
         print(f"  {os.path.basename(p)}: the panel moved under the tab bar (the bar spans it again)")
     if unwrapped:

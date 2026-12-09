@@ -2179,6 +2179,12 @@ async function withDeadShm(tmpdir, run) {
   assert.deepEqual(body.divider, { width: 1, color: "border", hover: "accent", active: "accent" }, "the panel boundary carries the drag divider");
   assert.equal(body.resizable, true, "the docked row is resizable (the factory ships work-body resizable:false — without the flip the handle never renders)");
   assert.equal(docked.size.px, 280, "panel keeps its width spec");
+  // the trailing 8px margin hides: the row's resizable flag makes every
+  // adjacent-pair divider a drag handle, and panel|margin put one on the
+  // panel's RIGHT edge — against the window edge, nothing useful to drag
+  const dockedAt = body.children.indexOf(docked);
+  const trailing = body.children[dockedAt + 1];
+  assert(trailing && String(trailing.id).endsWith("-margin") && trailing.hidden === true, "the trailing margin hides — no drag handle on the panel's right edge");
   assert.equal(cloneS.children.length, 2, "no third root column");
   assert.equal(cloneS.cloned_from.name, "main");
   assert.equal(cloneS.cloned_from.base_fp, "fp-sheet");
@@ -2280,7 +2286,26 @@ async function withDeadShm(tmpdir, run) {
   assert.equal(runK.status, 0, "keep run exits 0");
   const kept = JSON.parse(fs.readFileSync(homeK + "/layouts/keep.json"));
   assert.equal(kept.children[0].id, "my-own-panel", "a hand-placed panel block never moves");
-  ok("installer (migration): first-sheet-shape clones move under the bar + lose the pill; hand-placed panels keep");
+
+  // a clone from BEFORE the margin fix (panel docked, margin visible) loses
+  // the right-edge handle on the next run: the margin flips to hidden
+  const homeR = seedHome("rerun", FACTORY.sheet);
+  fs.mkdirSync(homeR + "/layouts", { recursive: true });
+  const preFix = JSON.parse(fs.readFileSync(homeS + "/layouts/main-rigger.json"));
+  const preBody = preFix.children.find(c => c.id === "work").children.find(c => c.id === "work-body");
+  preBody.children[preBody.children.indexOf(preBody.children.find(c => c.id === "provider-menu-panel")) + 1].hidden = false;
+  fs.writeFileSync(homeR + "/layouts/main-rigger.json", JSON.stringify(preFix));
+  fs.writeFileSync(homeR + "/shared.json", JSON.stringify({ layout: "main-rigger" }));
+  const runR = install(homeR);
+  assert.equal(runR.status, 0, "re-run exits 0");
+  const rerun = JSON.parse(fs.readFileSync(homeR + "/layouts/main-rigger.json"));
+  const rBody = rerun.children.find(c => c.id === "work").children.find(c => c.id === "work-body");
+  const rPanel = rBody.children.findIndex(c => c.id === "provider-menu-panel");
+  assert.notEqual(rPanel, -1, "the re-run keeps the panel");
+  const rAfter = rBody.children[rPanel + 1];
+  assert(rAfter && String(rAfter.id).endsWith("-margin") && rAfter.hidden === true, "a pre-fix clone's visible margin flips to hidden on the next run");
+  assert(((runR.stdout || "")).includes("margin hides"), "the margin flip prints what it did");
+  ok("installer (migration): first-sheet-shape clones move under the bar + lose the pill; hand-placed panels keep; the right-edge margin hides");
 
   // drift detail: bump the factory fp and add a mod — the fold must name the gain,
   // the guidance sentences must print, and the clone file must stay byte-identical
