@@ -1556,6 +1556,9 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   prov.rememberProvision("B", "nas", "direct");
   assert.equal(prov.provisionChoice("B", "nas"), "direct", "remembered per target×pool");
   assert.equal(prov.provisionChoice("A", "nas"), null, "another target unaffected");
+  // the install exit (this round): clearing the choice re-opens the dialog
+  prov.rememberProvision("B", "nas", null);
+  assert.equal(prov.provisionChoice("B", "nas"), null, "a cleared choice asks again (the install-client chip's write)");
   assert.equal(prov.autoProvision("B"), true, "the master switch defaults on");
   herdr.setShared(prov.MAGPIE_AUTO, { B: false });
   assert.equal(prov.autoProvision("B"), false, "the switch goes off per machine");
@@ -1701,6 +1704,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     [panel, '"Connect a magpie gateway"'], [panel, '"gateway id"'], [panel, 'usage on the gateway'],
     [panel, "no RAM channel — credentials and gateway keys"], [panel, "transient per-user file on "],
     [panel, "no RAM channel — the provider credential travels"], [panel, "Consented cross-machine pairs"],
+    [panel, '"install client"'],
     [panel, "speaks http://"],
     [twin, "the gateway does not accept"], [twin, "the gateway id must be"],
     [menu, "not on gateway "],

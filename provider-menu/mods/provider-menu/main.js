@@ -144,6 +144,7 @@ export default class ProviderMenu extends View {
       this.pvMachine = typeof p.machine === "string" ? p.machine : "";
       this.pvAction = p.action === "join" ? "join" : "install";
       this.pvNote = "";
+      this.pvBusy = false;
       this.handle = cx.focus_handle();
       this.handle.focus();
       return;
@@ -792,6 +793,11 @@ export default class ProviderMenu extends View {
       .on_click((_e, cx) => { if (!on) { this.pool = id; this.refresh(cx); } })
       .child(div().text_size(10).child(label));
     const s = this.poolStatusRow;
+    // The install exit (this round): a remembered "direct" choice silences
+    // the provision dialog forever — the chip re-opens the door by clearing
+    // the choice, so the next card click asks install vs direct again.
+    const machine = spaces().find(s2 => s2.active)?.machine ?? "";
+    const directRemembered = provisionChoice(machine, current) === "direct";
     // The forget control arms on the first click (the move-flow pattern):
     // "forget" becomes "forget <id>?" in the blocked color; a second click
     // drops the profile and every machine's provision record for it. Any
@@ -806,6 +812,15 @@ export default class ProviderMenu extends View {
         .when(s?.usageOn, el => el.child(div().text_size(10.5).text_color(t.dim).truncate()
           .child("· usage on the gateway's /me page")))
         .child(div().flex_1())
+        .when(directRemembered, el => el.child(h_flex().id("pool-install").h(16).px(6).items_center().rounded(4)
+          .border_1().border_color(t.input).text_color(t.dim)
+          .cursor_pointer().hover(s2 => s2.bg(t.raised))
+          .on_click((_e, cx2) => {
+            this.forgetArm = null;
+            rememberProvision(machine, current, null);
+            this.refresh(cx2);
+          })
+          .child(div().text_size(9.5).child("install client"))))
         .child(h_flex().id("pool-forget").h(16).px(6).items_center().rounded(4)
           .border_1().border_color(arm ? t.blocked : t.input)
           .text_color(arm ? t.blocked : t.dim)
@@ -911,9 +926,9 @@ export default class ProviderMenu extends View {
       .child(previewBlock())
       .child(this.borrowPairsBlock(t, p))
       .child(h_flex().pt(14).gap(8).justify_end()
-        .child(h_flex().id("pm-ok").h(30).px(12).items_center().rounded(8)
+        .child(h_flex().id("pm-ok").h(28).px(12).items_center().rounded(8)
           .border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground).cursor_pointer()
-          .on_click(() => closeOverlay(p.overlay)).child("OK")));
+          .on_click(() => closeOverlay(p.overlay)).child(div().text_size(11.5).child("OK"))));
   }
 
   // -------------------------------------------------------------------------
@@ -1332,11 +1347,11 @@ export default class ProviderMenu extends View {
       setShared(MOVE, { ...m, busy: true, prompt, provider: this.mProvider });
       closeOverlay(p.overlay);
     };
-    const btn = (id, label, solid, act) => h_flex().id(id).h(30).px(12).items_center().rounded(8)
+    const btn = (id, label, solid, act) => h_flex().id(id).h(28).px(12).items_center().rounded(8)
       .border_1().border_color(solid ? t.solid : t.input)
       .when(solid, el => el.bg(t.solid).text_color(t.solid_foreground))
       .cursor_pointer().hover(s => s.bg(solid ? t.solid : t.raised))
-      .on_click((_e, cx) => act(cx)).child(label);
+      .on_click((_e, cx) => act(cx)).child(div().text_size(11.5).child(label));
     const line = (text, pt) => div().pt(pt).text_size(11.5).text_color(t.dim).child(text);
     return v_flex().id("move-dialog").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape" && !this.mBusy) { closeOverlay(p.overlay); cx.stop_propagation(); } })
@@ -1380,11 +1395,11 @@ export default class ProviderMenu extends View {
     const t = theme();
     const p = props() ?? {};
     const done = () => { closeOverlay(p.overlay); };
-    const btn = (id, label, solid, act) => h_flex().id(id).h(30).px(12).items_center().rounded(8)
+    const btn = (id, label, solid, act) => h_flex().id(id).h(28).px(12).items_center().rounded(8)
       .border_1().border_color(solid ? t.solid : t.input)
       .when(solid, el => el.bg(t.solid).text_color(t.solid_foreground))
       .cursor_pointer().hover(s => s.bg(solid ? t.solid : t.raised))
-      .on_click((_e, _cx) => act()).child(label);
+      .on_click((_e, _cx) => act()).child(div().text_size(11.5).child(label));
     // Esc: the app's built-in Overlay binding closes any dialog before a
     // mod's key handler can see the key (measured in the sandbox: the
     // handler never fires). The fork modal therefore accepts Esc as an
@@ -1419,10 +1434,10 @@ export default class ProviderMenu extends View {
       .child(div().pt(6).text_size(11.5).text_color(t.dim)
         .child("Shell-style words; quotes group. Example: --allow-dangerously-skip-permissions. Empty means none. Recorded by the user; visible in the panel and in the launch argv."))
       .child(h_flex().pt(16).gap(8).justify_end()
-        .child(h_flex().id("pa-cancel").h(30).px(12).items_center().rounded(8).border_1().border_color(t.input).bg(t.raised).cursor_pointer()
-          .on_click(() => closeOverlay(p.overlay)).child("Cancel"))
-        .child(h_flex().id("pa-save").h(30).px(12).items_center().rounded(8).border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground).cursor_pointer()
-          .on_click(() => this.saveArgs()).child("Save")));
+        .child(h_flex().id("pa-cancel").h(28).px(12).items_center().rounded(8).border_1().border_color(t.input).bg(t.raised).cursor_pointer()
+          .on_click(() => closeOverlay(p.overlay)).child(div().text_size(11.5).child("Cancel")))
+        .child(h_flex().id("pa-save").h(28).px(12).items_center().rounded(8).border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground).cursor_pointer()
+          .on_click(() => this.saveArgs()).child(div().text_size(11.5).child("Save"))));
   }
 
   /// A clickable Esc chip for dialog title rows (the key handler stays for
@@ -1470,11 +1485,11 @@ export default class ProviderMenu extends View {
       setShared(BORROW, all);
       go(cx);
     };
-    const btn = (id, label, solid, act) => h_flex().id(id).h(30).px(12).items_center().rounded(8)
+    const btn = (id, label, solid, act) => h_flex().id(id).h(28).px(12).items_center().rounded(8)
       .border_1().border_color(solid ? t.solid : t.input)
       .when(solid, el => el.bg(t.solid).text_color(t.solid_foreground))
       .cursor_pointer().hover(s => s.bg(solid ? t.solid : t.raised))
-      .on_click((_e, cx) => act(cx)).child(label);
+      .on_click((_e, cx) => act(cx)).child(div().text_size(11.5).child(label));
     return v_flex().id("borrow-dialog").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
       .w_full().min_h(0).p(18).gap(2).bg(t.popover).text_color(t.foreground)
@@ -1508,8 +1523,14 @@ export default class ProviderMenu extends View {
     const p = props() ?? {};
     const poolId = this.pvProvider?.pool_prefix ?? "";
     const profile = poolProfiles()[poolId] ?? {};
-    const provision = cx => {
+    const begin = () => {
+      if (this.pvBusy) return false;
+      this.pvBusy = true;
       this.pvNote = "";
+      return true;
+    };
+    const provision = cx => {
+      if (!begin()) return;
       cx.spawn(async cx => {
         try {
           const argv = await poolProvisionArgv(this.pvMachine === "" ? null : this.pvMachine, poolId, this.pvAction === "install");
@@ -1520,32 +1541,41 @@ export default class ProviderMenu extends View {
           // (the borrow dialog's W3 lesson) — the terminal itself says what
           // happened and the next card click launches.
         } catch (e) {
+          this.pvBusy = false;
           this.pvNote = String(e?.message ?? e);
           cx.notify();
         }
       });
     };
     const direct = cx => {
-      this.pvNote = "";
+      if (!begin()) return;
       cx.spawn(async cx => {
         try {
-          rememberProvision(this.pvMachine, poolId, "direct");
-          closeOverlay(p.overlay);
           const space = spaces().find(s => s.active);
           const info = {};
+          // launch FIRST, close LAST: this closure rides the dialog's own
+          // context, which dies at closeOverlay — an await after it never
+          // resumes (the W3 discipline the provision branch next door
+          // already follows; the first-click silence was exactly that).
           const argv = await launchPool(this.pvProvider, [], space?.machine ?? null, this.pvApp, info);
+          rememberProvision(this.pvMachine, poolId, "direct");
+          closeOverlay(p.overlay);
           run("tab.new", { name: HARNESS[this.pvApp].title + " (" + this.pvProvider.name + ")", space: space?.id, argv });
         } catch (e) {
+          this.pvBusy = false;
           this.pvNote = String(e?.message ?? e);
           cx.notify();
         }
       });
     };
-    const btn = (id, label, solid, act) => h_flex().id(id).h(30).px(12).items_center().rounded(8)
+    const btn = (id, label, solid, act) => h_flex().id(id).h(28).px(12).items_center().rounded(8)
       .border_1().border_color(solid ? t.solid : t.input)
       .when(solid, el => el.bg(t.solid).text_color(t.solid_foreground))
       .cursor_pointer().hover(s => s.bg(solid ? t.solid : t.raised))
-      .on_click((_e, cx) => act(cx)).child(label);
+      .on_click((_e, cx) => act(cx)).child(div().text_size(11.5).child(label));
+    // S1: the launch now lives as long as the dialog — hide both buttons
+    // while one is in flight (a double click would run two launches)
+    const footBtn = (id, label, solid, act) => this.pvBusy ? div() : btn(id, label, solid, act);
     return v_flex().id("provision-dialog").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
       .w_full().min_h(0).p(18).gap(2).bg(t.popover).text_color(t.foreground)
@@ -1561,10 +1591,11 @@ export default class ProviderMenu extends View {
       .child(div().pt(8).text_size(12.3)
         .child("Or launch direct: the session talks to the gateway over the network, nothing installs. The launch key travels via the handoff channel — RAM where the machine has it, a transient 0600 temp file otherwise — never the command line."))
       .when(this.pvNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.pvNote)))
+      .when(this.pvBusy && !this.pvNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.dim).child("Working — the terminal opens when the gateway answers…")))
       .child(h_flex().pt(16).gap(8).justify_end()
         .child(btn("pv-cancel", "Cancel", false, cx => closeOverlay(p.overlay)))
-        .child(btn("pv-direct", "Direct-launch this once", false, direct))
-        .child(btn("pv-provision", this.pvAction === "install" ? "Install & add gateway" : "Add gateway", true, provision)));
+        .child(footBtn("pv-direct", "Direct-launch this once", false, direct))
+        .child(footBtn("pv-provision", this.pvAction === "install" ? "Install & add gateway" : "Add gateway", true, provision)));
   }
 
   /// The Connect-pool dialog (T7, closing the gap D2 assumed): record a pool
@@ -1649,9 +1680,9 @@ export default class ProviderMenu extends View {
       .child(div().pt(8).text_size(11.5).text_color(t.dim)
         .child("Plain agent rows still work. Reading this machine's database works too — launch from another machine's space to use its providers."))
       .child(h_flex().pt(16).gap(8).justify_end()
-        .child(h_flex().id("wd-ok").h(30).px(12).items_center().rounded(8)
+        .child(h_flex().id("wd-ok").h(28).px(12).items_center().rounded(8)
           .border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground).cursor_pointer()
-          .on_click(() => closeOverlay(p.overlay)).child("OK")));
+          .on_click(() => closeOverlay(p.overlay)).child(div().text_size(11.5).child("OK"))));
   }
 
   /// The stage button row (T12): one click stages the focused session.
