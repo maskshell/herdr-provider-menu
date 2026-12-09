@@ -27,7 +27,7 @@ The repo holds two packages, each listed on herdr.dev/mods with its own recipe a
 Run this on the GUI machine, the machine that shows the Herdr window:
 
 ```sh
-git clone https://github.com/maskshell/herdr-provider-menu && cd herdr-provider-menu
+git clone --branch v0.6.0 --depth 1 https://github.com/maskshell/herdr-provider-menu && cd herdr-provider-menu
 sh scripts/p1-install.sh    # mods in, a main clone named after you built, the panel docked (idempotent)
 ```
 
@@ -86,7 +86,8 @@ A headless machine can also run without its own database. Refresh the panel whil
 ## Update
 
 ```sh
-git pull
+git fetch --tags
+git checkout v0.6.0    # the release tag you are updating to
 sh scripts/p1-install.sh
 ```
 
