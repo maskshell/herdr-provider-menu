@@ -5,9 +5,9 @@
 - [Herdr](https://github.com/herdrdev/herdr-app) 集成 [cc-switch](https://github.com/farion1231/cc-switch)；
 - 本机没法继续干完的活，可转移到远程继续。
 
-在 [Herdr](https://github.com/herdrdev/herdr-app) 里以 [cc-switch](https://github.com/farion1231/cc-switch) 管理的供应商身份启动 Claude Code 与 Codex。每个终端使用一个供应商。并行终端互不影响。全局配置保持不变。一个终端用 DeepSeek，旁边的终端用 Kimi，都可以。会话也可以连同工作区复制到另一台机器(可再生目录留下)，在那里以该 harness 中本 mod 可启动的任意供应商身份恢复。
+在 [Herdr](https://github.com/herdrdev/herdr-app) 里以 [cc-switch](https://github.com/farion1231/cc-switch) 管理的供应商身份启动 Claude Code 与 Codex。每个终端使用一个供应商。并行终端互不影响。全局配置保持不变。一个终端用 DeepSeek，旁边的终端用 Kimi，都可以。会话也可以连同工作区复制到另一台机器(可再生目录留下)，在那里以该 harness 中本 mod 可启动的任意供应商身份恢复。面板也可以从 magpie 网关取供应商：点一张网关卡，会话即以网关自己的模型拼写对网关启动，会话内 /model 列出网关的真实模型且所点卡片钉在首位，每个模型都按网关声明的上下文窗口压缩——你在 magpie 里设置的按供应商/按模型窗口原样生效。尚未接入网关的机器也能从同一次点击接入(官方安装器、先明确 y/N，或本次直连)；接入落地即启动 agent。
 
-Claude Code 与 Codex 已在 sandbox 与真机(macOS、Linux)验证，含跨机启动。会话复制已在真机端到端验证(Claude Code)；codex 侧经 rig 验证，其 resume 参数与 codex 0.172.0 的文档形态一致(`resume <id> <prompt>`)；真机回合仍待。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态；[REVIEW.md](REVIEW.md) 记录验证过程。
+Claude Code 与 Codex 已在 sandbox 与真机(macOS、Linux)验证，含跨机启动；网关源已在真机双 harness 验证。会话复制已在真机端到端验证(Claude Code)；codex 侧经 rig 验证，其 resume 参数与 codex 0.172.0 的文档形态一致(`resume <id> <prompt>`)；真机回合仍待。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态；[REVIEW.md](REVIEW.md) 记录验证过程。
 
 <p><img src="agent-menu/preview.png" width="258" alt="带供应商子菜单的 + 菜单"></p>
 
@@ -104,7 +104,7 @@ herdr-app do layout.switch '{"name":"main"}'
 
 ## magpie 网关源
 
-一台机器的供应商菜单可以来自 magpie 网关而非 cc-switch。通过面板 `＋ gateway` 录入一次（cc-switch/magpie 源 TAB 行在表头之下、恒显——magpie 入口永不隐藏）：gateway id、endpoint（从 server 的 Gateway → Connect 页抄写——机器间的网络通路由你解决，VPN/隧道/局域网皆可，mod 只验证你断言的地址）、以及 server 上手建的两把 key——读网关用的 admin `any` 级 gateway key，与发起 agent 用的普通 launch gateway key（绝不用 admin key 发起启动）。网关的 providers 与 routing groups 随即以卡的形式出现在两个面板；在没有 magpie client 的机器上点网关卡，可选「安装 client 并追加网关」（增量语义——机器上已有的网关不受影响）或「本次直连启动」。详见 [provider-menu/RECIPE.md](provider-menu/RECIPE.md) 的 gateway view 一节。
+一台机器的供应商菜单可以来自 magpie 网关而非 cc-switch。通过面板 `＋ gateway` 录入一次（cc-switch/magpie 源 TAB 行在表头之下、恒显——magpie 入口永不隐藏）：gateway id、endpoint（从 server 的 Gateway → Connect 页抄写——机器间的网络通路由你解决，VPN/隧道/局域网皆可，mod 只验证你断言的地址）、以及 server 上手建的两把 key——读网关用的 admin `any` 级 gateway key，与发起 agent 用的普通 launch gateway key（绝不用 admin key 发起启动）。网关的 providers 与 routing groups 随即以卡的形式出现在两个面板；在没有 magpie client 的机器上点网关卡，可选「安装 client 并追加网关」（增量语义——机器上已有的网关不受影响）或「本次直连启动」。install/direct 的选择按机器记忆，卡片上有清除芯片；install 终端先打印确切命令、确认后才执行；重复接入读作成功；终端收尾即启动 agent。启动以目录为准：会话钉在卡片的模型上、拼写跟随实际命中的腿；/model 列出网关模型、钉值在首位(内置名被替换——它们在网关后面必然 404)；启动携带目录声明的上下文窗口与回复上限——你在 magpie 里设置的按供应商/按模型/按 agent 窗口随行——客户端按声明的窗口压缩而非假设。连接多个网关时，agent 菜单按网关分节。详见 [provider-menu/RECIPE.md](provider-menu/RECIPE.md) 的 gateway view 一节。
 
 ## 制约
 
