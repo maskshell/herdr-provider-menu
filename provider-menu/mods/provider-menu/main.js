@@ -815,7 +815,10 @@ export default class ProviderMenu extends View {
     // other interaction (switching pool, source or space → refresh) disarms.
     const arm = this.forgetArm === current;
     return v_flex().id("pool-row").px(6).py(2).gap(2)
-      .when(pools.length > 1, el => el.child(h_flex().gap(4).child(pools.map(id =>
+      // children(), not child(): an array is not an element — the multi-
+      // gateway chip row crashed the whole view render (child(value)
+      // expects an element) the moment a second gateway was connected
+      .when(pools.length > 1, el => el.child(h_flex().gap(4).children(pools.map(id =>
         chip(id, poolProfiles()[id]?.name ?? id, id === current)))))
       .child(h_flex().gap(4).items_center().min_w(0)
         .child(div().text_size(10.5).text_color(t.dim).truncate().tooltip(full)

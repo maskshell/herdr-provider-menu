@@ -3,15 +3,16 @@
 **English** | [简体中文](README.zh-CN.md)
 
 - [Herdr](https://github.com/herdrdev/herdr-app) integrates with [cc-switch](https://github.com/farion1231/cc-switch);
+- Or connect a [magpie](https://github.com/yetone/magpie) gateway and its providers and routing groups become launch cards — catalog-true model pins and /model lineups, and machines can be brought onto the gateway from the same click;
 - When a session can’t continue locally, copy it to a remote machine to keep going.
 
 Start Claude Code and Codex in [Herdr](https://github.com/herdrdev/herdr-app) with a provider identity from [cc-switch](https://github.com/farion1231/cc-switch). Each terminal uses one provider. Terminals running side by side do not affect each other. The global configuration stays untouched. One terminal can run DeepSeek while the one next to it runs Kimi. A session can also be copied to another machine with its workspace (regenerables stay behind) and resumed there under any provider of that harness the mod can launch. The panel can also take its providers from a magpie gateway: a click on a gateway card starts the session against the gateway with the gateway's own model spelling, the session's /model lists the gateway's real models with the clicked card pinned first, and every model compacts at the context window the gateway declares — the per-provider and per-model windows you set in magpie included. Machines that are not on the gateway yet can be brought on from the same click (the official installer behind an explicit yes/no, or a direct launch for this once); the agent starts as soon as the join lands.
 
 Claude Code and Codex are verified in the sandbox and on real machines (macOS and Linux), including cross-machine launches; the gateway source is verified on real machines, both harnesses. Session copies are verified end to end on real machines for Claude Code; the codex side is rig-verified and its resume argument matches codex 0.172.0's documented form (`resume <id> <prompt>`); a real-codex round is still pending. Windows is not supported yet. [DESIGN.md](DESIGN.md) explains how the mod works, its decisions, and its security posture. [REVIEW.md](REVIEW.md) records the verification.
 
-<p><img src="agent-menu/preview.png" width="258" alt="The + menu with a provider submenu"></p>
+<p><img src="agent-menu/preview.png" width="258" alt="The + menu with gateway sections"></p>
 
-<p><img src="provider-menu/preview.png" width="403" alt="The docked provider panel"></p>
+<p><img src="provider-menu/preview.png" width="403" alt="The docked provider panel on a magpie gateway"></p>
 
 The repo holds two packages, each listed on herdr.dev/mods with its own recipe and preview: `agent-menu/` (the `+` popup, two mods) and `provider-menu/` (the docked panel).
 

@@ -3,15 +3,16 @@
 [English](README.md) | **简体中文**
 
 - [Herdr](https://github.com/herdrdev/herdr-app) 集成 [cc-switch](https://github.com/farion1231/cc-switch)；
+- 或者连接 [magpie](https://github.com/yetone/magpie) 网关，其供应商与路由组化作启动卡——目录为准的模型钉值与 /model 清单，未接入的机器从同一次点击接入；
 - 本机没法继续干完的活，可转移到远程继续。
 
 在 [Herdr](https://github.com/herdrdev/herdr-app) 里以 [cc-switch](https://github.com/farion1231/cc-switch) 管理的供应商身份启动 Claude Code 与 Codex。每个终端使用一个供应商。并行终端互不影响。全局配置保持不变。一个终端用 DeepSeek，旁边的终端用 Kimi，都可以。会话也可以连同工作区复制到另一台机器(可再生目录留下)，在那里以该 harness 中本 mod 可启动的任意供应商身份恢复。面板也可以从 magpie 网关取供应商：点一张网关卡，会话即以网关自己的模型拼写对网关启动，会话内 /model 列出网关的真实模型且所点卡片钉在首位，每个模型都按网关声明的上下文窗口压缩——你在 magpie 里设置的按供应商/按模型窗口原样生效。尚未接入网关的机器也能从同一次点击接入(官方安装器、先明确 y/N，或本次直连)；接入落地即启动 agent。
 
 Claude Code 与 Codex 已在 sandbox 与真机(macOS、Linux)验证，含跨机启动；网关源已在真机双 harness 验证。会话复制已在真机端到端验证(Claude Code)；codex 侧经 rig 验证，其 resume 参数与 codex 0.172.0 的文档形态一致(`resume <id> <prompt>`)；真机回合仍待。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态；[REVIEW.md](REVIEW.md) 记录验证过程。
 
-<p><img src="agent-menu/preview.png" width="258" alt="带供应商子菜单的 + 菜单"></p>
+<p><img src="agent-menu/preview.png" width="258" alt="带网关分节的 + 菜单"></p>
 
-<p><img src="provider-menu/preview.png" width="403" alt="停靠的供应商面板"></p>
+<p><img src="provider-menu/preview.png" width="403" alt="magpie 网关上的停靠供应商面板"></p>
 
 仓库含两个包，各自以独立条目(附配方与预览图)列于 herdr.dev/mods：`agent-menu/`(+ 弹窗，两个 mod)与 `provider-menu/`(停靠面板)。
 

@@ -14,8 +14,12 @@ import fs from "node:fs";
 
 const argv = process.argv.slice(2);
 const fxFile = process.env.MAGPIE_RIG_FIXTURE;
+// a second gateway on another host: MAGPIE_RIG_FIXTURE_ALT answers that
+// host's calls (multi-gateway shots and pins); unset = one gateway, as before
+const altHost = process.argv.find(a => String(a).startsWith("http") && String(a).includes("lab.rig.invalid"));
+const fxFilePicked = altHost && process.env.MAGPIE_RIG_FIXTURE_ALT ? process.env.MAGPIE_RIG_FIXTURE_ALT : fxFile;
 const mode = process.env.MAGPIE_RIG_MODE ?? "";
-const fx = fxFile ? JSON.parse(fs.readFileSync(fxFile, "utf8")) : { adminKey: "", plainKeys: [], models: { pool: [] }, routes: {} };
+const fx = fxFilePicked ? JSON.parse(fs.readFileSync(fxFilePicked, "utf8")) : { adminKey: "", plainKeys: [], models: { pool: [] }, routes: {} };
 
 if (mode === "unreachable") { console.error("curl: (7) Failed to connect"); process.exit(7); }
 if (mode === "no-curl") { console.error("sh: curl: not found"); process.exit(127); }
