@@ -1542,13 +1542,15 @@ export default class ProviderMenu extends View {
       if (!begin()) return;
       cx.spawn(async cx => {
         try {
-          const argv = await poolProvisionArgv(this.pvMachine === "" ? null : this.pvMachine, poolId, this.pvAction === "install");
+          const space = spaces().find(s => s.active);
+          // the terminal ends by starting the agent when the join lands —
+          // compose the launch leg FIRST: this closure rides the dialog's
+          // own context, which dies at closeOverlay (the W3 discipline)
+          const launchArgv = await launchPool(this.pvProvider, [], space?.machine ?? null, this.pvApp);
+          const argv = await poolProvisionArgv(this.pvMachine === "" ? null : this.pvMachine, poolId, this.pvAction === "install", launchArgv, HARNESS[this.pvApp].title);
           rememberProvision(this.pvMachine, poolId, "provision");
           closeOverlay(p.overlay);
-          run("tab.new", { name: "magpie — " + poolId, space: spaces().find(s => s.active)?.id, argv });
-          // No panel notice here: this closure runs on the closing overlay
-          // (the borrow dialog's W3 lesson) — the terminal itself says what
-          // happened and the next card click launches.
+          run("tab.new", { name: HARNESS[this.pvApp].title + " (" + this.pvProvider.name + ")", space: space?.id, argv });
         } catch (e) {
           this.pvBusy = false;
           this.pvNote = String(e?.message ?? e);
@@ -1599,6 +1601,8 @@ export default class ProviderMenu extends View {
           : "Adding this gateway is additive — nothing on the machine changes except that this gateway joins the client's others. Recommended — the launch then runs on a local gateway: usage visible, failover configured."))
       .when(this.pvAction === "install", el => el.child(div().pt(8).text_size(11.5).text_color(t.dim)
         .child("The terminal shows the exact command — curl -fsSL https://usemagpie.ai/install.sh | sh — and asks y/N before anything runs; canceling there installs nothing.")))
+      .child(div().pt(8).text_size(11.5).text_color(t.dim)
+        .child("When the terminal succeeds — installed or already joined — it starts " + HARNESS[this.pvApp].title + " in that same tab; a failed join leaves the reason on screen and starts nothing."))
       .child(div().pt(8).text_size(12.3)
         .child("Or launch direct: the session talks to the gateway over the network, nothing installs. The launch key travels via the handoff channel — RAM where the machine has it, a transient 0600 temp file otherwise — never the command line."))
       .when(this.pvNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.pvNote)))

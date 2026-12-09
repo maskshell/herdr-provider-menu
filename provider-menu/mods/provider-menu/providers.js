@@ -1613,18 +1613,52 @@ async function gatewayModels(machine, base, key) {
 /// "Remote magpie <id> <url>". The loopback namespace check cannot see a
 /// join (the local gateway never knows the remote's launch key), so the
 /// launch endpoint and the provision state both fall back to this.
+/// Resolving magpie's own binary inside one exec: `command -v` alone misses
+/// a user-local install under the app's GUI environment — apps launch with
+/// the system's short PATH, and the curl installer puts magpie in
+/// ~/.local/bin without sudo (the real-machine install probe that kept
+/// re-offering the install). The two installer-known locations follow; no
+/// hit anywhere exits 1 and the caller reads the client as missing.
+const MAGPIE_BIN = "b=$(command -v magpie 2>/dev/null) || true; "
+  + "[ -n \"$b\" ] || b=$HOME/.local/bin/magpie; "
+  + "[ -x \"$b\" ] || b=/usr/local/bin/magpie; [ -x \"$b\" ]; ";
+
+/// The user's home, guarded: the app's mod sandbox exposes no host env
+/// object (a real-machine Mac launch died reading HOME off undefined —
+/// the Node rig masked it), while a local exec there already inherits the
+/// app's real HOME (spawn.rs's Command inherits the process env). An empty
+/// result means "pin nothing — inherit the exec environment".
+export function userHome(env) {
+  if (env === undefined)
+    env = typeof process === "undefined" || !process.env ? undefined : process.env;
+  return (env && env.HOME) ?? "";
+}
+
 async function localJoined(machine, poolId) {
   // the id is a validated slug (validPoolProfile: lowercase letters,
   // digits, dashes) — safe to embed in the grep pattern bare; quoting it
   // would put literal quote characters INTO the pattern
   const id = String(poolId).replace(/[^a-z0-9-]/g, "");
-  // magpie reads its provider table under the USER'S real home — a local
-  // exec must see the app's own HOME (the rig's shim re-homes every exec;
-  // a remote machine's exec already homes to its own user)
-  const home = machine ? "" : "HOME=" + shellQuote(process.env.HOME ?? "") + "; ";
+  // magpie reads its provider table under the USER'S real home. Pin it only
+  // when the host exposes an env at all (userHome's guard): the rig's shim
+  // re-homes every exec so the pin defeats the re-homing there, while the
+  // app's sandbox inherits the real HOME un-pinned; a remote machine's exec
+  // already homes to its own user
+  const pinned = userHome();
+  const home = machine || !pinned ? "" : "HOME=" + shellQuote(pinned) + "; ";
+  // the ledger read is two greps, not one: the line must name the remote
+  // AND carry the id as a whole word (slug-char bounded). tr strips the
+  // client's own ANSI styling first — magpie renders the name and id
+  // columns through lipgloss, and a styled run puts escape bytes between
+  // the words (the real-machine join the probe missed)
   try {
     const r = await exec("sh", ["-c",
-      home + "magpie providers 2>/dev/null | grep -i -E \"remote magpie[[:space:]]+" + id + "[[:space:]]\" >/dev/null 2>&1"],
+      home + MAGPIE_BIN + "\"$b\" providers 2>/dev/null"
+      // full SGR sequences, not bare escape bytes: a leftover [2m would put
+      // the letter m right against the id and the slug-boundary grep would
+      // miss it (printf injects the ESC byte — portable across BSD/GNU sed)
+      + " | sed \"s/$(printf '\\033')\\[[0-9;]*m//g\""
+      + " | grep -i \"remote magpie\" | grep -q \"[^a-z0-9-]" + id + "[^a-z0-9-]\""],
       { on: machine, timeout: 8000 });
     return r.code === 0;
   } catch { return false; }
@@ -1775,7 +1809,7 @@ export async function provisionState(machine, poolId) {
       : poolError(p4) };
   }
   let client = false;
-  try { client = (await exec("sh", ["-c", "command -v magpie >/dev/null 2>&1"], { on: machine, timeout: 8000 })).code === 0; } catch { client = false; }
+  try { client = (await exec("sh", ["-c", MAGPIE_BIN], { on: machine, timeout: 8000 })).code === 0; } catch { client = false; }
   let connected = false;
   if (await poolPing(machine, "http://127.0.0.1:3425")) {
     const v = await gatewayModels(machine, "http://127.0.0.1:3425", profile.launchKey);
@@ -1814,7 +1848,7 @@ export function autoProvision(machine) {
 /// "$PMK" reference; nothing secret ever rides argv. The join is magpie's
 /// additive spell (`provider add remote-magpie … id=<pool>`): pools already
 /// on the machine stay, `id=<pool>` namespaces the new one.
-export async function poolProvisionArgv(machine, poolId, install) {
+export async function poolProvisionArgv(machine, poolId, install, launchArgv, agentLabel) {
   const profile = poolProfiles()[String(poolId)];
   if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
   const base = poolBase(profile.endpoint);
@@ -1824,25 +1858,50 @@ export async function poolProvisionArgv(machine, poolId, install) {
     throw new Error("no RAM or temp handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
   const file = planted.file;
   const die = '{ echo \'provider credential file missing (session ended?) — retry from the menu\'; exit 1; }';
+  // the launch leg (the real-machine round): when given, the terminal ENDS
+  // by starting the agent — on a fresh add and on an already-joined one
+  // alike; a failed join leaves the terminal with magpie's words and starts
+  // nothing. The launch argv is the harness's own ["bash","-c", script]
+  // composition; its handoff file is swept by the head's trap together with
+  // the join key's, so a canceled gate or a failed join leaves nothing
+  // behind. (After the launch body's own read removes the file the trap is
+  // a no-op — and once exec starts the agent, it never returns to it.)
+  let launch = "";
+  if (launchArgv) {
+    if (!Array.isArray(launchArgv) || launchArgv[0] !== "bash" || launchArgv[1] !== "-c" || typeof launchArgv[2] !== "string")
+      throw new Error("the launch leg arrived in an unexpected shape — retry from the menu");
+    launch = launchArgv[2];
+  }
+  let sweep = "";
+  if (launch) {
+    const lm = launch.match(/^s="\$\(cat '([^']+)'/);
+    if (!lm) throw new Error("the launch leg lost its handoff file — retry from the menu");
+    sweep = "lf=" + shellQuote(lm[1]) + "; ";
+  }
   // the trap opens the SCRIPT, before the installer: an install failure
   // still removes the planted key file (the join-only variant is unchanged
   // in effect — rm -f on an already-removed path is a no-op)
   // the curlGet shape — assign then single-quoted trap body: immune to
   // every metachar the path could carry
-  const head = "f=" + shellQuote(file) + "; trap 'rm -f \"$f\"' EXIT INT TERM; ";
+  const head = "f=" + shellQuote(file) + "; " + sweep
+    + "trap '" + (sweep ? 'rm -f "$f" "$lf"' : 'rm -f "$f"') + "' EXIT INT TERM; ";
+  const startLine = launch
+    ? "; echo " + shellQuote("starting " + String(agentLabel ?? "the agent") + "…") + "; " + launch
+    : "";
   const join = "PMK=\"$(cat \"$f\" 2>/dev/null)\"; [ -n \"$PMK\" ] || " + die + "; rm -f \"$f\""
     + '; echo "adding gateway ' + shellQuote(String(poolId)) + ' (additive — gateways already on this machine stay)…"; '
     + "out=$(magpie provider add remote-magpie \"$PMK\" url=" + shellQuote(base) + " id=" + shellQuote(String(poolId)) + " 2>&1); st=$?; echo; "
     // re-joining an already-joined gateway is SUCCESS when magpie says the
     // key matches (the exact real-machine second-run wording); anything
     // else keeps the honest failure with magpie's own words shown
-    + "case \"$out\" in *\"already added\"*) echo \"already joined — the gateway is on this machine's client with this key; nothing to change\";; "
+    + "case \"$out\" in *\"already added\"*) echo \"already joined — the gateway is on this machine's client with this key; nothing to change\"" + startLine + " ;; "
     // the arm keys on magpie's own refusal wording — magpie only emits it
-    // when the presented key EQUALS the stored one (magpie
-    // internal/provider/provider.go:1864-1868, gated by sameProvider), so
+    // when the presented key EQUALS the stored one (the sameProvider-gated
+    // branch of provider.Add — "<name> is already added with that key (<id>)"), so
     // a key-mismatch re-add cannot read as success today; a magpie wording
     // change would flip this arm
-    + "*) [ $st -eq 0 ] && echo \"added gateway " + shellQuote(String(poolId)) + " — click the card again to launch\" || { echo \"$out\"; echo \"join failed (exit $st) — check the address and gateway id\"; } ;; esac";
+    + "*) [ $st -eq 0 ] && echo \"added gateway " + shellQuote(String(poolId)) + "\"" + startLine
+    + " || { echo \"$out\"; echo \"join failed (exit $st) — check the address and gateway id\"; } ;; esac";
   // the install gate (this round): the exact command prints in the terminal
   // and asks y/N before anything runs — before this, the first thing the
   // person saw was the installer's own sudo password prompt. Canceling

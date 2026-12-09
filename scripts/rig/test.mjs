@@ -1540,6 +1540,27 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert(st.detail.includes("unreachable from A") && st.detail.includes("yours to arrange"), "blocked names the boundary sentence");
   ok("provisionState: the chain lands none/install/join/blocked");
 
+  // the app's mod sandbox exposes no host env object (a real-machine Mac
+  // launch died reading HOME off undefined — the Node rig masked it). The
+  // env read must live inside userHome's guarded accessor, nowhere else.
+  assert.equal(prov.userHome(null), "", "no env object -> no pinned home (the sandbox shape; null stands in for the sandbox's absent env)");
+  assert.equal(prov.userHome({ HOME: "/rig/home" }), "/rig/home", "a real env object pins that home");
+  assert.equal(prov.userHome(), process.env.HOME, "the live Node env still pins (the rig shape)");
+  const psrc = fs.readFileSync(ROOT + "/providers.js", "utf8");
+  const envLines = psrc.split("\n").filter(l => l.includes("process.env"));
+  assert.equal(envLines.length, 1, "exactly one env-reading line in the mod");
+  assert(envLines[0].includes('typeof process === "undefined" || !process.env'), "that line is userHome's sandbox guard");
+  // the local branch end-to-end: the panel host itself (null machine) with
+  // a joined table reads joined and launches direct with the joined-note
+  process.env.MAGPIE_RIG_MODE = "other-pool";
+  fs.writeFileSync(ROOT + "/bin/magpie", "#!/bin/sh\necho '  Remote magpie  nas  http://pool.rig.invalid:3425  - sk  5 of 5 models'\n", { mode: 0o755 });
+  const localWhere = await prov.poolLaunchEndpoint(null, { endpoint: "pool.rig.invalid", launchKey: "gk-1" }, "nas");
+  fs.writeFileSync(ROOT + "/bin/magpie", "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  delete process.env.MAGPIE_RIG_MODE;
+  assert.equal(localWhere.mode, "direct", "a locally joined panel host launches direct");
+  assert(localWhere.note.includes("joined"), "the local joined-note says the join was seen");
+  ok("localJoined: sandbox-safe env read, the panel host's own table counts");
+
   // the provision terminal (join-only): key via the RAM handoff, additive
   // spell, the value never on argv
   const shmBefore = fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length;
@@ -1569,6 +1590,45 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert.equal(await herdr.readTextFile(bm[1]), "gk-1");
   fs.rmSync(bm[1], { force: true });
   ok("pool provision terminal: official install spell + additive join, key only in RAM");
+
+  // the magpie bin probe (the real-machine round): the GUI app's short PATH
+  // misses a user-local install, so the client check and the ledger read
+  // both fall back to the installer-known locations
+  const msrc = fs.readFileSync(ROOT + "/providers.js", "utf8");
+  assert(msrc.includes(".local/bin/magpie") && msrc.includes("/usr/local/bin/magpie"), "the magpie probe falls back to the installer-known locations");
+  assert.equal((await exec("sh", ["-c", "b=$(command -v magpie 2>/dev/null) || true; [ -n \"$b\" ] || b=$HOME/.local/bin/magpie; [ -x \"$b\" ] || b=/usr/local/bin/magpie; [ -x \"$b\" ]"]).code === 0), false, "a machine with no magpie anywhere still reads client-less");
+  ok("magpie bin probe: command -v plus the installer-known fallbacks");
+
+  // the ledger read survives the client's own ANSI styling (magpie renders
+  // the name and id columns through lipgloss; a styled run puts escape
+  // bytes between the words and the old single-grep missed the join)
+  process.env.MAGPIE_RIG_MODE = "other-pool";
+  fs.writeFileSync(ROOT + "/bin/magpie", "#!/bin/sh\nprintf '  \\033[1mRemote magpie\\033[0m  \\033[2mnas\\033[0m  http://pool.rig.invalid:3425  - sk  5 of 5 models\\n'\n", { mode: 0o755 });
+  const styledWhere = await prov.poolLaunchEndpoint("A", { endpoint: "pool.rig.invalid", launchKey: "gk-1" }, "nas");
+  fs.writeFileSync(ROOT + "/bin/magpie", "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  delete process.env.MAGPIE_RIG_MODE;
+  assert(styledWhere.note.includes("joined"), "a styled provider table still reads joined");
+  ok("localJoined: ANSI-styled table still counts as joined");
+
+  // the launch leg (this round): the provision terminal ENDS by starting
+  // the agent — on a fresh add and on an already-joined one alike; a failed
+  // join starts nothing; the head's trap sweeps BOTH handoff files
+  const leg = ["bash", "-c", "s=\"$(cat '/rig/launch-file' 2>/dev/null)\"; [ -n \"$s\" ] || exit 1; rm -f '/rig/launch-file'; exec env A=\"$s\" claude"];
+  const chained = (await prov.poolProvisionArgv("A", "nas", false, leg, "Claude Code")).join(" ");
+  const cIdx = chained.indexOf("exec env A=");
+  assert(cIdx > -1, "the launch leg rides the composed script");
+  const alreadyIdx = chained.indexOf("already joined");
+  assert(alreadyIdx > -1 && chained.indexOf("starting Claude Code…", alreadyIdx) > -1 && chained.indexOf("exec env A=", alreadyIdx) > -1, "the already-joined arm starts the agent");
+  const addedIdx = chained.indexOf("added gateway");
+  assert(addedIdx > -1 && chained.indexOf("starting Claude Code…", addedIdx) > -1 && chained.indexOf("exec env A=", addedIdx) > -1, "the fresh-add arm starts the agent");
+  const failedIdx = chained.indexOf("join failed");
+  assert(failedIdx > -1 && chained.indexOf("exec env A=", failedIdx) === -1, "the failure arm starts nothing");
+  assert(chained.includes("lf='/rig/launch-file'") && chained.includes('trap \'rm -f "$f" "$lf"\' EXIT INT TERM'), "the trap sweeps both handoff files");
+  assert(chained.indexOf("lf='") < chained.indexOf("trap '"), "the sweep var arms before the trap");
+  await assert.rejects(() => prov.poolProvisionArgv("A", "nas", false, ["claude"]), "a malformed launch leg refuses honestly");
+  const plain = (await prov.poolProvisionArgv("A", "nas", false)).join(" ");
+  assert(!plain.includes("exec env A="), "no launch leg -> the terminal stays provision-only");
+  ok("provision terminal: the launch leg chains, success arms start the agent, failures do not");
 
   // consent memory + master switch policy
   herdr.setShared(prov.MAGPIE_OK, {});
