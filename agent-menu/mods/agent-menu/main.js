@@ -8,7 +8,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
-import { panelRows, launchArgv, launchPool, provisionState, HARNESS, cardNote } from "./providers.js";
+import { panelRows, panelSource, poolProfiles, launchArgv, launchPool, provisionState, HARNESS, cardNote } from "./providers.js";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
@@ -39,6 +39,7 @@ export default class AgentMenu extends View {
     this.handle.focus();
     this.sub = null;        // harness key ("claude"/"codex") while its submenu is open
     this.providers = null;  // null = reading, [] = read done
+    this.sections = null;   // gateway sections (>=2 pools): [{name, at}] over this.providers
     this.note = "";         // read-error string (subList hints); refusal notes
                             // come from cardNote() — never name a method `note`
     this.launchNote = "";
@@ -75,8 +76,35 @@ export default class AgentMenu extends View {
     this.launchNote = "";
     cx.notify();
     cx.spawn(async cx => {
-      try { this.providers = await panelRows(machine, key); }
-      catch (e) { this.note = String(e?.message ?? e); }
+      try {
+        // Several gateway pools each get a named section (the same-name
+        // provider disambiguation): flat rows from the first pool only
+        // would hide the rest. One pool — or a cc-switch source — keeps
+        // today's flat shape. A pool that fails to read renders one
+        // unavailable row under its own header instead of sinking the menu.
+        if (await panelSource(machine) === "magpie") {
+          const pools = Object.entries(poolProfiles());
+          if (pools.length >= 2) {
+            const flat = [];
+            const sections = [];
+            for (const [id, p] of pools) {
+              let rows;
+              try { rows = await panelRows(machine, key, id); }
+              catch { rows = [{ name: "unavailable", current: false, launchable: false, reason: "" }]; }
+              if (!rows.length) continue;
+              sections.push({ name: String(p.name ?? id), at: flat.length });
+              flat.push(...rows);
+            }
+            this.providers = flat;
+            this.sections = sections.length >= 2 ? sections : null;
+            cx.notify();
+            return;
+          }
+        }
+        this.providers = await panelRows(machine, key);
+        this.sections = null;
+      }
+      catch (e) { this.note = String(e?.message ?? e); this.sections = null; }
       cx.notify();
     });
   }
@@ -177,7 +205,12 @@ export default class AgentMenu extends View {
         .text_size(12.3).text_color(t.dim).child("No providers in cc-switch yet — add one there, then reopen"));
     }
     else {
+      const headAt = {};
+      (this.sections ?? []).forEach(sec => { headAt[sec.at] = sec.name; });
       this.providers.forEach((p, i) => {
+        if (headAt[i] !== undefined)
+          rows.push(h_flex().id("sec-" + i).h(22).pl(33).pr(9).items_center().flex_none()
+            .text_size(10.5).text_color(t.dim).child(headAt[i]));
         const n = i < 9 ? String(i + 1) : "";
         if (p.launchable === false) {
           rows.push(this.subRow("sub-" + i, p.name, cx => {
@@ -197,7 +230,7 @@ export default class AgentMenu extends View {
     const space = spaces().find(s => s.active);
     const installed = this.agents.filter(a => a.installed);
     const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
-    const subRows = this.note || this.providers === null || (this.providers?.length ?? 0) === 0 ? 1 : this.providers.length;
+    const subRows = this.note || this.providers === null || (this.providers?.length ?? 0) === 0 ? 1 : this.providers.length + (this.sections?.length ?? 0);
     const extra = this.sub ? 27 * subRows + (this.launchNote ? 44 : 0) : 0;
     return v_flex().min_h(0).w_full().h(Math.min(491, 167 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31 + extra)).bg(t.popover).p(5).text_size(12.8)
       .id("agent-menu").track_focus(this.handle)
