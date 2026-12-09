@@ -1257,7 +1257,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert.deepEqual(wrapped.map(c => c.payload), raw, "payload IS the existing card (zero drift)");
   assert(wrapped.every(c => c.kind === "vendor" && c.id === c.name && !("pool_prefix" in c)), "vendor shape: kind vendor, id = name, no pool prefix");
   assert.deepEqual(wrapped[0].payload, raw[0], "order preserved (current first)");
-  await assert.rejects(() => prov.readCards("magpie", "A", "claude"), /no pool profile/, "pool branch dispatches (T2): no profile recorded names it");
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude"), /no gateway profile/, "pool branch dispatches (T2): no profile recorded names it");
   await assert.rejects(() => prov.readCards("both", "A"), /unknown provider source/, "an unknown source name throws");
   ok("readCards: unified wrap verbatim, pool branch dispatches through the T2 reader");
 
@@ -1342,8 +1342,8 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   process.env.MAGPIE_RIG_MODE = "no-curl";
   await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /sqlite3/, "a missing curl names the prerequisite (sqlite3 precedent)");
   delete process.env.MAGPIE_RIG_MODE;
-  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "gone"), /no pool profile "gone"/, "an unknown pool id names itself");
-  await assert.rejects(() => prov.readCards("magpie", "A", "claude"), /no pool profile/, "a missing pool id reads as no profile");
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "gone"), /no gateway profile "gone"/, "an unknown pool id names itself");
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude"), /no gateway profile/, "a missing pool id reads as no profile");
   ok("poolCards: four-state taxonomy + no-curl + unknown profile, §7 copy verbatim");
 
   herdr.setShared(prov.POOLS, {});
@@ -1392,7 +1392,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   const argv2 = await prov.launchPool(poolCard, [], "A", "claude", info2);
   assert.equal(info2.pool.mode, "direct", "another pool on loopback -> direct");
   assert.equal(info2.pool.endpoint, "http://pool.rig.invalid:3425");
-  assert(info2.pool.note.includes("serves pool zz, not nas"), "the fall-through names BOTH pool ids (D4)");
+  assert(info2.pool.note.includes("serves gateway zz, not nas"), "the fall-through names BOTH pool ids (D4)");
   const blob2 = await settingsOf(argv2);
   assert.equal(blob2.env.ANTHROPIC_BASE_URL, "http://pool.rig.invalid:3425", "the direct leg points at the asserted endpoint");
 
@@ -1406,7 +1406,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   // nothing anywhere -> P4 failure names address, machine, detail, boundary
   process.env.MAGPIE_RIG_MODE = "unreachable";
   await assert.rejects(() => prov.launchPool(poolCard, [], "A", "claude"),
-    /pool endpoint http:\/\/pool\.rig\.invalid:3425 is unreachable from A \(.+\) — network reachability is yours to arrange/,
+    /the gateway http:\/\/pool\.rig\.invalid:3425 is unreachable from A \(.+\) — network reachability is yours to arrange/,
     "P4 failure names the address and the machine and keeps the boundary sentence");
   delete process.env.MAGPIE_RIG_MODE;
   ok("launchPool duality: other-pool and stranger-on-port fall to direct, dead endpoint throws D6");
@@ -1485,7 +1485,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   const jflat = joinArgv.join(" ");
   assert(jflat.includes('remote-magpie "$PMK"'), "the recorded line keeps the $PMK reference (the additive remote-magpie spell)");
   assert(jflat.includes("http://pool.rig.invalid:3425") && jflat.includes("id='nas'"), "address and pool id ride as spelled args");
-  assert(jflat.includes("pools already on this machine stay"), "the additive wording is in the terminal itself");
+  assert(jflat.includes("gateways already on this machine stay"), "the additive wording is in the terminal itself");
   assert(!jflat.includes("gk-1"), "the pool key never rides argv");
   const jm = jflat.match(/cat (\S+)/);
   assert.ok(jm, "the join reads the key late");
@@ -1567,7 +1567,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   delete process.env.MAGPIE_RIG_MODE;
   assert.equal(dead.usageOn, false, "an unreachable server hides the usage entry");
   assert.equal(dead.endpoint, "http://pool.rig.invalid:3425", "the row's pool facts survive the dead server");
-  await assert.rejects(() => prov.poolStatus("A", "gone"), /no pool profile/, "an unknown pool names itself");
+  await assert.rejects(() => prov.poolStatus("A", "gone"), /no gateway profile/, "an unknown pool names itself");
   ok("poolStatus: usage gate per /v1/magpie/limit, degraded rows stay honest");
 
   // the picker's default: first recorded pool wins when none chosen
@@ -1611,6 +1611,50 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert.match(String(prov.validPoolProfile({ id: "office", endpoint: "x", adminKey: "m", launchKey: "" })), /launch key is required/, "a missing launch key refuses");
   assert.match(String(prov.validPoolProfile(null)), /fill in/, "null is just empty form");
   ok("validPoolProfile: slug id, endpoint, both keys, D2/D4 copy in the refusals");
+}
+
+// --- gateway vocabulary (ADR 18): the user never reads the word "pool" ------
+// The ruling (2026-12-08, user): user-facing copy says gateway, magpie's own
+// word (README:271-272, providers_cli.go:211) — pool stays an internal
+// profile noun (storage keys, function names, element ids). This scans the
+// three user-facing sources for the old rendered strings; element ids and
+// code identifiers don't render and are fair to keep.
+{
+  const fs2 = await import("node:fs");
+  const src = (p) => fs2.readFileSync(ROOT + "/../.." + p, "utf8").split("\n").filter(l => !/^\s*\/\//.test(l)).join("\n");
+  const panel = src("/provider-menu/mods/provider-menu/main.js");
+  const twin = src("/provider-menu/mods/provider-menu/providers.js");
+  const menu = src("/agent-menu/mods/agent-menu/main.js");
+  const oldFragments = [
+    ["panel", '"＋ pool"'], ["panel", '"No pool connected."'], ["panel", '"Connect a pool"'],
+    ["panel", '"Connect a magpie pool"'], ["panel", '"pool id"'], ["panel", '"pool " +'],
+    ["panel", "usage on the pool"], ["panel", "This pool"], ["panel", '" is pool "'],
+    ["panel", "another pool"], ["panel", "magpie pool. The carried"],
+    ["providers", "the pool server"], ["providers", "the pool id must be"],
+    ["providers", "the pool profile has no endpoint"],
+    ["providers", "the pool endpoint"], ["providers", '("pool " +'],
+    ["providers", "reading the pool needs an admin"], ["providers", "the pool view needs it"],
+    ["menu", "not on pool "],
+    ["panel", '"Install & add pool"'], ["panel", '"Add pool"'],
+    ["panel", "then add this pool to it"], ["panel", "The pool id prefixes"],
+    ["panel", "pool card is a different identity"], ["panel", "carried to a pool machine"],
+        ["providers", 'serves pool "'], ["providers", "adding pool "], ["providers", "added pool "],
+    ["providers", "check the address and pool id"], ["providers", "the pool key refuses"],
+    ["providers", "fill in the pool's details"], ["providers", "no pool profile"],
+        ["menu", '? "pool" :'],
+  ];
+  for (const [where, frag] of oldFragments)
+    assert(!src(where === "menu" ? "/agent-menu/mods/agent-menu/main.js" : where === "providers" ? "/provider-menu/mods/provider-menu/providers.js" : "/provider-menu/mods/provider-menu/main.js").includes(frag),
+      `no user-facing ${JSON.stringify(frag)} in ${where} (ADR 18: the copy says gateway)`);
+  const newFragments = [
+    [panel, '"＋ gateway"'], [panel, '"No gateway connected."'], [panel, '"Connect a gateway"'],
+    [panel, '"Connect a magpie gateway"'], [panel, '"gateway id"'], [panel, 'usage on the gateway'],
+    [twin, "the gateway does not accept"], [twin, "the gateway id must be"],
+    [menu, "not on gateway "],
+  ];
+  for (const [text, frag] of newFragments)
+    assert(text.includes(frag), `the gateway copy carries ${JSON.stringify(frag)} (ADR 18)`);
+  ok("gateway vocabulary: no user-facing pool strings; the gateway copy is in place (ADR 18)");
 }
 
 // --- installer (sheet-compat T2): p1-install.sh against both factory shapes ---

@@ -350,7 +350,7 @@ export default class ProviderMenu extends View {
       // one that only shares a name. Refuse before the move flow reads the
       // (absent) settings (D7's staged guard).
       if (p.kind === "pool-provider" || p.kind === "pool-group") {
-        this.launchNote = "Copy: the staged session belongs to a cc-switch card — this pool card is a different identity. Cancel the copy or switch the view back first.";
+        this.launchNote = "Copy: the staged session belongs to a cc-switch card — this gateway card is a different identity. Cancel the copy or switch the view back first.";
         cx.notify(); return;
       }
       if (app !== this.move.app) {
@@ -409,7 +409,7 @@ export default class ProviderMenu extends View {
         try { cross = await panelSource(dst === "" ? null : dst) === "magpie"; } catch { cross = false; }
         if (cross && crossSourceClass(p, app) === "manager") {
           this.launchNote = "this card points at a manager on " + (src === "" ? "this machine" : src)
-            + " (a local gateway or the cc-switch router) — carried to a pool machine it would hit the wrong endpoint. Launch it from that machine's own view instead.";
+            + " (a local gateway or the cc-switch router) — carried to a gateway machine it would hit the wrong endpoint. Launch it from that machine's own view instead.";
           cx.notify();
           return;
         }
@@ -441,13 +441,13 @@ export default class ProviderMenu extends View {
             const klass = crossSourceClass(p, app);
             if (klass === "manager") {
               this.launchNote = "this card points at a manager on " + (src === "" ? "this machine" : src)
-                + " (a local gateway or the cc-switch router) — carried to a pool machine it would hit the wrong endpoint. Launch it from that machine's own view instead.";
+                + " (a local gateway or the cc-switch router) — carried to a gateway machine it would hit the wrong endpoint. Launch it from that machine's own view instead.";
               cx.notify();
               return;
             }
             if (klass === "vendor")
               crossNote = "the carried vendor identity pins this session on " + (dst === "" ? "this machine" : dst)
-                + " — the machine's pool routing and usage do not apply";
+                + " — the gateway's routing and usage do not apply";
           }
         }
         const info = {};
@@ -464,7 +464,7 @@ export default class ProviderMenu extends View {
   }
 
   /// A pool card's click (D4/D5): a connected machine launches at once; a
-  /// machine missing the client (or serving another pool) gets the
+  /// machine missing the client (or serving another gateway) gets the
   /// provision dialog — unless the master switch AND the memory both
   /// settled this pair. A dead pool endpoint blocks with the copy, never a
   /// silent click.
@@ -497,7 +497,7 @@ export default class ProviderMenu extends View {
         run("tab.new", { name: HARNESS[app].title + " (" + p.name + ")", space: space?.id, argv });
         const w = info.pool ?? {};
         this.notice = w.mode === "loopback" ? p.name + ": launched on this machine's own magpie gateway"
-          : p.name + ": launched direct against " + (w.endpoint ?? "the pool") + (w.note ? " — " + w.note : "");
+          : p.name + ": launched direct against " + (w.endpoint ?? "the gateway") + (w.note ? " — " + w.note : "");
       } catch (e) {
         this.launchNote = String(e?.message ?? e);
       }
@@ -707,14 +707,14 @@ export default class ProviderMenu extends View {
   }
 
   /// The source tabs (2026-12-08 ruling: always shown). Both entries render
-  /// on every machine — the magpie tab never hides, so the pool entry and
+  /// on every machine — the magpie tab never hides, so the gateway entry and
   /// its controls are one click away whatever this machine has. The tabs
   /// name the SOURCES (cc-switch, magpie — the same words the docs use and
-  /// the recorded choice stores); "pool" stays the noun for what the magpie
-  /// view holds (its profiles). Tab-shaped: rounded top, an accent underline
+  /// the recorded choice stores); the copy says gateway, magpie's own word
+  /// (ADR 18) — pool survives only inside code identifiers. Tab-shaped: rounded top, an accent underline
   /// on the active one. A machine without a cc-switch database dims its tab
   /// but keeps it clickable — selecting it shows that machine's honest read
-  /// note in the list. The "＋ pool" chip opens the Connect dialog (the
+  /// note in the list. The "＋ gateway" chip opens the Connect dialog (the
   /// header carries no source wording at all). The choice is remembered per
   /// machine (SOURCE) and defaults to the incumbent cc-switch (D9); the
   /// tabs show the EFFECTIVE source, so a stale record that fell back reads
@@ -747,7 +747,7 @@ export default class ProviderMenu extends View {
         .child(h_flex().id("add-pool").h(18).px(7).items_center().rounded(5).border_1().border_color(t.input)
           .text_color(t.dim).cursor_pointer().hover(s => s.bg(t.raised))
           .on_click((_e, cx) => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 470, props: { mode: "connect" } }))
-          .child(div().text_size(10).child("＋ pool"))));
+          .child(div().text_size(10).child("＋ gateway"))));
   }
 
   /// The pool area (T5): one chip per recorded pool (the picker, when there
@@ -776,9 +776,9 @@ export default class ProviderMenu extends View {
         chip(id, poolProfiles()[id]?.name ?? id, id === current)))))
       .child(h_flex().gap(4).items_center().min_w(0)
         .child(div().text_size(10.5).text_color(t.dim).truncate()
-          .child("pool " + (s?.id ?? current) + " · " + (s?.endpoint ?? poolProfiles()[current]?.endpoint ?? "")))
+          .child("gateway " + (s?.id ?? current) + " · " + (s?.endpoint ?? poolProfiles()[current]?.endpoint ?? "")))
         .when(s?.usageOn, el => el.child(div().text_size(10.5).text_color(t.dim).truncate()
-          .child("· usage on the pool's /me page")))
+          .child("· usage on the gateway's /me page")))
         .child(div().flex_1())
         .child(h_flex().id("pool-forget").h(16).px(6).items_center().rounded(4)
           .border_1().border_color(arm ? t.blocked : t.input)
@@ -800,14 +800,14 @@ export default class ProviderMenu extends View {
   poolEmpty() {
     const t = theme();
     return v_flex().id("pool-empty").flex_1().px(6).py(10).gap(6)
-      .child(div().text_size(12).text_color(t.muted).child("No pool connected."))
+      .child(div().text_size(12).text_color(t.muted).child("No gateway connected."))
       .child(div().text_size(11.5).text_color(t.dim)
-        .child("A pool is a magpie gateway: its providers and routing groups show up here as launchable entries on every machine that can reach it. The endpoint and keys stay in this panel's profile, on this machine only."))
+        .child("A gateway is another computer's magpie, shared on its network: its providers and routing groups show up here as launchable entries. The endpoint and keys stay in this panel's profile, on this machine only."))
       .child(h_flex().id("pool-empty-cta").h(24).px(10).mt(2).items_center().self_start().rounded(6)
         .border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground)
         .cursor_pointer().hover(s => s.bg(t.solid))
         .on_click((_e, cx) => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 470, props: { mode: "connect" } }))
-        .child(div().text_size(11).child("Connect a pool")));
+        .child(div().text_size(11).child("Connect a gateway")));
   }
 
   /// The "?" help for the carry row: what carries, what stays, what "only
@@ -1434,7 +1434,7 @@ export default class ProviderMenu extends View {
       .child(div().pt(8).text_size(11.5).text_color(t.dim)
         .child("To keep a credential off a machine, launch from that machine's own database instead."))
       .when(this.bCross, el => el.child(div().pt(8).text_size(12.3).text_color(t.foreground)
-        .child("That machine's sessions run on a magpie pool. The carried vendor identity pins this session to it — the machine's pool routing and usage do not apply to this launch.")))
+        .child("That machine's sessions run on a magpie gateway. The carried vendor identity pins this session to it — the gateway's routing and usage do not apply to this launch.")))
       .when(this.bAudit?.loading, el => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child("Reading the carry audit…")))
       .when(this.bAudit?.note, el => el.child(div().pt(6).text_size(11.5).text_color(t.foreground).child(this.bAudit.note)))
       .when(this.bAudit?.error, el => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child(this.bAudit.error)))
@@ -1496,21 +1496,21 @@ export default class ProviderMenu extends View {
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
       .w_full().min_h(0).p(18).gap(2).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child(this.pvAction === "install" ? "No magpie client on this machine" : "This machine's client serves another pool"))
+        .child(div().flex_1().text_size(15).font_semibold().child(this.pvAction === "install" ? "No magpie client on this machine" : "This machine's client serves another gateway"))
         .child(this.escChip(p)))
       .child(div().pt(8).text_size(12.3)
-        .child((this.pvProvider?.name ?? "This pool") + " is pool " + poolId + " at " + (profile.endpoint ?? "(no endpoint)") + "."))
+        .child((this.pvProvider?.name ?? "This gateway") + " is gateway " + poolId + " at " + (profile.endpoint ?? "(no endpoint)") + "."))
       .child(div().pt(8).text_size(12.3)
         .child(this.pvAction === "install"
-          ? "Install the magpie client with its official installer, then add this pool to it. Additive by design: pools already on a machine stay, this one just joins them. Recommended — the launch then runs on a local gateway: usage visible, failover configured."
-          : "Adding this pool is additive — nothing on the machine changes except that this pool joins the client's others. Recommended — the launch then runs on a local gateway: usage visible, failover configured."))
+          ? "Install the magpie client with its official installer, then add this gateway to it. Additive by design: gateways already on a machine stay, this one just joins them. Recommended — the launch then runs on a local gateway: usage visible, failover configured."
+          : "Adding this gateway is additive — nothing on the machine changes except that this gateway joins the client's others. Recommended — the launch then runs on a local gateway: usage visible, failover configured."))
       .child(div().pt(8).text_size(12.3)
-        .child("Or launch direct: the session talks to the pool server over the network, nothing installs. The launch key travels in RAM and never lands on disk."))
+        .child("Or launch direct: the session talks to the gateway over the network, nothing installs. The launch key travels in RAM and never lands on disk."))
       .when(this.pvNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.pvNote)))
       .child(h_flex().pt(16).gap(8).justify_end()
         .child(btn("pv-cancel", "Cancel", false, cx => closeOverlay(p.overlay)))
         .child(btn("pv-direct", "Direct-launch this once", false, direct))
-        .child(btn("pv-provision", this.pvAction === "install" ? "Install & add pool" : "Add pool", true, provision)));
+        .child(btn("pv-provision", this.pvAction === "install" ? "Install & add gateway" : "Add gateway", true, provision)));
   }
 
   /// The Connect-pool dialog (T7, closing the gap D2 assumed): record a pool
@@ -1555,20 +1555,20 @@ export default class ProviderMenu extends View {
       // the footer past the overlay's clip line, where the buttons vanish.
       .w_full().h_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child("Connect a magpie pool"))
+        .child(div().flex_1().text_size(15).font_semibold().child("Connect a magpie gateway"))
         .child(this.escChip(p)))
       .child(div().pt(4).text_size(11.5).text_color(t.dim)
-        .child("Recorded on this machine only. The pool id prefixes every model id; the endpoint is yours to assert — copy it from the server's Gateway → Connect page (a bare host gets the gateway's :3425)."))
+        .child("Recorded on this machine only. The gateway id prefixes every model id; the endpoint is yours to assert — copy it from the server's Gateway → Connect page (a bare host gets the gateway's :3425)."))
       // The fields scroll when they don't fit (zoom, long hints); the
       // footer stays pinned — a dialog whose buttons clip is a dialog you
       // cannot dismiss. The refusal note sits OUTSIDE the scroll region:
       // the region shrinks to make room, so the error is always readable
       // and never scrolled out of sight.
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
-        .child(field("id", "pool id", "a short slug — lowercase letters, digits, dashes; reusing an existing id updates that profile"))
+        .child(field("id", "gateway id", "a short slug — lowercase letters, digits, dashes; reusing an existing id updates that profile"))
         .child(field("name", "display name (optional)", ""))
         .child(field("endpoint", "endpoint", ""))
-        .child(field("adminKey", "admin key", "admin “any” gateway key, made once on the server — reads the pool only"))
+        .child(field("adminKey", "admin key", "admin “any” gateway key, made once on the server — reads the gateway only"))
         .child(field("launchKey", "launch key", "a regular enabled gateway key — launches use this, never the admin key")))
       .when(this.cNote, el => el.child(div().flex_none().pt(6).text_size(11.5).text_color(t.blocked).child(this.cNote)))
       .child(h_flex().pt(10).flex_none().gap(8).justify_end()

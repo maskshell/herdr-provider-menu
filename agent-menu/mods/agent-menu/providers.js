@@ -1403,7 +1403,7 @@ export async function sourceDetect(machine) {
 }
 
 /// The source this machine's panel view shows. With the tabs always visible
-/// (2026-12-08), a recorded choice IS the view selector: the pool tab with
+/// (2026-12-08), a recorded choice IS the view selector: the magpie tab with
 /// no pools shows its empty state, a cc-switch tab without a db shows that
 /// machine's read note — each view carries its own unavailable story, and
 /// the other tab is one click away. Only the FALLBACK chain (no recorded
@@ -1440,13 +1440,13 @@ export async function readCards(source, machine, app = "claude", poolId = null) 
 /// serves every harness.
 export async function poolCards(machine, poolId) {
   const profile = poolProfiles()[String(poolId)];
-  if (!profile) throw new Error('no pool profile "' + String(poolId) + '" — reconnect the pool in the panel');
+  if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
   const providers = await mgmtGet(machine, profile, "providers");
   if (providers.reason) throw new Error(poolError(providers));
   const groups = await mgmtGet(machine, profile, "routing-groups");
   if (groups.reason) throw new Error(poolError(groups));
   if (!Array.isArray(providers.json) || !Array.isArray(groups.json))
-    throw new Error("pool " + String(poolId) + ": the Management API answer is not the expected list — server version mismatch?");
+    throw new Error("gateway " + String(poolId) + ": the Management API answer is not the expected list — server version mismatch?");
   return [
     ...providers.json.map(p => ({
       id: poolId + "/" + String(p.id ?? p.name),
@@ -1508,14 +1508,14 @@ function readMgmtReply(out, err) {
 /// §7 copy, one state each, with the D6 boundary sentence on unreachable.
 function poolError(reply) {
   if (reply.reason === "invalid-key")
-    return "the pool server does not accept this admin key — check the profile's two keys";
+    return "the gateway does not accept this admin key — check the profile's two keys";
   if (reply.reason === "not-admin")
-    return "reading the pool needs an admin “any” key (magpie gateway-key admin <id> any, made once) — a plain sharing key gets this refusal";
+    return "reading the gateway needs an admin “any” key (magpie gateway-key admin <id> any, made once) — a plain sharing key gets this refusal";
   if (reply.reason === "allowed-ips")
-    return "the pool server's Allowed addresses refused this machine — add the panel host's address to the list";
+    return "the gateway's Allowed addresses refused this machine — add the panel host's address to the list";
   if (reply.reason === "no-curl")
-    return "curl is missing on this machine — the pool view needs it the way cc-switch views need sqlite3; install curl and retry";
-  return "the pool server is unreachable from this machine (" + (reply.detail || "no answer")
+    return "curl is missing on this machine — the gateway view needs it the way cc-switch views need sqlite3; install curl and retry";
+  return "the gateway is unreachable from this machine (" + (reply.detail || "no answer")
     + ") — network reachability is yours to arrange (VPN, tunnel, LAN); the mod does not configure networks";
 }
 
@@ -1567,13 +1567,13 @@ async function poolPing(machine, base) {
 /// The per-machine launch endpoint, D4's duality: P2 — the target's loopback
 /// gateway answers AND, asked with the LAUNCH key, lists models in this
 /// pool's namespace (a joined client of THIS pool) → launch loopback (local
-/// usage, routing); anything else on loopback (no client, another pool's
+/// usage, routing); anything else on loopback (no client, another gateway's
 /// client, a stranger on the port) falls to P4 — the asserted endpoint
 /// reachable from the target → launch direct, zero install. Never launches
 /// with the admin key: only the launch gateway key travels (D4).
 export async function poolLaunchEndpoint(machine, profile, poolId) {
   const base = poolBase(profile?.endpoint);
-  if (!base) throw new Error("the pool profile has no endpoint — reconnect the pool in the panel");
+  if (!base) throw new Error("the gateway profile has no endpoint — reconnect the gateway in the panel");
   const id = String(poolId);
   let note = null;
   const LOOP = "http://127.0.0.1:3425";
@@ -1581,16 +1581,16 @@ export async function poolLaunchEndpoint(machine, profile, poolId) {
     const v = await gatewayModels(machine, LOOP, profile.launchKey);
     if (!v.reason && v.ids.some(x => x === id || x.startsWith(id + "/")))
       return { mode: "loopback", endpoint: LOOP };
-    note = "the machine's loopback gateway did not confirm this pool — its client may serve another pool; launching direct against " + base;
+    note = "the machine's loopback gateway did not confirm this gateway — its client may serve another gateway; launching direct against " + base;
     if (!v.reason) {
       const theirs = v.ids.map(x => x.split("/")[0]).find(p => p && p !== id);
-      if (theirs) note = "the machine's client serves pool " + theirs + ", not " + id + " — launching direct against " + base;
+      if (theirs) note = "the machine's client serves gateway " + theirs + ", not " + id + " — launching direct against " + base;
     }
   }
   const p4 = await gatewayModels(machine, base, profile.launchKey);
   if (p4.reason === "unreachable" || p4.reason === "no-curl") {
     if (p4.reason === "no-curl") throw new Error(poolError(p4));
-    throw new Error("the pool endpoint " + base + " is unreachable from " + (machine || "this machine")
+    throw new Error("the gateway " + base + " is unreachable from " + (machine || "this machine")
       + " (" + (p4.detail || "no answer")
       + ") — network reachability is yours to arrange (VPN, tunnel, LAN); the mod does not configure networks");
   }
@@ -1602,7 +1602,7 @@ export async function poolLaunchEndpoint(machine, profile, poolId) {
 /// endpoints and model ids are server-controlled slugs, so this is a guard,
 /// not a parser.
 function tomlSafe(value, what) {
-  if (String(value).includes("'")) throw new Error("the pool " + what + " contains a single quote — magpie ids and endpoints are slugs; fix the profile");
+  if (String(value).includes("'")) throw new Error("the gateway " + what + " contains a single quote — magpie ids and endpoints are slugs; fix the profile");
   return String(value);
 }
 
@@ -1640,7 +1640,7 @@ export async function launchPool(card, extra = [], machine = null, app = "claude
   if (await machinePlatform(machine) === "windows")
     throw new Error("this machine runs Windows — provider launches need the Windows recipes (not built yet). Plain agent rows still work.");
   const profile = poolProfiles()[String(card.pool_prefix)];
-  if (!profile) throw new Error('no pool profile "' + String(card.pool_prefix) + '" — reconnect the pool in the panel');
+  if (!profile) throw new Error('no gateway profile "' + String(card.pool_prefix) + '" — reconnect the gateway in the panel');
   const where = await poolLaunchEndpoint(machine, profile, card.pool_prefix);
   if (info) info.pool = where;
   const rc = await rcMode(machine);
@@ -1670,7 +1670,7 @@ export const MAGPIE_OK = "provider-menu.magpie.ok";
 export const MAGPIE_AUTO = "provider-menu.magpie.auto";
 
 /// The provision state of one target×pool — the probe chain P4→P1→P3→P2
-/// (D5), blocking-cheapest first: P4 the pool endpoint reachable from the
+/// (D5), blocking-cheapest first: P4 the gateway endpoint reachable from the
 /// target (asked with the launch key — a listener that does not know the
 /// key is no good to provision against); P1 the magpie CLI on the target;
 /// P3 the loopback gateway listing THIS pool's namespace (D4's pair: P2 the
@@ -1680,13 +1680,13 @@ export const MAGPIE_AUTO = "provider-menu.magpie.auto";
 /// would fail too; detail carries the copy).
 export async function provisionState(machine, poolId) {
   const profile = poolProfiles()[String(poolId)];
-  if (!profile) throw new Error('no pool profile "' + String(poolId) + '" — reconnect the pool in the panel');
+  if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
   const base = poolBase(profile.endpoint);
   const p4 = await gatewayModels(machine, base, profile.launchKey);
   if (p4.reason) {
     if (p4.reason === "no-curl") return { reachable: false, client: false, connected: false, action: "blocked", detail: poolError(p4) };
     return { reachable: false, client: false, connected: false, action: "blocked", detail: p4.reason === "unreachable"
-      ? "the pool endpoint " + base + " is unreachable from " + (machine || "this machine")
+      ? "the gateway " + base + " is unreachable from " + (machine || "this machine")
         + " (" + (p4.detail || "no answer") + ") — network reachability is yours to arrange (VPN, tunnel, LAN); the mod does not configure networks"
       : poolError(p4) };
   }
@@ -1726,18 +1726,18 @@ export function autoProvision(machine) {
 /// on the machine stay, `id=<pool>` namespaces the new one.
 export async function poolProvisionArgv(machine, poolId, install) {
   const profile = poolProfiles()[String(poolId)];
-  if (!profile) throw new Error('no pool profile "' + String(poolId) + '" — reconnect the pool in the panel');
+  if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
   const base = poolBase(profile.endpoint);
-  if (!base) throw new Error("the pool profile has no endpoint — reconnect the pool in the panel");
+  if (!base) throw new Error("the gateway profile has no endpoint — reconnect the gateway in the panel");
   const file = await handoffFile(machine, String(profile.launchKey));
   if (!file)
-    throw new Error("no RAM handoff on this machine — the pool key refuses to ride argv (docs/arch-magpie-source.md §5)");
+    throw new Error("no RAM handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
   const die = '{ echo \'provider credential file missing (session ended?) — retry from the menu\'; exit 1; }';
   const join = 'PMK="$(cat ' + file + ' 2>/dev/null)"; [ -n "$PMK" ] || ' + die + "; rm -f " + file
-    + '; echo "adding pool ' + shellQuote(String(poolId)) + ' (additive — pools already on this machine stay)…"; '
+    + '; echo "adding gateway ' + shellQuote(String(poolId)) + ' (additive — gateways already on this machine stay)…"; '
     + "magpie provider add remote-magpie \"$PMK\" url=" + shellQuote(base) + " id=" + shellQuote(String(poolId))
-    + '; st=$?; echo; [ $st -eq 0 ] && echo "added pool ' + shellQuote(String(poolId))
-    + ' — click the card again to launch" || echo "join failed (exit $st) — check the address and pool id"';
+    + '; st=$?; echo; [ $st -eq 0 ] && echo "added gateway ' + shellQuote(String(poolId))
+    + ' — click the card again to launch" || echo "join failed (exit $st) — check the address and gateway id"';
   return ["bash", "-c", install
     ? "echo 'installing magpie (official installer)…'; curl -fsSL https://usemagpie.ai/install.sh | sh; st=$?; [ $st -eq 0 ] || { echo \"install failed (exit $st) — install manually and retry\"; exit $st; }; echo; " + join
     : join];
@@ -1774,7 +1774,7 @@ export async function panelSource(machine) {
 /// the row stays.
 export async function poolStatus(machine, poolId) {
   const profile = poolProfiles()[String(poolId)];
-  if (!profile) throw new Error('no pool profile "' + String(poolId) + '" — reconnect the pool in the panel');
+  if (!profile) throw new Error('no gateway profile "' + String(poolId) + '" — reconnect the gateway in the panel');
   const base = poolBase(profile.endpoint);
   let usageOn = false;
   try {
@@ -1831,9 +1831,9 @@ export function crossSourceClass(card, app) {
 /// is a slug; the two keys are both required — admin “any” for reading the
 /// pool, the launch gateway key for launching (D2/D4).
 export function validPoolProfile(p) {
-  if (!p || typeof p !== "object") return "fill in the pool's details";
+  if (!p || typeof p !== "object") return "fill in the gateway's details";
   const id = String(p.id ?? "").trim();
-  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) return "the pool id must be a short slug (lowercase letters, digits, dashes) — it prefixes every model id, e.g. office";
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) return "the gateway id must be a short slug (lowercase letters, digits, dashes) — it prefixes every model id, e.g. office";
   const endpoint = String(p.endpoint ?? "").trim();
   if (!endpoint) return "the endpoint is required — copy it from the server's Gateway → Connect page";
   // The web page's sign-in link carries ?k=<web key> — pasting it would glue

@@ -18,8 +18,8 @@ The repo holds two packages, each listed on herdr.dev/mods with its own recipe a
 ## Requirements
 
 - Herdr, the desktop app. This is a Herdr mod, not a standalone app.
-- cc-switch, with providers configured in it — OR a magpie pool as the identity source (the two are alternatives; the panel picks per machine). cc-switch stays the only place to edit its providers; a magpie server is set up on your side (the mod verifies the endpoint you give it, it never configures networks).
-- sqlite3 on each machine that shows a cc-switch menu, and `curl` wherever a magpie pool view is read. macOS ships sqlite3; on Linux run `sudo apt install sqlite3`.
+- cc-switch, with providers configured in it — OR a magpie gateway as the identity source (the two are alternatives; the panel picks per machine). cc-switch stays the only place to edit its providers; a magpie server is set up on your side (the mod verifies the endpoint you give it, it never configures networks).
+- sqlite3 on each machine that shows a cc-switch menu, and `curl` wherever a magpie gateway view is read. macOS ships sqlite3; on Linux run `sudo apt install sqlite3`.
 - The CLIs themselves. Install `claude` and `codex` on the machines where they run.
 
 ## Install
@@ -102,9 +102,9 @@ herdr-app do layout.switch '{"name":"main"}'
 
 These commands return to the shipped layout. Delete the personal layout file under `~/.config/herdr-app/layouts/` when it is no longer wanted. The recorded `args` and `rc profile` values stay in Herdr's shared state. They do nothing once the mods are gone. Also remove the `alt-p` binding (`cmd-shift-b` on macOS) the script added under the `layout:<name>` section in `~/.config/herdr-app/keys.json`. A personal layout kept on disk still carries the panel and toggle blocks and its wrapped tab bar; delete the file, or remove those two nodes and unwrap the tab bar, to clean it fully.
 
-## The magpie pool source
+## The magpie gateway source
 
-A machine's provider menu can come from a magpie pool instead of cc-switch. Connect once through the panel's `＋ pool` chip (the cc-switch/magpie source tabs sit under the header and are always visible — the magpie entry never hides): the pool's id, its endpoint (copied from the server's Gateway → Connect page — the network route between the machines is your setup; VPN, tunnel or LAN all work, the mod only verifies what you asserted), and two keys made on the server — an admin `any` gateway key for reading the pool, and a regular launch gateway key for starting agents (never launch with the admin key). The pool's providers and routing groups then appear as cards in both panels; on a machine without a magpie client, clicking a pool card offers to install the client and add the pool (additive — pools already on the machine stay) or to launch direct for this once. Full details: [provider-menu/RECIPE.md](provider-menu/RECIPE.md), the pool view section.
+A machine's provider menu can come from a magpie gateway instead of cc-switch. Connect once through the panel's `＋ gateway` chip (the cc-switch/magpie source tabs sit under the header and are always visible — the magpie entry never hides): the gateway's id, its endpoint (copied from the server's Gateway → Connect page — the network route between the machines is your setup; VPN, tunnel or LAN all work, the mod only verifies what you asserted), and two keys made on the server — an admin `any` gateway key for reading the gateway, and a regular launch gateway key for starting agents (never launch with the admin key). The gateway's providers and routing groups then appear as cards in both panels; on a machine without a magpie client, clicking a gateway card offers to install the client and add this gateway (additive — gateways already on the machine stay) or to launch direct for this once. Full details: [provider-menu/RECIPE.md](provider-menu/RECIPE.md), the gateway view section.
 
 ## Limits
 

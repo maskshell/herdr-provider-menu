@@ -18,8 +18,8 @@ Claude Code 与 Codex 已在 sandbox 与真机(macOS、Linux)验证，含跨机�
 ## 依赖
 
 - Herdr 桌面应用。这是一个 Herdr mod，不是独立应用。
-- cc-switch（在其中配好供应商），或以 magpie 池作身份源（两者二选一，面板按机器选视图）。cc-switch 仍是编辑其供应商的唯一入口；magpie server 由你自行架设（mod 只验证你给出的 endpoint，从不配置网络）。
-- 每台显示 cc-switch 菜单的机器装有 sqlite3；读取 magpie 池视图之处装有 `curl`。macOS 自带 sqlite3。Linux 上执行 `sudo apt install sqlite3`。
+- cc-switch（在其中配好供应商），或以 magpie 网关作身份源（两者二选一，面板按机器选视图）。cc-switch 仍是编辑其供应商的唯一入口；magpie server 由你自行架设（mod 只验证你给出的 endpoint，从不配置网络）。
+- 每台显示 cc-switch 菜单的机器装有 sqlite3；读取 magpie 网关视图之处装有 `curl`。macOS 自带 sqlite3。Linux 上执行 `sudo apt install sqlite3`。
 - CLI 本体。`claude` 与 `codex` 装在它们运行的机器上。
 
 ## 安装
@@ -102,9 +102,9 @@ herdr-app do layout.switch '{"name":"main"}'
 
 以上命令执行后回到出厂布局。不需要的个人布局文件(`~/.config/herdr-app/layouts/` 下)可以删除。记录过的 `args` 与 `rc profile` 值留在 Herdr 共享状态里。mod 移除后它们不再起作用。脚本加进 `~/.config/herdr-app/keys.json` 的 `alt-p` 绑定(macOS 为 `cmd-shift-b`；`layout:<名字>` 段)也一并移除。保留在磁盘上的个人布局仍带面板块与重开钮块，tab 栏也仍是包过的；删掉该文件，或移除这两个节点并把 tab 栏解包，才算清理干净。
 
-## magpie 池源
+## magpie 网关源
 
-一台机器的供应商菜单可以来自 magpie 池而非 cc-switch。通过面板 `＋ pool` 录入一次（cc-switch/magpie 源 TAB 行在表头之下、恒显——magpie 入口永不隐藏）：池 id、endpoint（从 server 的 Gateway → Connect 页抄写——机器间的网络通路由你解决，VPN/隧道/局域网皆可，mod 只验证你断言的地址）、以及 server 上手建的两把 key——读池用的 admin `any` 级 gateway key，与发起 agent 用的普通 launch gateway key（绝不用 admin key 发起启动）。池的 providers 与 routing groups 随即以卡的形式出现在两个面板；在没有 magpie client 的机器上点池卡，可选「安装 client 并追加池」（增量语义——机器上已有的池不受影响）或「本次直连启动」。详见 [provider-menu/RECIPE.md](provider-menu/RECIPE.md) 的 pool view 一节。
+一台机器的供应商菜单可以来自 magpie 网关而非 cc-switch。通过面板 `＋ gateway` 录入一次（cc-switch/magpie 源 TAB 行在表头之下、恒显——magpie 入口永不隐藏）：gateway id、endpoint（从 server 的 Gateway → Connect 页抄写——机器间的网络通路由你解决，VPN/隧道/局域网皆可，mod 只验证你断言的地址）、以及 server 上手建的两把 key——读网关用的 admin `any` 级 gateway key，与发起 agent 用的普通 launch gateway key（绝不用 admin key 发起启动）。网关的 providers 与 routing groups 随即以卡的形式出现在两个面板；在没有 magpie client 的机器上点网关卡，可选「安装 client 并追加网关」（增量语义——机器上已有的网关不受影响）或「本次直连启动」。详见 [provider-menu/RECIPE.md](provider-menu/RECIPE.md) 的 gateway view 一节。
 
 ## 制约
 

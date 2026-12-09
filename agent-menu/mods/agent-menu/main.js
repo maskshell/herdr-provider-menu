@@ -94,7 +94,7 @@ export default class AgentMenu extends View {
           const state = await provisionState(space?.machine ?? null, p.pool_prefix);
           if (state.action !== "none") {
             this.launchNote = state.action === "blocked" ? state.detail
-              : "this machine is not on pool " + p.pool_prefix + " yet — open the Providers panel and click the card to provision it (install or direct)";
+              : "this machine is not on gateway " + p.pool_prefix + " yet — open the Providers panel and click the card to provision it (install or direct)";
             cx.notify();
             return;
           }
@@ -186,7 +186,7 @@ export default class AgentMenu extends View {
           }, n, "cc-switch", true));
         }
         else rows.push(this.subRow("sub-" + i, p.name, cx => { this.launchProvider(p, cx); }, n,
-          p.kind === "pool-provider" || p.kind === "pool-group" ? "pool" : p.current ? "current" : ""));
+          p.kind === "pool-provider" || p.kind === "pool-group" ? "gateway" : p.current ? "current" : ""));
       });
     }
     return v_flex().id("sub").children(rows);
