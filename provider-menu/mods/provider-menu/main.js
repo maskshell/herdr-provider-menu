@@ -260,6 +260,7 @@ export default class ProviderMenu extends View {
     }
     // check runs init for real but exec would warn: read-only, still skip it.
     if (!checking()) {
+      this.autoRefreshing = true;
       this.refresh(cx);
       cx.spawn(async cx => {
         try {
@@ -301,6 +302,7 @@ export default class ProviderMenu extends View {
   refresh(cx) {
     cx.spawn(async cx => {
       const machine = spaces().find(s => s.active)?.machine ?? null;
+      this.refreshedMachine = machine ?? "";
       try {
         this.avail = await sourceDetect(machine);
         this.source = activeSource(machine, this.avail);
@@ -327,6 +329,8 @@ export default class ProviderMenu extends View {
         this.note = "";
       } catch (e) {
         this.note = String(e?.message ?? e);
+      } finally {
+        this.autoRefreshing = false;
       }
       cx.notify();
     });
@@ -336,6 +340,9 @@ export default class ProviderMenu extends View {
   /// (space.machine is the hc machine name; "" is this computer) — the
   /// cross-machine borrow pattern (REVIEW Pass 33) makes the source visible.
   srcLabel() {
+    // the magpie list is the gateway's own — reads exec on the panel host
+    // (security round F2), so no machine name belongs on the chip there
+    if (this.source === "magpie") return "gateway";
     const src = this.src[Object.keys(HARNESS)[0]];
     if (src === undefined) return "refresh";
     const name = src === "" ? "this machine" : src;
@@ -793,6 +800,8 @@ export default class ProviderMenu extends View {
       .on_click((_e, cx) => { if (!on) { this.pool = id; this.refresh(cx); } })
       .child(div().text_size(10).child(label));
     const s = this.poolStatusRow;
+    // the 280px row truncates; hover carries the whole line
+    const full = "gateway " + (s?.id ?? current) + " · " + (s?.endpoint ?? poolProfiles()[current]?.endpoint ?? "");
     // The install exit (this round): a remembered "direct" choice silences
     // the provision dialog forever — the chip re-opens the door by clearing
     // the choice, so the next card click asks install vs direct again.
@@ -807,8 +816,8 @@ export default class ProviderMenu extends View {
       .when(pools.length > 1, el => el.child(h_flex().gap(4).child(pools.map(id =>
         chip(id, poolProfiles()[id]?.name ?? id, id === current)))))
       .child(h_flex().gap(4).items_center().min_w(0)
-        .child(div().text_size(10.5).text_color(t.dim).truncate()
-          .child("gateway " + (s?.id ?? current) + " · " + (s?.endpoint ?? poolProfiles()[current]?.endpoint ?? "")))
+        .child(div().text_size(10.5).text_color(t.dim).truncate().tooltip(full)
+          .child(full))
         .when(s?.usageOn, el => el.child(div().text_size(10.5).text_color(t.dim).truncate()
           .child("· usage on the gateway's /me page")))
         .child(div().flex_1())
@@ -1737,6 +1746,18 @@ export default class ProviderMenu extends View {
   }
 
   render(cx) {
+    // the gateway view follows the space: its data is machine-independent
+    // (reads exec on the panel host), so a machine drift re-reads on its own
+    // — which is also what shows and clears the channel note. The cc-switch
+    // view keeps the manual refresh (Pass 33: the shown list stays from its
+    // source machine so carries and borrows stay possible).
+    if (!this.isToggle && !this.dialog && this.source === "magpie" && !this.autoRefreshing
+      && (spaces().find(s => s.active)?.machine ?? "") !== this.refreshedMachine) {
+      this.autoRefreshing = true;
+      cx.spawn(async cx2 => {
+        try { this.refresh(cx2); } finally { this.autoRefreshing = false; cx2.notify(); }
+      });
+    }
     if (this.isToggle) return this.toggleBar();
     if (this.dialog) return props()?.mode === "windows" ? this.windowsDialog()
       : props()?.mode === "borrow" ? this.borrowDialog()
@@ -1777,12 +1798,12 @@ export default class ProviderMenu extends View {
       .child(h_flex().id("header").px(6).py(4).gap(6).items_center()
         .child(div().font_semibold().child("Providers"))
         .child(div().flex_1())
-        .child(h_flex().id("refresh").h(20).px(7).gap(4).items_center().rounded(6)
+        .when(this.source !== "magpie", el => el.child(h_flex().id("refresh").h(20).px(7).gap(4).items_center().rounded(6)
           .border_1().border_color(t.input).bg(t.raised).cursor_pointer()
           .hover(s => s.bg(t.selected))
           .on_click((_e, cx) => this.refresh(cx))
           .child(div().text_size(11).child("↻"))
-          .child(div().text_size(10).text_color(t.dim).child(this.srcLabel())))
+          .child(div().text_size(10).text_color(t.dim).child(this.srcLabel()))))
         .when(closable, el => el.child(this.closeChip(t, target))))
       .child(this.sourceTabs())
       .child(this.argsRow())
