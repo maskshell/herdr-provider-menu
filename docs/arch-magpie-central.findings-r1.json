@@ -1,0 +1,55 @@
+{
+ "round": 1,
+ "verdict": "rewrite",
+ "findings": [
+  {
+   "severity": "blocker",
+   "kind": "consistency",
+   "area": "R1.dod_ref / research.json#staging",
+   "detail": "research.json carried only claims+sources; staging/cost_ledger existed only in the plan-model's embedded copy, so the dod_ref named a non-existent section and two hand-synced copies existed.",
+   "fix": "research.json is now the full four-key authoritative sub-object; the plan-model embeds it generated from that file (conflict_rule states the single-copy rule)."
+  },
+  {
+   "severity": "warning",
+   "kind": "gap",
+   "area": "Management-API minting semantics",
+   "fix": "Added the minting-constraints claim: admin local|any semantics (remote minting = network-usable bearer admin key), one-time secret return on add-key/rotate-key, no self-escalation (admin any key hand-created once)."
+  },
+  {
+   "severity": "warning",
+   "kind": "gap",
+   "area": "tailnet join leg",
+   "fix": "Added source ts-auth-keys (fetched) + three claims: key variants incl. tag-at-auth; auth-key expiry 1-90 days (no non-expiring), expired-key devices stay authorized until node-key expiry, tagged devices get node-key expiry disabled; headless join via tailscale up --auth-key."
+  },
+  {
+   "severity": "warning",
+   "kind": "provenance",
+   "area": "all-vendor-doc tagging",
+   "fix": "Retagged within the closed enum: first-party code -> official-spec, grep absence -> unknown (honest weak signal, warning fires), vendor blogs -> blog; finer classes would need an upstream schema/profile extension (out of scope)."
+  },
+  {
+   "severity": "warning",
+   "kind": "over-claim",
+   "area": "claim 33 NAS exclusions",
+   "fix": "Reworded to blog-grade attribution (Per vendor blog-grade sources ...) keeping both source_refs."
+  },
+  {
+   "severity": "note",
+   "kind": "gap",
+   "area": "NAS detection mechanism",
+   "fix": "Decision 5 scope now states the mechanism is a spike plus a human ruling; the mod exec channel reaches only herdr-managed machines."
+  },
+  {
+   "severity": "note",
+   "kind": "consistency",
+   "area": "cost_ledger unit",
+   "fix": "Ledger unit documented in conflict_rule: calls = model invocations, sources = fetched sources."
+  },
+  {
+   "severity": "note",
+   "kind": "provenance",
+   "area": "web re-fetch coverage",
+   "fix": "No artifact change; disclosed as the reviewer's read-only scope limit."
+  }
+ ]
+}

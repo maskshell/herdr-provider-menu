@@ -1,0 +1,20 @@
+{
+ "round": 3,
+ "verdict": "pass",
+ "findings": [
+  {
+   "severity": "note",
+   "kind": "consistency",
+   "area": "produce.py freeze/restore ordering",
+   "detail": "produce.py rewrites research.json on every freeze run with a lossy two-key dump ({claims, sources}) — the root cause of both the round-1 B1 defect and the round-2 duplication. The restore-after-freeze step must be recorded so the single-authoritative-copy invariant survives the next run.",
+   "fix": "Recorded in the plan-model's conflict_rule; pipeline note kept alongside the artifact."
+  },
+  {
+   "severity": "note",
+   "kind": "provenance",
+   "area": "web coverage",
+   "detail": "17 web sources could not be re-fetched in the reviewer's read-only context; internal coherence verified, all locally checkable content verified first-hand across three rounds.",
+   "fix": "No artifact change; re-fetch in a networked context if disputed."
+  }
+ ]
+}

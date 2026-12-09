@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// Rig curl stub (magpie round T2/T3): answers the Management API GETs and
+// the gateway /v1/models probes from a fixture table so the read taxonomy
+// and the P2/P4 launch duality are drivable without a live magpie. Covers
+// exactly the surface the mod uses: --header @file, -sS, --max-time
+// (ignored), -w "\n%{http_code}", -o /dev/null. Fixture: MAGPIE_RIG_FIXTURE
+// (a JSON file: adminKey, plainKeys[], models{pool[]}, routes{}).
+// MAGPIE_RIG_MODE shifts a case: "unreachable" (curl exit 7 — both legs
+// dead), "no-curl" (exit 127), "allowed-ips" (admin 403-b), "other-pool"
+// (loopback serves a different pool's namespace), "loopback-401" (listener
+// unknown to the launch key). Contract enforcement: the admin key must
+// arrive via --header @file — an argv that carries it exits 99.
+import fs from "node:fs";
+
+const argv = process.argv.slice(2);
+const fxFile = process.env.MAGPIE_RIG_FIXTURE;
+const mode = process.env.MAGPIE_RIG_MODE ?? "";
+const fx = fxFile ? JSON.parse(fs.readFileSync(fxFile, "utf8")) : { adminKey: "", plainKeys: [], models: { pool: [] }, routes: {} };
+
+if (mode === "unreachable") { console.error("curl: (7) Failed to connect"); process.exit(7); }
+if (mode === "no-curl") { console.error("sh: curl: not found"); process.exit(127); }
+
+let header = null, url = null;
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i] === "--header" && (argv[i + 1] ?? "").startsWith("@")) header = fs.readFileSync(argv[i + 1].slice(1), "utf8").trim();
+  else if (!argv[i].startsWith("-") && /^https?:\/\//.test(argv[i]) && !url) url = argv[i];
+}
+const key = (header ?? "").match(/^Authorization:\s*Bearer\s+(\S+)$/)?.[1] ?? null;
+if (fx.adminKey && argv.join(" ").includes(fx.adminKey)) {
+  console.error("rig curl stub: the admin key rode argv, not --header @file");
+  process.exit(99);
+}
+
+// The gateway's model list: a listener answers before auth (an unknown key
+// is 401, no key 401) — the ping reads any answer as "up". Loopback vs the
+// asserted endpoint is told apart by the URL, which is how the modes
+// simulate "a client of another pool" and "a stranger on the port".
+if ((url ?? "").includes("/v1/models")) {
+  const loop = (url ?? "").includes("127.0.0.1");
+  if (mode === "other-pool" && loop) { console.log(JSON.stringify({ data: [{ id: "zz/other/model" }] }) + "\n200"); process.exit(0); }
+  if (mode === "loopback-401" && loop) { console.log('{"error":"unauthorized"}\n401'); process.exit(0); }
+  if (!key) { console.log('{"error":"unauthorized"}\n401'); process.exit(0); }
+  console.log(JSON.stringify({ data: (fx.models?.pool ?? []).map(id => ({ id })) }) + "\n200");
+  process.exit(0);
+}
+
+const route = (url ?? "").split("/v1/magpie/admin/")[1] ?? "";
+// The key's own status (T5's status-row probe): the launch key reads it;
+// MAGPIE_RIG_MODE=quotas-off simulates the owner having quotas off.
+if ((url ?? "").includes("/v1/magpie/limit")) {
+  if (!key) { console.log('{"error":"unauthorized"}\n401'); process.exit(0); }
+  console.log((mode === "quotas-off" ? '{"quotas": false}' : '{"quotas": true}') + "\n200");
+  process.exit(0);
+}
+if (!key || (key !== fx.adminKey && !(fx.plainKeys ?? []).includes(key))) {
+  console.log('{"error":"unauthorized"}\n401');
+} else if ((fx.plainKeys ?? []).includes(key)) {
+  console.log('{"error":"gateway_key_not_admin"}\n403');
+} else if (mode === "allowed-ips") {
+  console.log('{"error":"refused","from":"192.0.2.9"}\n403');
+} else {
+  const body = fx.routes?.[route];
+  if (body === undefined) console.log('{"error":"not-found"}\n404');
+  else console.log(JSON.stringify(body) + "\n200");
+}

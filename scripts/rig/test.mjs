@@ -1173,6 +1173,377 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   ok("launchAudit: policy-aware per-provider audit, null on same machine");
 }
 
+// --- magpie round T1: source layer — three-state detect, active-source
+// fallback chain, unified card wrap (cc-switch branch zero drift) -----------
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+
+  // A has the seeded db, B has none, a dead machine is unknown; pool
+  // profiles live on the panel host, so magpie availability is identical
+  // for every machine — even an unreachable one.
+  herdr.setShared(prov.POOLS, {});
+  herdr.setShared(prov.SOURCE, {});
+  assert.deepEqual(await prov.sourceDetect("A"), { ccswitch: true, magpie: false }, "A: cc-switch db present");
+  assert.deepEqual(await prov.sourceDetect("B"), { ccswitch: false, magpie: false }, "B: no db");
+  assert.deepEqual(await prov.sourceDetect("no-such-machine"), { ccswitch: null, magpie: false }, "dead machine: ccswitch null, never a throw");
+  herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "http://nas:3425", adminKey: "mk-1", launchKey: "gk-1" } });
+  assert.deepEqual(await prov.sourceDetect("B"), { ccswitch: false, magpie: true }, "a recorded pool makes magpie available panel-wide");
+  assert.deepEqual(await prov.sourceDetect("no-such-machine"), { ccswitch: null, magpie: true }, "unreachable machine still sees the panel-side pools");
+  ok("sourceDetect: three states, panel-side pools, unknown never throws");
+
+  assert.equal(prov.activeSource("B", { ccswitch: false, magpie: false }), null, "nothing anywhere -> null");
+  assert.equal(prov.activeSource("A", { ccswitch: true, magpie: true }), "cc-switch", "both -> incumbent cc-switch (D9)");
+  assert.equal(prov.activeSource("B", { ccswitch: false, magpie: true }), "magpie", "pool only -> magpie");
+  herdr.setShared(prov.SOURCE, { B: "magpie" });
+  assert.equal(prov.activeSource("B", { ccswitch: false, magpie: true }), "magpie", "recorded choice respected");
+  assert.equal(prov.activeSource("B", { ccswitch: false, magpie: false }), null, "recorded magpie, profiles gone -> null (stale record, not an error)");
+  assert.equal(prov.activeSource("B", { ccswitch: true, magpie: false }), "cc-switch", "recorded magpie, no profiles but a db -> incumbent");
+  herdr.setShared(prov.SOURCE, { A: "magpie" });
+  assert.equal(prov.activeSource("A", { ccswitch: true, magpie: true }), "magpie", "recorded magpie over a db machine is honored");
+  ok("activeSource: recorded > incumbent > pool > null, stale falls back");
+
+  // unified cards: the cc-switch branch wraps readProviders VERBATIM
+  const raw = await prov.readProviders("A", "claude");
+  const wrapped = await prov.readCards("cc-switch", "A", "claude");
+  assert.equal(wrapped.length, raw.length, "one card per provider");
+  assert.deepEqual(wrapped.map(c => c.payload), raw, "payload IS the existing card (zero drift)");
+  assert(wrapped.every(c => c.kind === "vendor" && c.id === c.name && !("pool_prefix" in c)), "vendor shape: kind vendor, id = name, no pool prefix");
+  assert.deepEqual(wrapped[0].payload, raw[0], "order preserved (current first)");
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude"), /no pool profile/, "pool branch dispatches (T2): no profile recorded names it");
+  await assert.rejects(() => prov.readCards("both", "A"), /unknown provider source/, "an unknown source name throws");
+  ok("readCards: unified wrap verbatim, pool branch dispatches through the T2 reader");
+
+  herdr.setShared(prov.POOLS, {});
+  herdr.setShared(prov.SOURCE, {});
+}
+
+// --- magpie round T2: pool read backend — Management API client via the
+// curl stub, card casting, four-state read taxonomy -------------------------
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
+    adminKey: "mk-rig",
+    plainKeys: ["gk-share"],
+    routes: {
+      providers: [
+        { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"] },
+        { id: "relay", name: "My Relay", models: ["relay/gpt-5.5"] },
+      ],
+      "routing-groups": [
+        { id: "office", name: "Office", members: ["deepseek/deepseek-chat", "relay/gpt-5.5"] },
+      ],
+    },
+  }));
+  process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
+  delete process.env.MAGPIE_RIG_MODE;
+  const nas = key => ({ name: "NAS", endpoint: "pool.rig.invalid", adminKey: key, launchKey: "gk-1" });
+
+  assert.deepEqual(prov.poolBase("nas.example"), "http://nas.example:3425", "bare host: scheme and gateway port are the documented convenience");
+  assert.deepEqual(prov.poolBase("https://m.example.com"), "https://m.example.com:3425", "an https host still gets the gateway port");
+  assert.deepEqual(prov.poolBase("http://m:4000/"), "http://m:4000", "an asserted port wins, trailing slash trimmed");
+  assert.deepEqual(prov.poolBase("http://m/magpie"), "http://m/magpie", "a path means a reverse proxy: no port invented");
+  assert.equal(prov.poolBase("  "), null, "an empty endpoint is null");
+  ok("poolBase: the user-asserted endpoint + bare-host conveniences");
+
+  herdr.setShared(prov.POOLS, { nas: nas("mk-rig") });
+  const shmBefore = fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length;
+  const cards = await prov.readCards("magpie", "A", "claude", "nas");
+  assert.deepEqual(cards.map(c => c.id), ["nas/deepseek", "nas/relay", "nas/group/office"], "one card per provider then per group, pool-namespaced ids");
+  assert.deepEqual(cards.map(c => c.kind), ["pool-provider", "pool-provider", "pool-group"], "kinds follow each card's origin (D3)");
+  assert.deepEqual(cards.map(c => c.name), ["DeepSeek", "My Relay", "Office"], "display names ride the server's");
+  assert(cards.every(c => c.pool_prefix === "nas"), "pool_prefix names the pool namespace");
+  assert.deepEqual(cards[0].payload, { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"] }, "payload IS the server object, untouched");
+  ok("poolCards: providers + routing groups cast to the unified shape");
+
+  // unlike the launch path (whose terminal script the rig never runs), the
+  // Management-API exec consumes its handoff file itself: zero delta, and
+  // old launch-group leftovers must not count against this call
+  assert.equal(fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length, shmBefore, "the RAM handoff file died with the call (zero delta)");
+
+  herdr.setShared(prov.POOLS, { nas: nas("gk-share") });
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /admin “any” key/, "a sharing key reads as not-admin (403 gateway_key_not_admin)");
+  herdr.setShared(prov.POOLS, { nas: nas("mk-bad") });
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /does not accept this admin key/, "an unknown key reads as invalid (401)");
+  process.env.MAGPIE_RIG_MODE = "allowed-ips";
+  herdr.setShared(prov.POOLS, { nas: nas("mk-rig") });
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /Allowed addresses/, "an address refusal reads as allowed-ips (403-b)");
+  process.env.MAGPIE_RIG_MODE = "unreachable";
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /unreachable.*yours to arrange/, "a dead server reads as unreachable, boundary sentence intact");
+  process.env.MAGPIE_RIG_MODE = "no-curl";
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /sqlite3/, "a missing curl names the prerequisite (sqlite3 precedent)");
+  delete process.env.MAGPIE_RIG_MODE;
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "gone"), /no pool profile "gone"/, "an unknown pool id names itself");
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude"), /no pool profile/, "a missing pool id reads as no profile");
+  ok("poolCards: four-state taxonomy + no-curl + unknown profile, §7 copy verbatim");
+
+  herdr.setShared(prov.POOLS, {});
+  fs.rmSync(ROOT + "/mgmt-fixture.json", { force: true });
+}
+
+// --- magpie round T3: launch synthesis — P2/P4 duality, payload shapes,
+// model id pass-through (the curl stub plays loopback client AND pool server)
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
+    adminKey: "mk-rig",
+    plainKeys: ["gk-share"],
+    models: { pool: ["nas/deepseek/deepseek-chat", "nas/relay/gpt-5.5"] },
+    routes: { providers: [], "routing-groups": [] },
+  }));
+  process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
+  delete process.env.MAGPIE_RIG_MODE;
+  herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
+  const poolCard = { id: "nas/deepseek", name: "DeepSeek", kind: "pool-provider", payload: { id: "deepseek" }, pool_prefix: "nas" };
+  const settingsOf = async argv => { // read-then-rm: the rig never runs the launch (N6)
+    const m = String(argv[argv.length - 1]).match(/cat (\S+)/);
+    assert.ok(m, "the payload rides a RAM file: " + String(argv[argv.length - 1]).slice(0, 120));
+    const blob = JSON.parse(await herdr.readTextFile(m[1]));
+    fs.rmSync(m[1], { force: true });
+    return blob;
+  };
+
+  // P2 confirmed: the target runs a client of THIS pool -> loopback launch
+  const info1 = {};
+  const argv1 = await prov.launchPool({ ...poolCard, model: "nas/deepseek/deepseek-chat" }, [], "A", "claude", info1);
+  assert.equal(info1.pool.mode, "loopback", "a joined client of this pool -> loopback (D4)");
+  assert.equal(info1.pool.endpoint, "http://127.0.0.1:3425");
+  const blob1 = await settingsOf(argv1);
+  assert.equal(blob1.env.ANTHROPIC_BASE_URL, "http://127.0.0.1:3425", "claude env points at the loopback gateway");
+  assert.equal(blob1.env.ANTHROPIC_AUTH_TOKEN, "gk-1", "the LAUNCH key travels, never the admin key");
+  assert.equal(blob1.env.ANTHROPIC_MODEL, "nas/deepseek/deepseek-chat", "the model id passes through verbatim (pool namespace)");
+  assert(!JSON.stringify(argv1).includes("gk-1"), "the launch key stays inside the RAM blob, off the argv");
+  assert(!JSON.stringify(argv1).includes("mk-rig"), "the admin key never appears anywhere in the launch");
+  ok("launchPool claude: loopback leg, env shape, launch-key-only discipline, model pass-through");
+
+  // loopback answers but serves another pool -> direct, with the D4 note
+  process.env.MAGPIE_RIG_MODE = "other-pool";
+  const info2 = {};
+  const argv2 = await prov.launchPool(poolCard, [], "A", "claude", info2);
+  assert.equal(info2.pool.mode, "direct", "another pool on loopback -> direct");
+  assert.equal(info2.pool.endpoint, "http://pool.rig.invalid:3425");
+  assert(info2.pool.note.includes("serves pool zz, not nas"), "the fall-through names BOTH pool ids (D4)");
+  const blob2 = await settingsOf(argv2);
+  assert.equal(blob2.env.ANTHROPIC_BASE_URL, "http://pool.rig.invalid:3425", "the direct leg points at the asserted endpoint");
+
+  // a listener our launch key knows nothing of -> the same fall-through
+  process.env.MAGPIE_RIG_MODE = "loopback-401";
+  const info3 = {};
+  await prov.launchPool(poolCard, [], "A", "claude", info3);
+  assert.equal(info3.pool.mode, "direct", "a loopback that does not know our key falls to direct");
+  assert(info3.pool.note.includes("did not confirm"), "an unreadable loopback keeps the generic note");
+
+  // nothing anywhere -> P4 failure names address, machine, detail, boundary
+  process.env.MAGPIE_RIG_MODE = "unreachable";
+  await assert.rejects(() => prov.launchPool(poolCard, [], "A", "claude"),
+    /pool endpoint http:\/\/pool\.rig\.invalid:3425 is unreachable from A \(.+\) — network reachability is yours to arrange/,
+    "P4 failure names the address and the machine and keeps the boundary sentence");
+  delete process.env.MAGPIE_RIG_MODE;
+  ok("launchPool duality: other-pool and stranger-on-port fall to direct, dead endpoint throws D6");
+
+  // codex leg: the wiring table's provider entry as -c overrides, key as a
+  // MAGPIE_API_KEY reference, model pass-through, extras ride
+  const info4 = {};
+  const argv4 = await prov.launchPool({ ...poolCard, model: "nas/deepseek/deepseek-reasoner" }, ["--search"], "A", "codex", info4);
+  assert.equal(info4.pool.mode, "loopback");
+  const flat = argv4.join(" ");
+  const un = flat.split("'\\''").join("'"); // undo shellQuote's escape to read the words
+  assert(un.includes("model_provider='magpie'"), "the codex leg selects the magpie provider");
+  assert(un.includes("base_url='http://127.0.0.1:3425/v1'") && un.includes("model_catalog_url='http://127.0.0.1:3425/v1/codex/models'"), "the provider entry points at the gateway per the wiring table");
+  assert(un.includes("model='nas/deepseek/deepseek-reasoner'"), "the model id passes through verbatim");
+  assert(flat.includes("--search"), "extra argv rides");
+  assert(!flat.includes("gk-1"), "the key is a MAGPIE_API_KEY reference, never a value");
+  const m4 = flat.match(/cat (\S+)/);
+  assert.ok(m4, "the key rides the RAM file");
+  assert.equal(await herdr.readTextFile(m4[1]), "gk-1", "the handoff file holds exactly the launch key");
+  fs.rmSync(m4[1], { force: true });
+  ok("launchPool codex: provider-entry overrides, reference-only key, model pass-through");
+
+  herdr.setShared(prov.POOLS, {});
+  fs.rmSync(ROOT + "/mgmt-fixture.json", { force: true });
+}
+
+// --- magpie round T4: provision layer — probe chain P4→P1→P3→P2, terminal
+// commands with the RAM-handoff key, consent memory + master switch ---------
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
+    adminKey: "mk-rig",
+    plainKeys: ["gk-share"],
+    models: { pool: ["nas/deepseek/deepseek-chat"] },
+    routes: {
+      providers: [{ id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat"] }],
+      "routing-groups": [],
+    },
+  }));
+  process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
+  delete process.env.MAGPIE_RIG_MODE;
+  herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
+
+  // all green: reachable, client present (the rig PATH stub), connected
+  let st = await prov.provisionState("A", "nas");
+  assert.deepEqual(st, { reachable: true, client: true, connected: true, action: "none" }, "a connected machine: nothing to provision");
+
+  // no client CLI on the target: the stub file itself goes away (trimming
+  // PATH would hide the curl stub too — same dir), so `command -v magpie`
+  // misses exactly as on a bare machine
+  fs.rmSync(ROOT + "/bin/magpie");
+  st = await prov.provisionState("A", "nas");
+  fs.writeFileSync(ROOT + "/bin/magpie", "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  assert.equal(st.action, "install", "no magpie CLI -> install (P1)");
+  assert.equal(st.reachable, true, "P4 passed before the CLI check");
+
+  // client present, loopback serves another pool -> join (P3 miss)
+  process.env.MAGPIE_RIG_MODE = "other-pool";
+  st = await prov.provisionState("A", "nas");
+  delete process.env.MAGPIE_RIG_MODE;
+  assert.equal(st.action, "join", "client present but this pool not in its namespace -> join");
+
+  // endpoint dead from the target -> blocked, D6 copy
+  process.env.MAGPIE_RIG_MODE = "unreachable";
+  st = await prov.provisionState("A", "nas");
+  delete process.env.MAGPIE_RIG_MODE;
+  assert.equal(st.action, "blocked");
+  assert(st.detail.includes("unreachable from A") && st.detail.includes("yours to arrange"), "blocked names the boundary sentence");
+  ok("provisionState: the chain lands none/install/join/blocked");
+
+  // the provision terminal (join-only): key via the RAM handoff, additive
+  // spell, the value never on argv
+  const shmBefore = fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length;
+  const joinArgv = await prov.poolProvisionArgv("A", "nas", false);
+  const jflat = joinArgv.join(" ");
+  assert(jflat.includes('remote-magpie "$PMK"'), "the recorded line keeps the $PMK reference (the additive remote-magpie spell)");
+  assert(jflat.includes("http://pool.rig.invalid:3425") && jflat.includes("id='nas'"), "address and pool id ride as spelled args");
+  assert(jflat.includes("pools already on this machine stay"), "the additive wording is in the terminal itself");
+  assert(!jflat.includes("gk-1"), "the pool key never rides argv");
+  const jm = jflat.match(/cat (\S+)/);
+  assert.ok(jm, "the join reads the key late");
+  assert.equal(await herdr.readTextFile(jm[1]), "gk-1", "the handoff file holds exactly the key");
+  fs.rmSync(jm[1], { force: true });
+  assert.equal(fs.readdirSync("/dev/shm").filter(f => f.startsWith("herdr-pm.")).length, shmBefore, "join handoff swept");
+
+  // install+join compose in one terminal: installer first, join reads late
+  const both = (await prov.poolProvisionArgv("A", "nas", true)).join(" ");
+  assert(both.includes("usemagpie.ai/install.sh") && both.includes('remote-magpie "$PMK"'), "provision = install then join, one terminal");
+  const bm = both.match(/cat (\S+)/);
+  assert.ok(bm, "the combined script reads the key after the installer");
+  assert.equal(await herdr.readTextFile(bm[1]), "gk-1");
+  fs.rmSync(bm[1], { force: true });
+  ok("pool provision terminal: official install spell + additive join, key only in RAM");
+
+  // consent memory + master switch policy
+  herdr.setShared(prov.MAGPIE_OK, {});
+  herdr.setShared(prov.MAGPIE_AUTO, {});
+  assert.equal(prov.provisionChoice("B", "nas"), null, "no memory yet");
+  prov.rememberProvision("B", "nas", "direct");
+  assert.equal(prov.provisionChoice("B", "nas"), "direct", "remembered per target×pool");
+  assert.equal(prov.provisionChoice("A", "nas"), null, "another target unaffected");
+  assert.equal(prov.autoProvision("B"), true, "the master switch defaults on");
+  herdr.setShared(prov.MAGPIE_AUTO, { B: false });
+  assert.equal(prov.autoProvision("B"), false, "the switch goes off per machine");
+  prov.rememberProvision("B", "nas", null);
+  assert.equal(prov.provisionChoice("B", "nas"), null, "null clears the memory");
+  ok("provision memory: per target×pool, clearable; master switch defaults on");
+
+  // the panel rows seam: cc-switch verbatim, pool rows normalized
+  assert.deepEqual(await prov.panelRows("A", "claude"), await prov.readProviders("A", "claude"), "cc-switch rows verbatim through the seam");
+  const poolRows = await prov.panelRows("B", "claude");
+  assert.deepEqual(poolRows, [{ name: "DeepSeek", current: false, launchable: true, reason: "", kind: "pool-provider", pool_prefix: "nas", payload: { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat"] } }], "pool rows normalized to the render contract");
+  assert.deepEqual(await prov.panelRows("B", "codex"), poolRows, "the pool list is harness-independent (D3)");
+  ok("panelRows: cc-switch verbatim, pool rows normalized, harness-independent");
+
+  herdr.setShared(prov.POOLS, {});
+  herdr.setShared(prov.MAGPIE_OK, {});
+  herdr.setShared(prov.MAGPIE_AUTO, {});
+  fs.rmSync(ROOT + "/mgmt-fixture.json", { force: true });
+}
+
+// --- magpie round T5: panel view — panelSource, poolStatus (usage gate),
+// the pool picker's default --------------------------------------------
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
+    adminKey: "mk-rig",
+    plainKeys: ["gk-share"],
+    models: { pool: ["nas/deepseek/deepseek-chat"] },
+    routes: { providers: [{ id: "deepseek", name: "DeepSeek" }], "routing-groups": [] },
+  }));
+  process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
+  delete process.env.MAGPIE_RIG_MODE;
+  herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
+  herdr.setShared(prov.SOURCE, {});
+
+  assert.equal(await prov.panelSource("A"), "cc-switch", "a db machine shows the incumbent");
+  assert.equal(await prov.panelSource("B"), "magpie", "a pool-only machine shows the pool view");
+  herdr.setShared(prov.SOURCE, { A: "magpie" });
+  assert.equal(await prov.panelSource("A"), "magpie", "the recorded choice drives the view (D9)");
+  herdr.setShared(prov.SOURCE, {});
+  herdr.setShared(prov.POOLS, {});
+  assert.equal(await prov.panelSource("no-such-machine"), null, "an unreachable machine with nothing recorded: no view");
+  herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
+  assert.equal(await prov.panelSource("no-such-machine"), "magpie", "pools are panel-side: an unreachable machine still gets the pool view");
+  ok("panelSource: the picker's source of truth, recorded choice honored");
+
+  const st = await prov.poolStatus("A", "nas");
+  assert.equal(st.usageOn, true, "quotas permitted -> the usage entry shows");
+  assert.equal(st.endpoint, "http://pool.rig.invalid:3425");
+  assert.equal(st.name, "NAS");
+  process.env.MAGPIE_RIG_MODE = "quotas-off";
+  assert.equal((await prov.poolStatus("A", "nas")).usageOn, false, "quotas off -> the usage entry hides (§7)");
+  process.env.MAGPIE_RIG_MODE = "unreachable";
+  const dead = await prov.poolStatus("A", "nas");
+  delete process.env.MAGPIE_RIG_MODE;
+  assert.equal(dead.usageOn, false, "an unreachable server hides the usage entry");
+  assert.equal(dead.endpoint, "http://pool.rig.invalid:3425", "the row's pool facts survive the dead server");
+  await assert.rejects(() => prov.poolStatus("A", "gone"), /no pool profile/, "an unknown pool names itself");
+  ok("poolStatus: usage gate per /v1/magpie/limit, degraded rows stay honest");
+
+  // the picker's default: first recorded pool wins when none chosen
+  herdr.setShared(prov.POOLS, {
+    zeta: { name: "Zeta", endpoint: "zeta.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" },
+    nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" },
+  });
+  const rows = await prov.panelRows("B", "claude");
+  assert.equal(rows[0].pool_prefix, "zeta", "no picker choice -> the first recorded pool");
+  herdr.setShared(prov.POOLS, {});
+
+  herdr.setShared(prov.MAGPIE_OK, {});
+  fs.rmSync(ROOT + "/mgmt-fixture.json", { force: true });
+}
+
+// --- magpie round T6: cross-source carry classes (D7) -----------------------
+{
+  const prov = await import("./providers.js");
+  assert.equal(prov.crossSourceClass({ settings: { env: { ANTHROPIC_BASE_URL: "https://api.example.com", ANTHROPIC_AUTH_TOKEN: "sk" } } }, "claude"), "vendor", "a global endpoint carries");
+  assert.equal(prov.crossSourceClass({ settings: { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8731/v1", ANTHROPIC_AUTH_TOKEN: "sk" } } }, "claude"), "manager", "a loopback endpoint is manager-bound");
+  assert.equal(prov.crossSourceClass({ settings: { env: { ANTHROPIC_BASE_URL: "http://localhost:3425" } } }, "claude"), "manager", "localhost names the manager too");
+  assert.equal(prov.crossSourceClass({ settings: { env: { ANTHROPIC_BASE_URL: "http://[::1]:3425/v1" } } }, "claude"), "manager", "an IPv6 loopback too");
+  assert.equal(prov.crossSourceClass({ settings: { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1.example.com/v1" } } }, "claude"), "vendor", "a dotted name starting 127. is NOT loopback");
+  assert.equal(prov.crossSourceClass({ name: "x", kind: "pool-provider", payload: {} }, "claude"), "pool", "pool cards never carry — re-synthesized at the target (D7)");
+  assert.equal(prov.crossSourceClass({ launchable: true, table: { base_url: '"https://relay.example/v1"' } }, "codex"), "vendor", "codex TOML-quoted global base_url carries");
+  assert.equal(prov.crossSourceClass({ launchable: true, table: { base_url: '"http://127.0.0.1:8731/v1"' } }, "codex"), "manager", "codex loopback base_url refuses");
+  assert.equal(prov.crossSourceClass({ launchable: false, reason: "router" }, "codex"), "manager", "router cards are manager-bound");
+  assert.equal(prov.crossSourceClass({ launchable: false, reason: "official" }, "codex"), "manager", "official cards never carry");
+  ok("crossSourceClass: vendor/manager/pool per D7, dotted-name trap pinned");
+}
+
+// --- magpie round T7: the Connect-pool form validator -----------------------
+{
+  const prov = await import("./providers.js");
+  assert.equal(prov.validPoolProfile({ id: "office", name: "Office", endpoint: "http://nas:3425", adminKey: "mk", launchKey: "gk" }), null, "a full profile validates");
+  assert.match(String(prov.validPoolProfile({ id: "Office", endpoint: "x", adminKey: "m", launchKey: "g" })), /slug/, "an uppercase id refuses (it prefixes model ids)");
+  assert.match(String(prov.validPoolProfile({ id: "", endpoint: "x", adminKey: "m", launchKey: "g" })), /slug/, "an empty id refuses");
+  assert.match(String(prov.validPoolProfile({ id: "office", endpoint: "", adminKey: "m", launchKey: "g" })), /endpoint is required/, "a missing endpoint refuses");
+  assert.match(String(prov.validPoolProfile({ id: "office", endpoint: "x", adminKey: "", launchKey: "g" })), /admin key is required/, "a missing admin key refuses");
+  assert.match(String(prov.validPoolProfile({ id: "office", endpoint: "x", adminKey: "m", launchKey: "" })), /launch key is required/, "a missing launch key refuses");
+  assert.match(String(prov.validPoolProfile(null)), /fill in/, "null is just empty form");
+  ok("validPoolProfile: slug id, endpoint, both keys, D2/D4 copy in the refusals");
+}
+
 // --- installer (sheet-compat T2): p1-install.sh against both factory shapes ---
 {
   const { spawnSync } = await import("node:child_process");

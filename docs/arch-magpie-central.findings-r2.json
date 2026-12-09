@@ -1,0 +1,20 @@
+{
+ "round": 2,
+ "verdict": "rewrite",
+ "findings": [
+  {
+   "severity": "blocker",
+   "kind": "consistency",
+   "area": "research.sources + cost_ledger.used.sources",
+   "detail": "The four codebase sources were listed twice (25 entries for 21 unique sources); source_id uniqueness — the join key for every claim's source_refs — broke, and used.sources=25 counted duplicates against the just-documented unit.",
+   "fix": "Deduplicated to 21; ledger corrected; root cause identified: produce.py's freeze run rewrites research.json with a lossy two-key dump, so the authoritative four-key copy must be restored after every freeze run."
+  },
+  {
+   "severity": "note",
+   "kind": "provenance",
+   "area": "web coverage",
+   "detail": "17 web sources unverified against pages in the reviewer's read-only context; internal coherence holds.",
+   "fix": "Disclosed; re-fetch in a networked context if disputed."
+  }
+ ]
+}

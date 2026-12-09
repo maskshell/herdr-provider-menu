@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, run, shared, setShared, window, checking, props, openOverlay, closeOverlay, knownAgents, layout, agents, panes, hc, exec } from "herdr";
-import { readProviders, launchArgv, handoffAvailable, machinePlatform, EXTRA, RC, SRC, MCP, MCPONLY, HOOKS, HARNESS, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
+import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, provisionState, provisionChoice, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
 
 /// A degraded synthesis still launches — this names WHY, so the panel note
 /// reads as information, not as a failure (Pi review: probe-miss and
@@ -95,6 +95,7 @@ export default class ProviderMenu extends View {
       this.bApp = p.app;
       this.bSrc = typeof p.src === "string" ? p.src : "";
       this.bDst = typeof p.dst === "string" ? p.dst : "";
+      this.bCross = p.cross === true;
       this.handle = cx.focus_handle();
       this.handle.focus();
       // The carry-audit line (ADR 14 D8) on this overlay's own context.
@@ -109,6 +110,34 @@ export default class ProviderMenu extends View {
     if (props()?.mode === "windows") {
       this.dialog = true;
       this.wName = typeof (props() ?? {}).machine === "string" ? props().machine : "";
+      this.handle = cx.focus_handle();
+      this.handle.focus();
+      return;
+    }
+    if (props()?.mode === "connect") {
+      this.dialog = true;
+      this.cInput = {
+        id: InputState.new({ value: "" }),
+        name: InputState.new({ value: "" }),
+        endpoint: InputState.new({ value: "" }),
+        adminKey: InputState.new({ value: "" }),
+        launchKey: InputState.new({ value: "" }),
+      };
+      this.cNote = "";
+      this.handle = cx.focus_handle();
+      this.handle.focus();
+      this.cInput.id.focus();
+      cx.timer.after(600, () => this.cInput.id.focus());
+      return;
+    }
+    if (props()?.mode === "provision") {
+      const p = props() ?? {};
+      this.dialog = true;
+      this.pvProvider = p.provider;
+      this.pvApp = p.app;
+      this.pvMachine = typeof p.machine === "string" ? p.machine : "";
+      this.pvAction = p.action === "join" ? "join" : "install";
+      this.pvNote = "";
       this.handle = cx.focus_handle();
       this.handle.focus();
       return;
@@ -256,14 +285,18 @@ export default class ProviderMenu extends View {
     cx.spawn(async cx => {
       const machine = spaces().find(s => s.active)?.machine ?? null;
       try {
+        this.avail = await sourceDetect(machine);
+        this.source = activeSource(machine, this.avail);
         const reads = await Promise.all(Object.keys(HARNESS).map(async app => {
-          const rows = await readProviders(machine, app);
+          const rows = await panelRows(machine, app, this.pool);
           setShared(cacheKey(app), rows);
           return [app, rows];
         }));
         this.sections = Object.fromEntries(reads);
         this.src = Object.fromEntries(Object.keys(HARNESS).map(app => [app, machine ?? ""]));
         setShared(SRC, this.src);
+        const pool = this.pool ?? Object.keys(poolProfiles())[0] ?? null;
+        this.poolStatusRow = this.source === "magpie" && pool ? await poolStatus(machine, pool) : null;
         this.note = "";
       } catch (e) {
         this.note = String(e?.message ?? e);
@@ -296,8 +329,22 @@ export default class ProviderMenu extends View {
       this.launchNote = "Copy: a transfer is running — cancel it or let it finish first.";
       cx.notify(); return;
     }
+    // Pool cards (magpie round): their own path — the provision gate, no
+    // move flow (a pool card stages nothing), no borrow (the launch key
+    // comes from the panel's own profile, not another machine's database).
+    if (p.kind === "pool-provider" || p.kind === "pool-group") {
+      this.launchPoolCard(p, cx, app);
+      return;
+    }
     if (this.move?.armed && this.move?.target?.gate?.ok) {
       const dst = spaces().find(s => s.active)?.machine ?? "";
+      // The staged card is a cc-switch identity; a pool card is a different
+      // one that only shares a name. Refuse before the move flow reads the
+      // (absent) settings (D7's staged guard).
+      if (p.kind === "pool-provider" || p.kind === "pool-group") {
+        this.launchNote = "Copy: the staged session belongs to a cc-switch card — this pool card is a different identity. Cancel the copy or switch the view back first.";
+        cx.notify(); return;
+      }
       if (app !== this.move.app) {
         this.launchNote = "Copy: the staged session is " + HARNESS[this.move.app].title + " — pick a " + HARNESS[this.move.app].title + " provider.";
         cx.notify(); return;
@@ -347,7 +394,18 @@ export default class ProviderMenu extends View {
       }
       if (src !== null && src !== dst && !((shared(BORROW) ?? {})[src + ">" + dst])
         && !(await handoffAvailable(dst === "" ? null : dst))) {
-        openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 310, props: { mode: "borrow", provider: p, app, src, dst } });
+        // Cross-source carry (D7): onto a machine whose manager is the pool,
+        // a manager-anchored payload refuses (it would hit the wrong
+        // gateway); a vendor payload goes through with the advisory line.
+        let cross = false;
+        try { cross = await panelSource(dst === "" ? null : dst) === "magpie"; } catch { cross = false; }
+        if (cross && crossSourceClass(p, app) === "manager") {
+          this.launchNote = "this card points at a manager on " + (src === "" ? "this machine" : src)
+            + " (a local gateway or the cc-switch router) — carried to a pool machine it would hit the wrong endpoint. Launch it from that machine's own view instead.";
+          cx.notify();
+          return;
+        }
+        openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 330, props: { mode: "borrow", provider: p, app, src, dst, cross } });
         cx.notify();
         return;
       }
@@ -364,12 +422,74 @@ export default class ProviderMenu extends View {
         // src = the machine the shown cards came from: the MCP set (when the
         // per-machine switch carries it) must come from the same database.
         const src = this.src[app] ?? space?.machine ?? "";
+        const dst = space?.machine ?? "";
+        // Cross-source carry on the handoff path too (D7): no dialog shows
+        // here, so the refusal and the advisory land in the panel's lines.
+        let crossNote = "";
+        if (src !== null && src !== dst) {
+          let cross = false;
+          try { cross = await panelSource(dst === "" ? null : dst) === "magpie"; } catch { cross = false; }
+          if (cross) {
+            const klass = crossSourceClass(p, app);
+            if (klass === "manager") {
+              this.launchNote = "this card points at a manager on " + (src === "" ? "this machine" : src)
+                + " (a local gateway or the cc-switch router) — carried to a pool machine it would hit the wrong endpoint. Launch it from that machine's own view instead.";
+              cx.notify();
+              return;
+            }
+            if (klass === "vendor")
+              crossNote = "the carried vendor identity pins this session on " + (dst === "" ? "this machine" : dst)
+                + " — the machine's pool routing and usage do not apply";
+          }
+        }
         const info = {};
         const argv = await launchArgv(p, [], space?.machine ?? null, app, src, info);
         run("tab.new", { name: HARNESS[app].title + " (" + p.name + ")", space: space?.id, argv });
-        const notes = [info.degraded ? degradedNote(p, info.degraded) : "", auditNote(info.audit, space?.machine ?? "")].filter(Boolean).join(" — ");
+        const notes = [info.degraded ? degradedNote(p, info.degraded) : "", auditNote(info.audit, space?.machine ?? ""), crossNote].filter(Boolean).join(" — ");
         if (notes)
           this.notice = notes;
+      } catch (e) {
+        this.launchNote = String(e?.message ?? e);
+      }
+      cx.notify();
+    });
+  }
+
+  /// A pool card's click (D4/D5): a connected machine launches at once; a
+  /// machine missing the client (or serving another pool) gets the
+  /// provision dialog — unless the master switch AND the memory both
+  /// settled this pair. A dead pool endpoint blocks with the copy, never a
+  /// silent click.
+  launchPoolCard(p, cx, app) {
+    this.launchNote = "";
+    const dst = spaces().find(s => s.active)?.machine ?? "";
+    cx.spawn(async cx => {
+      try {
+        const state = await provisionState(dst === "" ? null : dst, p.pool_prefix);
+        if (state.action === "none") return this.doPoolLaunch(p, cx, app);
+        if (state.action === "blocked") { this.launchNote = state.detail; cx.notify(); return; }
+        if (autoProvision(dst) && provisionChoice(dst, p.pool_prefix) === "direct")
+          return this.doPoolLaunch(p, cx, app);
+        openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 330,
+          props: { mode: "provision", provider: p, app, machine: dst, action: state.action } });
+      } catch (e) {
+        this.launchNote = String(e?.message ?? e);
+      }
+      cx.notify();
+    });
+  }
+
+  doPoolLaunch(p, cx, app) {
+    this.launchNote = "";
+    cx.spawn(async cx => {
+      const space = spaces().find(s => s.active);
+      try {
+        const info = {};
+        const argv = await launchPool(p, [], space?.machine ?? null, app, info);
+        run("tab.new", { name: HARNESS[app].title + " (" + p.name + ")", space: space?.id, argv });
+        const w = info.pool ?? {};
+        this.notice = w.mode === "loopback" ? p.name + ": launched on this machine's own magpie gateway"
+          : p.name + ": launched direct against " + (w.endpoint ?? "the pool") + (w.note ? " — " + w.note : "");
       } catch (e) {
         this.launchNote = String(e?.message ?? e);
       }
@@ -576,6 +696,59 @@ export default class ProviderMenu extends View {
         .child(div().w(11).h(11).rounded(5)
           .when(on, el => el.bg(t.surface))
           .when(!on, el => el.bg(t.dim))));
+  }
+
+  /// The source picker (D9, magpie round T5): on a machine with BOTH
+  /// managers, one row of two chips — the incumbent cc-switch view and the
+  /// pool view. The choice is remembered per machine (SOURCE) and defaults
+  /// to cc-switch; each chip's click records it and re-reads the list.
+  sourceRow() {
+    const t = theme();
+    const machine = spaces().find(s => s.active)?.machine ?? "";
+    const pick = (choice, cx) => {
+      const all = shared(SOURCE) ?? {};
+      all[machine] = choice;
+      setShared(SOURCE, all);
+      this.pool = null;
+      this.refresh(cx);
+    };
+    const chip = (id, label, on, act) => h_flex().id(id).h(22).px(8).items_center().rounded(6)
+      .border_1().border_color(on ? t.solid : t.input)
+      .when(on, el => el.bg(t.solid).text_color(t.solid_foreground))
+      .cursor_pointer().hover(s => s.bg(on ? t.solid : t.raised))
+      .on_click((_e, cx) => act(cx))
+      .child(div().text_size(10.5).child(label));
+    return h_flex().id("source-row").h(26).px(6).gap(6).items_center()
+      .child(div().text_size(10.5).text_color(t.dim).child("view"))
+      .child(div().flex_1())
+      .child(chip("src-ccswitch", "cc-switch", this.source !== "magpie", cx => pick("cc-switch", cx)))
+      .child(chip("src-pool", "pool", this.source === "magpie", cx => pick("magpie", cx)));
+  }
+
+  /// The pool area (T5): one chip per recorded pool (the picker, when there
+  /// are several) and the status line — pool id · asserted endpoint · the
+  /// usage entry, which hides itself when the launch key may not see usage
+  /// or the server is unreadable (the §7 graceful degradation).
+  poolRow() {
+    const t = theme();
+    const pools = Object.keys(poolProfiles());
+    if (!pools.length) return div();
+    const current = pools.includes(this.pool) ? this.pool : pools[0];
+    const chip = (id, label, on) => h_flex().id("pool-" + id).h(20).px(7).items_center().rounded(6)
+      .border_1().border_color(on ? t.solid : t.input)
+      .when(on, el => el.bg(t.solid).text_color(t.solid_foreground))
+      .cursor_pointer().hover(s => s.bg(on ? t.solid : t.raised))
+      .on_click((_e, cx) => { if (!on) { this.pool = id; this.refresh(cx); } })
+      .child(div().text_size(10).child(label));
+    const s = this.poolStatusRow;
+    return v_flex().id("pool-row").px(6).py(2).gap(2)
+      .when(pools.length > 1, el => el.child(h_flex().gap(4).child(pools.map(id =>
+        chip(id, poolProfiles()[id]?.name ?? id, id === current)))))
+      .child(h_flex().gap(4).items_center()
+        .child(div().text_size(10.5).text_color(t.dim)
+          .child("pool " + (s?.id ?? current) + " · " + (s?.endpoint ?? poolProfiles()[current]?.endpoint ?? "")))
+        .when(s?.usageOn, el => el.child(div().text_size(10.5).text_color(t.dim)
+          .child("· usage on the pool's /me page"))));
   }
 
   /// The "?" help for the carry row: what carries, what stays, what "only
@@ -1201,6 +1374,8 @@ export default class ProviderMenu extends View {
         .child("The credential (and any carried MCP definitions) travels in the launch command. Herdr's core on " + name(this.bDst) + " records that command in its state file terminals.json. The record stays after the terminal closes; nothing cleans it automatically. Live sessions also show the command in /proc."))
       .child(div().pt(8).text_size(11.5).text_color(t.dim)
         .child("To keep a credential off a machine, launch from that machine's own database instead."))
+      .when(this.bCross, el => el.child(div().pt(8).text_size(12.3).text_color(t.foreground)
+        .child("That machine's sessions run on a magpie pool. The carried vendor identity pins this session to it — the machine's pool routing and usage do not apply to this launch.")))
       .when(this.bAudit?.loading, el => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child("Reading the carry audit…")))
       .when(this.bAudit?.note, el => el.child(div().pt(6).text_size(11.5).text_color(t.foreground).child(this.bAudit.note)))
       .when(this.bAudit?.error, el => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child(this.bAudit.error)))
@@ -1209,6 +1384,122 @@ export default class ProviderMenu extends View {
         .child(btn("bd-cancel", "Cancel", false, cx => closeOverlay(p.overlay)))
         .child(btn("bd-always", "Always for this pair", false, always))
         .child(btn("bd-proceed", "Proceed", true, go)));
+  }
+
+  /// The provision dialog (D4/D5): the dual consent for bringing a machine
+  /// onto the pool — install-and-add (recommended, additive) or direct once.
+  /// The wording never implies exclusivity: pools already on the machine
+  /// stay. The choice is remembered per target×pool.
+  provisionDialog() {
+    const t = theme();
+    const p = props() ?? {};
+    const poolId = this.pvProvider?.pool_prefix ?? "";
+    const profile = poolProfiles()[poolId] ?? {};
+    const provision = cx => {
+      this.pvNote = "";
+      cx.spawn(async cx => {
+        try {
+          const argv = await poolProvisionArgv(this.pvMachine === "" ? null : this.pvMachine, poolId, this.pvAction === "install");
+          rememberProvision(this.pvMachine, poolId, "provision");
+          closeOverlay(p.overlay);
+          run("tab.new", { name: "magpie — " + poolId, space: spaces().find(s => s.active)?.id, argv });
+          // No panel notice here: this closure runs on the closing overlay
+          // (the borrow dialog's W3 lesson) — the terminal itself says what
+          // happened and the next card click launches.
+        } catch (e) {
+          this.pvNote = String(e?.message ?? e);
+          cx.notify();
+        }
+      });
+    };
+    const direct = cx => {
+      this.pvNote = "";
+      cx.spawn(async cx => {
+        try {
+          rememberProvision(this.pvMachine, poolId, "direct");
+          closeOverlay(p.overlay);
+          const space = spaces().find(s => s.active);
+          const info = {};
+          const argv = await launchPool(this.pvProvider, [], space?.machine ?? null, this.pvApp, info);
+          run("tab.new", { name: HARNESS[this.pvApp].title + " (" + this.pvProvider.name + ")", space: space?.id, argv });
+        } catch (e) {
+          this.pvNote = String(e?.message ?? e);
+          cx.notify();
+        }
+      });
+    };
+    const btn = (id, label, solid, act) => h_flex().id(id).h(30).px(12).items_center().rounded(8)
+      .border_1().border_color(solid ? t.solid : t.input)
+      .when(solid, el => el.bg(t.solid).text_color(t.solid_foreground))
+      .cursor_pointer().hover(s => s.bg(solid ? t.solid : t.raised))
+      .on_click((_e, cx) => act(cx)).child(label);
+    return v_flex().id("provision-dialog").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
+      .w_full().min_h(0).p(18).gap(2).bg(t.popover).text_color(t.foreground)
+      .child(h_flex().items_center()
+        .child(div().flex_1().text_size(15).font_semibold().child(this.pvAction === "install" ? "No magpie client on this machine" : "This machine's client serves another pool"))
+        .child(this.escChip(p)))
+      .child(div().pt(8).text_size(12.3)
+        .child((this.pvProvider?.name ?? "This pool") + " is pool " + poolId + " at " + (profile.endpoint ?? "(no endpoint)") + "."))
+      .child(div().pt(8).text_size(12.3)
+        .child(this.pvAction === "install"
+          ? "Install the magpie client with its official installer, then add this pool to it. Additive by design: pools already on a machine stay, this one just joins them. Recommended — the launch then runs on a local gateway: usage visible, failover configured."
+          : "Adding this pool is additive — nothing on the machine changes except that this pool joins the client's others. Recommended — the launch then runs on a local gateway: usage visible, failover configured."))
+      .child(div().pt(8).text_size(12.3)
+        .child("Or launch direct: the session talks to the pool server over the network, nothing installs. The launch key travels in RAM and never lands on disk."))
+      .when(this.pvNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.pvNote)))
+      .child(h_flex().pt(16).gap(8).justify_end()
+        .child(btn("pv-cancel", "Cancel", false, cx => closeOverlay(p.overlay)))
+        .child(btn("pv-direct", "Direct-launch this once", false, direct))
+        .child(btn("pv-provision", this.pvAction === "install" ? "Install & add pool" : "Add pool", true, provision)));
+  }
+
+  /// The Connect-pool dialog (T7, closing the gap D2 assumed): record a pool
+  /// profile — id, display name, the user-asserted endpoint, and the two
+  /// keys (admin “any” for reading, launch gateway key for launching), each
+  /// pasted once. Writes POOLS on the panel host; the pool view picks it up
+  /// at the next refresh.
+  connectDialog() {
+    const t = theme();
+    const p = props() ?? {};
+    const field = (key, label, hint, secret) => v_flex().pt(8).gap(2)
+      .child(div().text_size(11).text_color(t.dim).child(label))
+      .child(Input.new(this.cInput[key]).h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.3))
+      .when(hint, el => el.child(div().text_size(10.5).text_color(t.dim).child(hint)));
+    const save = cx => {
+      const profile = {
+        id: this.cInput.id.value().trim(),
+        name: this.cInput.name.value().trim(),
+        endpoint: this.cInput.endpoint.value().trim(),
+        adminKey: this.cInput.adminKey.value().trim(),
+        launchKey: this.cInput.launchKey.value().trim(),
+      };
+      const bad = validPoolProfile(profile);
+      if (bad) { this.cNote = bad; cx.notify(); return; }
+      const all = shared(POOLS) ?? {};
+      all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey };
+      setShared(POOLS, all);
+      closeOverlay(p.overlay);
+    };
+    return v_flex().id("connect-pool-dialog").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
+      .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
+      .child(h_flex().items_center()
+        .child(div().flex_1().text_size(15).font_semibold().child("Connect a magpie pool"))
+        .child(this.escChip(p)))
+      .child(div().pt(4).text_size(11.5).text_color(t.dim)
+        .child("Recorded on this machine only. The pool id prefixes every model id; the endpoint is yours to assert — copy it from the server's Gateway → Connect page (a bare host gets the gateway's :3425)."))
+      .child(field("id", "pool id", "a short slug — lowercase letters, digits, dashes (e.g. office)"))
+      .child(field("name", "display name (optional)", ""))
+      .child(field("endpoint", "endpoint", ""))
+      .child(field("adminKey", "admin key", "admin “any” gateway key, made once on the server — reads the pool only"))
+      .child(field("launchKey", "launch key", "a regular enabled gateway key — launches use this, never the admin key"))
+      .when(this.cNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.cNote)))
+      .child(h_flex().pt(12).gap(8).justify_end()
+        .child(h_flex().id("pc-cancel").h(30).px(12).items_center().rounded(8).border_1().border_color(t.input).bg(t.raised).cursor_pointer()
+          .on_click(() => closeOverlay(p.overlay)).child("Cancel"))
+        .child(h_flex().id("pc-save").h(30).px(12).items_center().rounded(8).border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground).cursor_pointer()
+          .on_click((_e, cx) => save(cx)).child("Save")));
   }
 
   /// The T3 gate dialog: this space's machine runs Windows; provider launches
@@ -1286,6 +1577,8 @@ export default class ProviderMenu extends View {
     if (this.isToggle) return this.toggleBar();
     if (this.dialog) return props()?.mode === "windows" ? this.windowsDialog()
       : props()?.mode === "borrow" ? this.borrowDialog()
+      : props()?.mode === "provision" ? this.provisionDialog()
+      : props()?.mode === "connect" ? this.connectDialog()
       : props()?.mode === "mcp" ? this.mcpDialog()
       : props()?.mode === "move" ? this.moveDialog()
       : props()?.mode === "moved" ? this.movedDialog()
@@ -1310,7 +1603,11 @@ export default class ProviderMenu extends View {
     return v_flex().id("provider-menu").size_full().bg(t.surface).p(6).gap(2).text_size(12.5)
       .child(h_flex().id("header").px(6).py(4).gap(6).items_center()
         .child(div().font_semibold().child("Providers"))
-        .child(div().text_size(11).text_color(t.dim).child("cc-switch"))
+        .child(div().text_size(11).text_color(t.dim).child(this.source === "magpie" ? "pool" : "cc-switch"))
+        .child(h_flex().id("connect-pool").h(18).px(6).items_center().rounded(5).border_1().border_color(t.input)
+          .cursor_pointer().hover(s => s.bg(t.raised))
+          .on_click((_e, cx) => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 470, props: { mode: "connect" } }))
+          .child(div().text_size(10).text_color(t.dim).child("connect pool")))
         .child(div().flex_1())
         .child(h_flex().id("refresh").h(20).px(7).gap(4).items_center().rounded(6)
           .border_1().border_color(t.input).bg(t.raised).cursor_pointer()
@@ -1319,10 +1616,12 @@ export default class ProviderMenu extends View {
           .child(div().text_size(11).child("↻"))
           .child(div().text_size(10).text_color(t.dim).child(this.srcLabel())))
         .when(closable, el => el.child(this.closeChip(t, target))))
+      .when(this.avail?.ccswitch && this.avail?.magpie, el => el.child(this.sourceRow()))
       .child(this.argsRow())
       .child(this.rcRow())
-      .child(this.mcpRow())
-      .child(this.hooksRow())
+      .when(this.source !== "magpie", el => el.child(this.mcpRow()))
+      .when(this.source !== "magpie", el => el.child(this.hooksRow()))
+      .when(this.source === "magpie", el => el.child(this.poolRow()))
       .child(this.foldRow())
       .when(!unix, el => el.child(div().flex_1().px(6).py(8).text_color(t.dim)
         .child("Windows lands in Phase 2 (test T3).")))

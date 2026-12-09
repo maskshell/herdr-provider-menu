@@ -1,0 +1,72 @@
+{
+ "round": 1,
+ "verdict": "pass",
+ "findings": [
+  {
+   "severity": "warning",
+   "kind": "consistency",
+   "area": "D7 refused-class vs D4",
+   "fix": "池卡永不逐字搬运（D4 现场重合成），拒绝类=cc-switch 管理器锚定载荷——已写明"
+  },
+  {
+   "severity": "warning",
+   "kind": "feasibility",
+   "area": "403 两因混淆",
+   "fix": "四态分类：401/403-not-admin(gateway_key_not_admin)/403-ALLOW_IPS/不可达；§7+§9+T2 DoD 同步"
+  },
+  {
+   "severity": "warning",
+   "kind": "over-claim",
+   "area": "用量入口读路径",
+   "fix": "用量走 launch key 的 quotas 许可（非 admin 路径）；许可缺失→状态行优雅降级；RECIPE 写明开启命令"
+  },
+  {
+   "severity": "warning",
+   "kind": "consistency",
+   "area": "研究 claim 引证错位",
+   "fix": "全部重编号至冻结 37-claim 数组 1-based（W1→6、consent→18、ui-rows→17、launch→1/34、quota→14）"
+  },
+  {
+   "severity": "warning",
+   "kind": "gap",
+   "area": "直连 launch key 来源",
+   "fix": "池 profile 携带两把钥匙：admin-any（读池）+ launch gateway key（quotas 开，agent 发起/接入共用）；绝不用 admin 发 agent；/dev/shm 通道"
+  },
+  {
+   "severity": "warning",
+   "kind": "gap",
+   "area": "admin key at-rest",
+   "fix": "§5 增 at-rest 姿态段：威胁陈述 + 三条接受理由（宿主机等密事实/池域可 rotate/最小权限切分）"
+  },
+  {
+   "severity": "warning",
+   "kind": "consistency",
+   "area": "files_touched 漏第二个 main.js",
+   "fix": "§6 补 agent-menu/mods/agent-menu/main.js；点名 my-tabs/provider-menu-tabs 不动"
+  },
+  {
+   "severity": "warning",
+   "kind": "gap",
+   "area": "twin 缝：行逻辑落非 twin 文件",
+   "fix": "§5 新增源面元数据缝：sourceRows(source) 由 providers.js 导出，两包 main.js 为通用渲染器"
+  },
+  {
+   "severity": "note",
+   "kind": "gap",
+   "area": "case 编号悬空",
+   "fix": "§4 新增场景矩阵小节（15 case 编号权威源），D7/D8/T6 引证可解析"
+  },
+  {
+   "severity": "note",
+   "kind": "gap",
+   "area": "启动时 P2-是但池不符",
+   "fix": "D4 增启动时池核验（P3-lite：launch key 问模型目录验池前缀），不匹配落直连+提示；§7/§9 增行"
+  },
+  {
+   "severity": "note",
+   "kind": "consistency",
+   "area": "secret 通道不对称",
+   "fix": "§5 统一暴露模型：API 调用与 join 一律 /dev/shm 0600 文件（argv 只带路径），理由写入"
+  }
+ ]
+}

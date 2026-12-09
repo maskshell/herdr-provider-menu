@@ -1,0 +1,193 @@
+{
+ "plan_model_version": "v0",
+ "artifact_type": "arch-design",
+ "authority_chain": [
+  "docs/arch-magpie-source.md",
+  "docs/arch-magpie-central.research.json",
+  "DESIGN.md"
+ ],
+ "conflict_rule": "docs/arch-magpie-source.md wins on feature-level conflict; DESIGN.md wins on repo-level convention; the converged research artifact is the fact base; user rulings recorded in §11 are outcome-axis resolutions",
+ "items": [
+  {
+   "item_id": "T1",
+   "seq": 1,
+   "depends_on": [],
+   "dod_ref": "docs/arch-magpie-source.md#10-工作包与完成判据",
+   "title": "源接口层（sourceDetect/profile/readCards，twin）",
+   "scope": "providers.js 源抽象：三态探测、profile shared 键族、统一卡形；cc-switch 分支零差",
+   "complexity": "M",
+   "parallel_group": "A"
+  },
+  {
+   "item_id": "T2",
+   "seq": 2,
+   "depends_on": [
+    "T1"
+   ],
+   "dod_ref": "docs/arch-magpie-source.md#10-工作包与完成判据",
+   "title": "magpie 读后端（Management API 客户端 + 卡铸形 + 三态分类）",
+   "scope": "exec curl 客户端、providers/routing-groups 铸卡、401/403/不可达分类",
+   "complexity": "M",
+   "parallel_group": "A"
+  },
+  {
+   "item_id": "T3",
+   "seq": 3,
+   "depends_on": [
+    "T2"
+   ],
+   "dod_ref": "docs/arch-magpie-source.md#10-工作包与完成判据",
+   "title": "launch 合成（池卡 payload + P2/P4 二象分流）",
+   "scope": "env/codex 条目指 gateway、loopback/直连分流、模型 id 透传",
+   "complexity": "M",
+   "parallel_group": "A"
+  },
+  {
+   "item_id": "T4",
+   "seq": 4,
+   "depends_on": [
+    "T3"
+   ],
+   "dod_ref": "docs/arch-magpie-source.md#10-工作包与完成判据",
+   "title": "provision 层（探测链 + 同意弹窗 + key 通道）",
+   "scope": "P1/P3 探测、安装/接入弹窗（增量措辞）、/dev/shm 通道、记忆键、总开关",
+   "complexity": "L",
+   "parallel_group": "B"
+  },
+  {
+   "item_id": "T5",
+   "seq": 5,
+   "depends_on": [
+    "T4"
+   ],
+   "dod_ref": "docs/arch-magpie-source.md#10-工作包与完成判据",
+   "title": "面板 UI（行裁剪 + 池选择器 + 卡渲染 + 三态提示 + agent-menu 同层）",
+   "scope": "main.js 双包 UI",
+   "complexity": "M",
+   "parallel_group": "B"
+  },
+  {
+   "item_id": "T6",
+   "seq": 6,
+   "depends_on": [
+    "T3"
+   ],
+   "dod_ref": "docs/arch-magpie-source.md#10-工作包与完成判据",
+   "title": "跨源守卫（vendor 放行/管理器锚定拒绝 + borrow 提示行 + staged 守卫）",
+   "scope": "D7 矩阵落地",
+   "complexity": "S",
+   "parallel_group": "B"
+  },
+  {
+   "item_id": "T7",
+   "seq": 7,
+   "depends_on": [
+    "T4",
+    "T5",
+    "T6"
+   ],
+   "dod_ref": "docs/arch-magpie-source.md#10-工作包与完成判据",
+   "title": "文档与全量验证",
+   "scope": "RECIPE×2、README×2、DESIGN §+ADR、rig 全量、check、沙箱全链、真机轮标记",
+   "complexity": "M",
+   "parallel_group": "C"
+  }
+ ],
+ "anchors": {
+  "positioning": {
+   "present": true,
+   "ref": "§1",
+   "confidence": "high"
+  },
+  "what-it-does-not-do": {
+   "present": true,
+   "ref": "§2",
+   "confidence": "high"
+  },
+  "layering": {
+   "present": true,
+   "ref": "§3",
+   "confidence": "high"
+  },
+  "key-decisions-rationale": {
+   "present": true,
+   "ref": "§4",
+   "confidence": "high"
+  },
+  "cross-boundary-contracts": {
+   "present": true,
+   "ref": "§5",
+   "confidence": "high"
+  },
+  "parallel-boundaries": {
+   "present": true,
+   "ref": "§6",
+   "confidence": "high"
+  },
+  "failure-modes": {
+   "present": true,
+   "ref": "§7",
+   "confidence": "high"
+  },
+  "version-strategy": {
+   "present": true,
+   "ref": "§8",
+   "confidence": "high"
+  }
+ },
+ "anchors_meta": {
+  "source": "author-supplied"
+ },
+ "odps": [
+  {
+   "id": "odp-card-grain",
+   "resolve_now": true,
+   "resolution": "provider 级卡+路由组卡，模型走 harness 原生选择（D3，已采纳）"
+  },
+  {
+   "id": "odp-launch-endpoint",
+   "resolve_now": true,
+   "resolution": "P2 分流二象：loopback（有 client）/直连 profile endpoint（D4，已采纳）"
+  },
+  {
+   "id": "odp-ui-rows",
+   "resolve_now": true,
+   "resolution": "mcp/hooks 退场 + gateway 状态行（D8，已采纳）"
+  },
+  {
+   "id": "odp-consent",
+   "resolve_now": true,
+   "resolution": "首启 per-目标机×池弹窗+记忆+总开关（D5，已采纳）"
+  },
+  {
+   "id": "odp-dual-source",
+   "resolve_now": true,
+   "resolution": "源选择器按机记忆，默认 cc-switch（D9，已采纳）"
+  },
+  {
+   "id": "odp-cross-source",
+   "resolve_now": true,
+   "resolution": "vendor 锚定放行+提示行；管理器锚定拒绝；翻译 deferred（D7，已采纳）"
+  },
+  {
+   "id": "odp-magpie-read",
+   "resolve_now": true,
+   "resolution": "Management API only + admin-any 手建一次（D2，已采纳）"
+  },
+  {
+   "id": "odp-multi-endpoint",
+   "resolve_now": false,
+   "resolution": "deferred 到 v2（单端点+失败提示够 v1）"
+  },
+  {
+   "id": "odp-rediscovery-port",
+   "resolve_now": false,
+   "resolution": "experiment-open 记录 + RECIPE 稳定地址指引"
+  },
+  {
+   "id": "odp-provision-scope",
+   "resolve_now": true,
+   "resolution": "探测四步+安装接入=mod；网络层=用户（用户裁定固化）"
+  }
+ ]
+}

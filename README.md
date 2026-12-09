@@ -18,8 +18,8 @@ The repo holds two packages, each listed on herdr.dev/mods with its own recipe a
 ## Requirements
 
 - Herdr, the desktop app. This is a Herdr mod, not a standalone app.
-- cc-switch, with providers configured in it. cc-switch stays the only place to edit providers. The mod only reads its database.
-- sqlite3 on each machine that shows a provider menu. macOS ships it. On Linux run `sudo apt install sqlite3`.
+- cc-switch, with providers configured in it — OR a magpie pool as the identity source (the two are alternatives; the panel picks per machine). cc-switch stays the only place to edit its providers; a magpie server is set up on your side (the mod verifies the endpoint you give it, it never configures networks).
+- sqlite3 on each machine that shows a cc-switch menu, and `curl` wherever a magpie pool view is read. macOS ships sqlite3; on Linux run `sudo apt install sqlite3`.
 - The CLIs themselves. Install `claude` and `codex` on the machines where they run.
 
 ## Install
@@ -102,9 +102,13 @@ herdr-app do layout.switch '{"name":"main"}'
 
 These commands return to the shipped layout. Delete the personal layout file under `~/.config/herdr-app/layouts/` when it is no longer wanted. The recorded `args` and `rc profile` values stay in Herdr's shared state. They do nothing once the mods are gone. Also remove the `alt-p` binding (`cmd-shift-b` on macOS) the script added under the `layout:<name>` section in `~/.config/herdr-app/keys.json`. A personal layout kept on disk still carries the panel and toggle blocks and its wrapped tab bar; delete the file, or remove those two nodes and unwrap the tab bar, to clean it fully.
 
+## The magpie pool source
+
+A machine's provider menu can come from a magpie pool instead of cc-switch. Connect once through the panel's `connect pool` chip: the pool's id, its endpoint (copied from the server's Gateway → Connect page — the network route between the machines is your setup; VPN, tunnel or LAN all work, the mod only verifies what you asserted), and two keys made on the server — an admin `any` gateway key for reading the pool, and a regular launch gateway key for starting agents (never launch with the admin key). The pool's providers and routing groups then appear as cards in both panels; on a machine without a magpie client, clicking a pool card offers to install the client and add the pool (additive — pools already on the machine stay) or to launch direct for this once. Full details: [provider-menu/RECIPE.md](provider-menu/RECIPE.md), the pool view section.
+
 ## Limits
 
-- Windows is not supported as the GUI machine or as a launch target yet: the launch commands use `env`, `bash`, and `/dev/shm` (Windows recipes are pending); launching from a Windows space shows an explanation dialog. A Windows machine works as a database source — reading its cc-switch.db only needs sqlite3 there.
+- Windows is not supported as the GUI machine or as a launch target yet: the launch commands use `env`, `bash`, and `/dev/shm` (Windows recipes are pending); launching from a Windows space shows an explanation dialog. A Windows machine works as a cc-switch database source — reading its cc-switch.db only needs sqlite3 there.
 - Some providers work only through cc-switch itself: official OAuth accounts, and formats that need the local router. They appear grey, with the reason. The mod never launches them.
 - The mod never adds `--dangerously-skip-permissions` or any other flag by itself. A flag enters a launch only through the recorded `args` row.
 - Credentials reach the CLI through a RAM-only handoff where the machine allows it: an exec plants the secret in a 0600 file under `/dev/shm`, the terminal command only reads that path and deletes the file at once, and nothing lands on disk or in the recorded command. Machines without `/dev/shm` (macOS) fall back to the credential riding in the launch command itself. There, herdr's core records the command — including the credential — in its state file `~/.local/state/herdr-core/<session>/terminals.json`, with no automatic cleanup, and a first cross-machine launch asks for confirmation per machine pair. Live sessions show the fallback command in `/proc`. DESIGN.md §6 has the details.

@@ -1,0 +1,417 @@
+{
+ "plan_model_version": "v0",
+ "artifact_type": "research",
+ "authority_chain": [
+  "docs/arch-magpie-central.research.json"
+ ],
+ "conflict_rule": "docs/arch-magpie-central.research.json is the single authoritative copy of the research sub-object (claims, sources, cost_ledger, staging); the plan-model embeds it generated from that file — never edit the embedded copy by hand. Ledger unit: `calls` counts model invocations (researcher, reviewer, orchestrator), not web fetches; `sources` counts fetched sources. Freeze ordering: produce.py rewrites research.json with a lossy {claims, sources} dump on every run — the authoritative four-key research.json must be restored from plan_model.research after every produce.py invocation.",
+ "items": [
+  {
+   "item_id": "R1",
+   "seq": 1,
+   "depends_on": [],
+   "dod_ref": "docs/arch-magpie-central.research.json#staging",
+   "title": "magpie-central research consumed by the source-abstraction design round",
+   "scope": "The frozen claims (magpie capabilities incl. Management-API minting constraints, tailnet addressing/join/policy, NAS Docker capability class, mod-side primitives) stage five design decisions: (1) client provisioning flow (install + join via auth key), (2) address plan (MagicDNS name), (3) tailnet policy posture (grants on tcp:3425), (4) key-provisioning channel (shared gateway key vs admin-any minting — note the one-time secret return and the hand-created admin key), (5) NAS capability detection — whose mechanism is explicitly a spike plus a human ruling: the mod's exec channel reaches only herdr-managed machines, not a NAS.",
+   "constraints_profile": "research",
+   "risk": "MagicDNS-name persistence across re-auth is undocumented (experiment-open); DERP-fallback frequency has no official statistic; NAS capability claims are blog-grade."
+  }
+ ],
+ "anchors": {
+  "sources-cited": {
+   "present": true,
+   "ref": "research.sources",
+   "confidence": "high"
+  },
+  "staging": {
+   "present": true,
+   "ref": "research.staging",
+   "confidence": "high"
+  },
+  "cost-bounded": {
+   "present": true,
+   "ref": "research.cost_ledger",
+   "confidence": "high"
+  }
+ },
+ "anchors_meta": {
+  "source": "author-supplied"
+ },
+ "research": {
+  "claims": [
+   {
+    "text": "magpie ships Remote magpie: one magpie serves several computers; a client joins via `magpie provider add remote-magpie <gateway-key> url=http://<addr>:3425 id=<pool>`; providers, routing groups and usage stay on the server while each client's own magpie still wires its local agents.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "Remote model ids are namespaced per server (office/relay-a/claude-sonnet-5); ids stay stable across clients and only labels carry names, so a launch pinned to a pool model id is portable across every pool member.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "A disconnected client auto-rediscovers the server on its own private networks by key; a Tailscale address or name is followed as it is; over the internet magpie's docs recommend a Tailscale stable address or name, or a public URL.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "Gateway keys are named per-client, independent of upstream provider keys, countable/limitable/restrictable, and never served back by any API.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "The Management API under /v1/magpie/admin/ exposes GET providers, routing-group read/create/update and gateway-key actions with the app's own JSON; it requires a gateway key with admin level (local|any), and provider secrets are never served.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "Minting through the Management API has three decision-critical constraints: admin level `local` works only from the server itself while `any` also works from the network when sharing is on (so remote minting means a network-usable bearer admin key); a minted or rotated key's secret is returned exactly once (never served again); and the API cannot set the admin level on any key, so the admin `any` key must be created by hand once on the server.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "Sharing listens on every interface unless MAGPIE_ADDR pins one (a tailnet IP, or loopback behind Tailscale Serve); MAGPIE_ALLOW_IPS refuses any other address 403 even with an enabled key.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "Requests arriving with forwarding headers (HTTP-level tunnels) are treated as another machine (#1022); bare-TCP tunnels (ssh -R, frp tcp, socat) add no headers and are indistinguishable from local agents, so the docs instruct aiming them at the shared/LAN listener, never at loopback.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "Headless service: `magpie daemon install` writes a systemd user unit on Linux (boot start needs loginctl enable-linger), a launch agent on macOS, login autostart on Windows; `magpie serve` is the gateway-only server.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "The official Docker image runs the terminal-only binary non-root with one /config volume; requests from outside the container require an enabled gateway key (401 otherwise) while inside-container requests take any key — the container boundary is the trust boundary; MAGPIE_PUBLIC_URL sets the printed address.",
+    "source_refs": [
+     "magpie-reference",
+     "magpie-docker-docs"
+    ]
+   },
+   {
+    "text": "Update channels are every/daily/stable; stable is one version a week with a three-day soak — provisioned clients can pin `magpie update channel stable`.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "install.sh installs the desktop app or the terminal build (--gui/--tui; a headless machine gets the terminal build); uninstall restores the agents' configs; ~/.config/magpie persists unless --purge.",
+    "source_refs": [
+     "magpie-readme"
+    ]
+   },
+   {
+    "text": "Default ports: the gateway on 3425, the web/daemon-web page on 3430.",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "The shared magpie's quotas and usage are visible from clients (magpie quota lists the shared cards named with the pool id).",
+    "source_refs": [
+     "magpie-reference"
+    ]
+   },
+   {
+    "text": "The mod's exec-on-target channel is `exec(\"sh\", [\"-c\", script, \"sh\", ...args], {on: machine, timeout: 8000})` with argv-word batching and parsed output — the primitive a client probe or verify step would ride.",
+    "source_refs": [
+     "mod-providers-js"
+    ]
+   },
+   {
+    "text": "Launch argv persists in terminals.json forever, so secrets travel via a /dev/shm 0600 handoff with an argv fallback gated by a dialog — a provisioning key must ride the same channel.",
+    "source_refs": [
+     "mod-providers-js"
+    ]
+   },
+   {
+    "text": "The mod's source layer is cc-switch-only today: readProviders reads the space machine's ~/.cc-switch/cc-switch.db through sqlite3, and cc-switch's source contains no magpie app_type.",
+    "source_refs": [
+     "mod-providers-js",
+     "cc-switch-src"
+    ]
+   },
+   {
+    "text": "Consent surfaces for heavy launch-time actions already exist in the mod: the borrow dialog with a live audit line, the move confirm, and the Windows launch gate — a provisioning dialog would follow them.",
+    "source_refs": [
+     "mod-providers-js"
+    ]
+   },
+   {
+    "text": "Tailscale node keys expire after 180 days by default and an expired key stops all connections to and from the node — an unmaintained headless gateway silently drops off the tailnet.",
+    "source_refs": [
+     "ts-key-expiry"
+    ]
+   },
+   {
+    "text": "Key expiry can be disabled per-node in the admin console on all plans, and tagged devices get key expiry disabled by default at authentication.",
+    "source_refs": [
+     "ts-key-expiry"
+    ]
+   },
+   {
+    "text": "Recovering an expired headless node requires local `tailscale up --force-reauth` (which can drop the connection it runs over) or a console-issued 30-minute temporary key extension.",
+    "source_refs": [
+     "ts-key-expiry"
+    ]
+   },
+   {
+    "text": "MagicDNS generates a fully qualified domain name per device from the machine name and the tailnet domain.",
+    "source_refs": [
+     "ts-magicdns"
+    ]
+   },
+   {
+    "text": "Machine names are unique per tailnet and the MagicDNS name follows the machine name, so names are stable except across a rename or an OS-hostname change picked up at startup.",
+    "source_refs": [
+     "ts-machine-names"
+    ]
+   },
+   {
+    "text": "A node's Tailscale IP stays the same while it remains registered; it changes only after removal from the tailnet, reset/reinstall, a wiped node key, or an admin change.",
+    "source_refs": [
+     "ts-ip-dns"
+    ]
+   },
+   {
+    "text": "Official docs do not state whether a MagicDNS name survives re-authentication or re-joining after removal — an experiment-open gap if provisioning bakes the name into client configs.",
+    "source_refs": [
+     "ts-machine-names"
+    ]
+   },
+   {
+    "text": "Tailnet policy grants restrict source nodes to specific ports on destination nodes (ip: [\"tcp:3425\"] with tag/group src/dst); grants are allow-only and live in the HuJSON tailnet policy file.",
+    "source_refs": [
+     "ts-grants",
+     "ts-grants-examples",
+     "ts-policy-file"
+    ]
+   },
+   {
+    "text": "Coordination without Tailscale's cloud requires Headscale, a self-hosted control server unaffiliated with Tailscale Inc., whose own README scopes it to a single tailnet for personal or small-organization use.",
+    "source_refs": [
+     "headscale-readme"
+    ]
+   },
+   {
+    "text": "Every Tailscale connection starts relayed through DERP, which stays the permanent fallback when no direct path exists; direct fails when both ends sit behind hard NAT or UDP is blocked, and opening UDP 41641 or NAT-PMP restores it.",
+    "source_refs": [
+     "ts-conn-types"
+    ]
+   },
+   {
+    "text": "DERP relay cost is documented by Tailscale's own measurement: 441-478 ms and about 2.2 Mbit/s relayed versus a 280-320 ms baseline and 27-35 Mbit/s via peer relay on one international route.",
+    "source_refs": [
+     "ts-blog-peer-relays"
+    ]
+   },
+   {
+    "text": "No official statistic exists for how often DERP fallback occurs on home NATs; Tailscale states only that most environments establish direct connections.",
+    "source_refs": [
+     "ts-conn-types"
+    ]
+   },
+   {
+    "text": "Tailscale auth keys come in one-off (auto-revoked after one use), reusable (warned as dangerous if stolen), ephemeral (the device is removed once offline) and pre-approved variants, and a key's tags are applied at authentication — the device assumes the identity of the auth key's tags.",
+    "source_refs": [
+     "ts-auth-keys"
+    ]
+   },
+   {
+    "text": "An auth key expires after 1-90 days (90 if unspecified; non-expiring auth keys do not exist), devices authorized by an expired key stay authorized until their node key expires, and tagged devices get node-key expiry disabled by default — a provisioning flow must therefore mint fresh keys per join or run a key-rotation channel.",
+    "source_refs": [
+     "ts-auth-keys"
+    ]
+   },
+   {
+    "text": "A headless machine joins non-interactively with `tailscale up --auth-key=<key>`, which bypasses interactive login; revoking a key does not deauthorize nodes already joined.",
+    "source_refs": [
+     "ts-auth-keys"
+    ]
+   },
+   {
+    "text": "magpie's official Docker docs target a headless server or NAS: ports 3425 (gateway) and 3430 (browser UI), restart unless-stopped, one /config volume keeping providers/keys/sign-ins/plugins, and they recommend Tailscale or WireGuard over opening 3425 to the internet.",
+    "source_refs": [
+     "magpie-docker-docs"
+    ]
+   },
+   {
+    "text": "Gateway keys are scriptable inside the container (docker exec magpie magpie gateway-key add \"Laptop\"), and a request from the host or another machine is answered only with an enabled gateway key.",
+    "source_refs": [
+     "magpie-docker-docs"
+    ]
+   },
+   {
+    "text": "Synology DSM (Container Manager), QNAP QTS (Container Station with per-container auto-start policy) and Unraid (per-container Auto-Start plus appdata volumes) all run arbitrary containers with restart behavior, persistent volumes and port mapping.",
+    "source_refs": [
+     "synology-docker",
+     "qnap-container-station",
+     "unraid-docker"
+    ]
+   },
+   {
+    "text": "Per vendor blog-grade sources: TrueNAS's blog announces native Docker Compose from Electric Eel 24.10 (older releases used a Kubernetes apps backend), and a UGREEN knowledge-base post excludes the entry DH2300 from Docker support — blog-sourced certainty only, which is why a per-NAS capability check stays necessary.",
+    "source_refs": [
+     "truenas-docker",
+     "ugreen-docker"
+    ]
+   }
+  ],
+  "sources": [
+   {
+    "source_id": "magpie-reference",
+    "ref": "~/dev/ws-ai/magpie/docs/reference.md",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "magpie-readme",
+    "ref": "~/dev/ws-ai/magpie/README.md",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "mod-providers-js",
+    "ref": "~/dev/ws-ai/herdr-provider-menu/provider-menu/mods/provider-menu/providers.js",
+    "provenance": "official-spec",
+    "fetched": true
+   },
+   {
+    "source_id": "cc-switch-src",
+    "ref": "~/dev/ws-ai/cc-switch/src-tauri/src (grep: no magpie app_type)",
+    "provenance": "unknown",
+    "fetched": true
+   },
+   {
+    "source_id": "ts-key-expiry",
+    "ref": "https://tailscale.com/docs/features/access-control/key-expiry",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "ts-machine-names",
+    "ref": "https://tailscale.com/docs/concepts/machine-names",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "ts-magicdns",
+    "ref": "https://tailscale.com/docs/features/magicdns",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "ts-ip-dns",
+    "ref": "https://tailscale.com/docs/concepts/ip-and-dns-addresses",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "ts-grants",
+    "ref": "https://tailscale.com/docs/reference/syntax/grants",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "ts-grants-examples",
+    "ref": "https://tailscale.com/docs/reference/examples/grants",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "ts-policy-file",
+    "ref": "https://tailscale.com/docs/reference/syntax/policy-file",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "ts-conn-types",
+    "ref": "https://tailscale.com/docs/reference/connection-types",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "ts-blog-peer-relays",
+    "ref": "https://tailscale.com/blog/peer-relays-international-networks",
+    "provenance": "blog",
+    "fetched": true
+   },
+   {
+    "source_id": "headscale-readme",
+    "ref": "https://github.com/juanfont/headscale",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "magpie-docker-docs",
+    "ref": "https://usemagpie.ai/docs/docker",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "synology-docker",
+    "ref": "https://www.synology.com/dsm/feature/docker",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "qnap-container-station",
+    "ref": "https://www.qnap.com/en/how-to/tutorial/article/container-station-quick-start-guide",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "unraid-docker",
+    "ref": "https://docs.unraid.net/unraid-os/using-unraid-to/run-docker-containers/managing-and-customizing-containers",
+    "provenance": "vendor-doc",
+    "fetched": true
+   },
+   {
+    "source_id": "truenas-docker",
+    "ref": "https://www.truenas.com/blog/truenas-electric-eel-nightly",
+    "provenance": "blog",
+    "fetched": true
+   },
+   {
+    "source_id": "ugreen-docker",
+    "ref": "https://ai.ugreen.com/blogs/knowledge/docker-docker-compose-ugreen-nas",
+    "provenance": "blog",
+    "fetched": true
+   },
+   {
+    "source_id": "ts-auth-keys",
+    "ref": "https://tailscale.com/docs/features/access-control/auth-keys",
+    "provenance": "vendor-doc",
+    "fetched": true
+   }
+  ],
+  "cost_ledger": {
+   "budget": {
+    "tokens": 400000,
+    "calls": 50,
+    "sources": 30
+   },
+   "used": {
+    "tokens": 50000,
+    "calls": 3,
+    "sources": 21
+   }
+  },
+  "staging": {
+   "in_staging": false,
+   "converged": true
+  }
+ }
+}

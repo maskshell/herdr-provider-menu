@@ -7,7 +7,7 @@
 // the argv for one launch on one machine. Shared plumbing (DB query, live-file
 // reads, extras, rc mode) lives here as the context; readProviders/launchArgv
 // are thin dispatchers. A new harness is one new entry, no call-site branching.
-import { exec, home, readTextFile, shared, window } from "herdr";
+import { exec, home, readTextFile, shared, setShared, window } from "herdr";
 
 /// shared() key for the last good read (menu opens instantly, then re-checks).
 export const CACHE = "provider-menu.claude";
@@ -69,6 +69,18 @@ export const MCPONLY = "provider-menu.mcpOnly";
 /// hooks ride the card itself, and the move flow's normalized null src
 /// (main.js, a local machine onto a remote) is a real cross for the blob.
 export const HOOKS = "provider-menu.hooks";
+
+/// shared() key for magpie pool profiles: {[poolId]: {name, endpoint,
+/// adminKey, launchKey}}. Profiles live on the PANEL host (the Management
+/// API is read from there), so they are not per-machine — one pool serves
+/// every machine. Written by the panel's Connect flow; read by the source
+/// layer (docs/arch-magpie-source.md §3.1, §5).
+export const POOLS = "provider-menu.pools";
+
+/// shared() key for the per-machine active source ("" = this machine):
+/// "cc-switch" | "magpie". Absent reads "cc-switch" — the incumbent view
+/// wins so existing setups see no behavior change (D9).
+export const SOURCE = "provider-menu.source";
 
 /// The same-machine spelling, shared by every gate site (N2): one formula,
 /// one home.
@@ -1338,6 +1350,470 @@ export async function machinePlatform(machine = null) {
   platformCache.set(key, plat);
   return plat;
 }
+
+// ---------------------------------------------------------------------------
+// Source layer (magpie round T1): which identity manager a machine's cards
+// come from. cc-switch is per-machine (its sqlite db); magpie is a pool —
+// profiles live on the panel host (POOLS) and the read path is the
+// Management API from there, so a machine needs no magpie file of its own
+// for pool cards to be offered (docs/arch-magpie-source.md §3.1).
+
+/// The recorded pool profiles ({} when none). Guarded read: shared() may
+/// hold anything a past version wrote.
+export function poolProfiles() {
+  const p = shared(POOLS);
+  return p && typeof p === "object" && !Array.isArray(p) ? p : {};
+}
+
+/// What each machine has: {ccswitch, magpie}. ccswitch probes the db FILE
+/// on that machine — one exec, a plain shell test (checkPaths precedent),
+/// so it works even before sqlite3 is present; magpie is panel-side
+/// (profiles recorded), the same for every machine. An unreachable machine
+/// reads ccswitch null ("unknown") — never a throw, never a wrong answer.
+export async function sourceDetect(machine) {
+  let ccswitch = null;
+  try {
+    ccswitch = (await exec("sh", ["-c", 'test -f "$1"', "sh", dbPath(machine)], { on: machine, timeout: 8000 })).code === 0;
+  } catch { /* absent machine */ }
+  return { ccswitch, magpie: Object.keys(poolProfiles()).length > 0 };
+}
+
+/// The source this machine's panel view shows, pure given the availability:
+/// the recorded choice when it is still available, else the incumbent
+/// cc-switch, else magpie, else null (nothing to show). A stale record
+/// (profiles removed, db uninstalled) falls back instead of erroring.
+export function activeSource(machine, avail) {
+  const a = avail ?? {};
+  const want = (shared(SOURCE) ?? {})[machine ?? ""];
+  if (want === "cc-switch" && a.ccswitch === true) return want;
+  if (want === "magpie" && a.magpie === true) return want;
+  if (a.ccswitch === true) return "cc-switch";
+  if (a.magpie === true) return "magpie";
+  return null;
+}
+
+/// The unified card seam (docs/arch-magpie-source.md §5): every source
+/// renders the same shape {id, name, kind, payload, pool_prefix?} and the
+/// launch path only ever sees cards. The cc-switch branch wraps
+/// readProviders' output VERBATIM — kind "vendor", payload IS the existing
+/// card object, so consumers keep reading exactly what they read before
+/// (zero drift). The pool branch (T2) casts Management-API providers and
+/// routing groups into the same shape.
+export async function readCards(source, machine, app = "claude", poolId = null) {
+  if (source === "cc-switch")
+    return (await readProviders(machine, app)).map(card =>
+      ({ id: card.name, name: card.name, kind: "vendor", payload: card }));
+  if (source === "magpie") return poolCards(machine, poolId);
+  throw new Error("unknown provider source: " + String(source));
+}
+
+/// The pool's cards (magpie round T2): the Management API's Providers list
+/// (kind "pool-provider") and Routing groups (kind "pool-group") — a card
+/// per provider, a card per group (D3); model picking stays the agent's
+/// /model over the pool's namespace, so app is not a pool concept: one list
+/// serves every harness.
+export async function poolCards(machine, poolId) {
+  const profile = poolProfiles()[String(poolId)];
+  if (!profile) throw new Error('no pool profile "' + String(poolId) + '" — reconnect the pool in the panel');
+  const providers = await mgmtGet(machine, profile, "providers");
+  if (providers.reason) throw new Error(poolError(providers));
+  const groups = await mgmtGet(machine, profile, "routing-groups");
+  if (groups.reason) throw new Error(poolError(groups));
+  if (!Array.isArray(providers.json) || !Array.isArray(groups.json))
+    throw new Error("pool " + String(poolId) + ": the Management API answer is not the expected list — server version mismatch?");
+  return [
+    ...providers.json.map(p => ({
+      id: poolId + "/" + String(p.id ?? p.name),
+      name: String(p.name ?? p.id),
+      kind: "pool-provider",
+      payload: p,
+      pool_prefix: poolId,
+    })),
+    ...groups.json.map(g => ({
+      id: poolId + "/group/" + String(g.id ?? g.name),
+      name: String(g.name ?? g.id),
+      kind: "pool-group",
+      payload: g,
+      pool_prefix: poolId,
+    })),
+  ];
+}
+
+/// The Management API's base URL: the user-asserted endpoint (Connect page /
+/// MAGPIE_PUBLIC_URL), plus the documented conveniences — schemeless hosts
+/// get http://, portless hosts get the gateway's :3425. A URL with a path
+/// means a reverse proxy: no port is invented there. Exported for the rig —
+/// the convenience is a §5 contract, worth pinning.
+export function poolBase(endpoint) {
+  let e = String(endpoint ?? "").trim().replace(/\/+$/, "");
+  if (!e) return null;
+  if (!/^https?:\/\//i.test(e)) e = "http://" + e;
+  if (/^https?:\/\/[^/:]+$/.test(e)) e += ":3425"; // bare host, no port, no path
+  return e;
+}
+
+/// The reply wire: first line curl's exit code; on success the body then the
+/// HTTP status as the last line (-w appends it). Classifies the four read
+/// states of docs/arch-magpie-source.md §7: unreachable (curl could not
+/// talk), invalid-key (401), not-admin (403 gateway_key_not_admin), and
+/// allowed-ips (the other 403 — the refusal that names an address).
+function readMgmtReply(out, err) {
+  const nl = out.indexOf("\n");
+  const rc = (nl < 0 ? out : out.slice(0, nl)).trim();
+  if (!/^\d+$/.test(rc)) return { reason: "unreachable", detail: "no answer" };
+  const code = Number(rc);
+  if (code !== 0) {
+    const line = String(err ?? "").trim().split("\n").pop() ?? "";
+    if (code === 127) return { reason: "no-curl", detail: line };
+    return { reason: "unreachable", detail: line || "curl exit " + code };
+  }
+  const rest = out.slice(nl + 1);
+  const snl = rest.lastIndexOf("\n");
+  const status = Number(rest.slice(snl + 1));
+  const body = snl >= 0 ? rest.slice(0, snl) : "";
+  if (status === 200) return { json: parse(body, null) };
+  if (status === 401) return { reason: "invalid-key", detail: body };
+  if (status === 403)
+    return { reason: body.includes("gateway_key_not_admin") ? "not-admin" : "allowed-ips", detail: body };
+  return { reason: "unreachable", detail: "HTTP " + status };
+}
+
+/// A read failure as one sentence the panel hint row shows verbatim — the
+/// §7 copy, one state each, with the D6 boundary sentence on unreachable.
+function poolError(reply) {
+  if (reply.reason === "invalid-key")
+    return "the pool server does not accept this admin key — check the profile's two keys";
+  if (reply.reason === "not-admin")
+    return "reading the pool needs an admin “any” key (magpie gateway-key admin <id> any, made once) — a plain sharing key gets this refusal";
+  if (reply.reason === "allowed-ips")
+    return "the pool server's Allowed addresses refused this machine — add the panel host's address to the list";
+  if (reply.reason === "no-curl")
+    return "curl is missing on this machine — the pool view needs it the way cc-switch views need sqlite3; install curl and retry";
+  return "the pool server is unreachable from this machine (" + (reply.detail || "no answer")
+    + ") — network reachability is yours to arrange (VPN, tunnel, LAN); the mod does not configure networks";
+}
+
+/// One authenticated GET on the common wire: the key never rides argv
+/// (terminals.json keeps argv, ps shows it) — it is planted in a RAM
+/// handoff file and consumed by curl --header @file, which the script
+/// deletes right after (the unified exposure model, §5). curl is the
+/// prerequisite (the sqlite3 precedent — RECIPE names it).
+async function curlGet(machine, url, key) {
+  const file = await handoffFile(machine, "Authorization: Bearer " + key);
+  if (!file)
+    throw new Error("no RAM handoff on this machine — the gateway key refuses to ride argv (docs/arch-magpie-source.md §5)");
+  const r = await exec("sh", ["-c",
+    'out=$(curl -sS --max-time 8 --header @' + file + " " + shellQuote(url)
+    + " -w '\\n%{http_code}'); rc=$?; rm -f " + file + "; printf '%s\\n%s' \"$rc\" \"$out\""],
+    { on: machine, timeout: 15000 });
+  return readMgmtReply(r.stdout, r.stderr);
+}
+
+/// One Management API GET: the admin URL and the admin `any` key on the
+/// common wire.
+async function mgmtGet(machine, profile, route) {
+  return curlGet(machine, poolBase(profile?.endpoint) + "/v1/magpie/admin/" + route, profile.adminKey);
+}
+
+/// The gateway's model list as plain ids ({"data":[{"id"}]} — anything else
+/// reads as a shape mismatch, which is a soft unreachability: the caller
+/// falls through instead of trusting a gateway it cannot read).
+async function gatewayModels(machine, base, key) {
+  const reply = await curlGet(machine, base + "/v1/models", key);
+  if (reply.reason) return reply;
+  const ids = Array.isArray(reply.json?.data)
+    ? reply.json.data.map(m => m?.id).filter(Boolean).map(String) : null;
+  if (!ids) return { reason: "unreachable", detail: "the model list came back in an unexpected shape" };
+  return { ids };
+}
+
+/// P2: is anything answering on that base at all? Any HTTP status proves a
+/// listener (magpie's gateway answers before auth — an unknown key still
+/// gets 401/403); a curl transport failure does not. No RAM handoff needed:
+/// nothing secret rides this probe.
+async function poolPing(machine, base) {
+  const r = await exec("sh", ["-c",
+    "curl -sS --max-time 3 -o /dev/null " + shellQuote(base + "/v1/models") + " 2>/dev/null; exit $?"],
+    { on: machine, timeout: 8000 });
+  return r.code === 0;
+}
+
+/// The per-machine launch endpoint, D4's duality: P2 — the target's loopback
+/// gateway answers AND, asked with the LAUNCH key, lists models in this
+/// pool's namespace (a joined client of THIS pool) → launch loopback (local
+/// usage, routing); anything else on loopback (no client, another pool's
+/// client, a stranger on the port) falls to P4 — the asserted endpoint
+/// reachable from the target → launch direct, zero install. Never launches
+/// with the admin key: only the launch gateway key travels (D4).
+export async function poolLaunchEndpoint(machine, profile, poolId) {
+  const base = poolBase(profile?.endpoint);
+  if (!base) throw new Error("the pool profile has no endpoint — reconnect the pool in the panel");
+  const id = String(poolId);
+  let note = null;
+  const LOOP = "http://127.0.0.1:3425";
+  if (await poolPing(machine, LOOP)) {
+    const v = await gatewayModels(machine, LOOP, profile.launchKey);
+    if (!v.reason && v.ids.some(x => x === id || x.startsWith(id + "/")))
+      return { mode: "loopback", endpoint: LOOP };
+    note = "the machine's loopback gateway did not confirm this pool — its client may serve another pool; launching direct against " + base;
+    if (!v.reason) {
+      const theirs = v.ids.map(x => x.split("/")[0]).find(p => p && p !== id);
+      if (theirs) note = "the machine's client serves pool " + theirs + ", not " + id + " — launching direct against " + base;
+    }
+  }
+  const p4 = await gatewayModels(machine, base, profile.launchKey);
+  if (p4.reason === "unreachable" || p4.reason === "no-curl") {
+    if (p4.reason === "no-curl") throw new Error(poolError(p4));
+    throw new Error("the pool endpoint " + base + " is unreachable from " + (machine || "this machine")
+      + " (" + (p4.detail || "no answer")
+      + ") — network reachability is yours to arrange (VPN, tunnel, LAN); the mod does not configure networks");
+  }
+  if (p4.reason) throw new Error(poolError(p4)); // server up, key/ACL says no
+  return note ? { mode: "direct", endpoint: base, note } : { mode: "direct", endpoint: base };
+}
+
+/// Values that would break the single-quoted TOML spell (or the shell) —
+/// endpoints and model ids are server-controlled slugs, so this is a guard,
+/// not a parser.
+function tomlSafe(value, what) {
+  if (String(value).includes("'")) throw new Error("the pool " + what + " contains a single quote — magpie ids and endpoints are slugs; fix the profile");
+  return String(value);
+}
+
+/// The codex leg (D4): the magpie wiring table's provider entry as -c
+/// overrides — one process, the live config.toml untouched. The launch key
+/// rides the RAM handoff as $s (the recorded argv keeps the MAGPIE_API_KEY
+/// reference, never the value); the inline fallback (no /dev/shm) is the
+/// cc-switch codex path's accepted argv shape, same one exposure model.
+async function poolCodexArgv(machine, endpoint, key, model, extra, rc) {
+  const ep = tomlSafe(endpoint, "endpoint");
+  const overrides = [
+    "model_provider='magpie'",
+    "model_providers.magpie={name='magpie',base_url='" + ep + "/v1',model_catalog_url='" + ep + "/v1/codex/models',env_key='MAGPIE_API_KEY',wire_api='responses',supports_websockets='false'}",
+  ];
+  if (model) overrides.push("model='" + tomlSafe(model, "model id") + "'");
+  const tail = extra.map(shellQuote).join(" ");
+  const words = ["codex", "--no-daemon", ...overrides.flatMap(o => ["-c", shellQuote(o)]), ...(tail ? [tail] : [])].join(" ");
+  const file = await handoffFile(machine, key);
+  if (file) return handoffScript(file, rc
+    ? 'export MAGPIE_API_KEY="$s"; exec env MAGPIE_API_KEY="$MAGPIE_API_KEY" bash ' + (rc.login ? "-lic" : "-ic") + " " + shellQuote(words)
+    : 'exec env MAGPIE_API_KEY="$s" ' + words);
+  return ["env", "MAGPIE_API_KEY=" + key, "codex", "--no-daemon",
+    ...overrides.flatMap(o => ["-c", o]), ...extra];
+}
+
+/// The launch verb for a pool card (D4): resolve the per-machine endpoint,
+/// then synthesize per harness — claude gets a pool env card through the
+/// existing harness launch (its leak-blocks, hooks policy, RAM handoff and
+/// audit all apply unchanged; a pool carries no MCP set), codex gets the
+/// provider-entry overrides. Model ids pass through verbatim (the pool
+/// namespace spells `<pool>/<provider>/<model>`); no model given, the agent
+/// picks natively in its own /model. `info.pool` carries the endpoint
+/// decision for the consent dialog and the status line.
+export async function launchPool(card, extra = [], machine = null, app = "claude", info = null) {
+  if (await machinePlatform(machine) === "windows")
+    throw new Error("this machine runs Windows — provider launches need the Windows recipes (not built yet). Plain agent rows still work.");
+  const profile = poolProfiles()[String(card.pool_prefix)];
+  if (!profile) throw new Error('no pool profile "' + String(card.pool_prefix) + '" — reconnect the pool in the panel');
+  const where = await poolLaunchEndpoint(machine, profile, card.pool_prefix);
+  if (info) info.pool = where;
+  const rc = await rcMode(machine);
+  if (app === "codex") return poolCodexArgv(machine, where.endpoint, profile.launchKey, card.model ?? null, extra, rc);
+  const env = { ANTHROPIC_BASE_URL: where.endpoint, ANTHROPIC_AUTH_TOKEN: profile.launchKey };
+  if (card.model) env.ANTHROPIC_MODEL = String(card.model);
+  // src spells same-machine on purpose: a pool card carries no hooks and no
+  // MCP set, so the carry policy has nothing to decide
+  return claudeHarness.launch({ name: card.name, settings: { env } }, machine, extra, rc, null, machine, info);
+}
+
+// ---------------------------------------------------------------------------
+// Provision layer (magpie round T4): bring a target machine onto the pool —
+// install the client (the official installer) and add the pool to it
+// (additive Remote magpie) — with consent before every heavy step (D5).
+
+/// shared() key for the per-target×pool provision memory:
+/// {[machine ?? ""]: {[poolId]: "direct" | "provision"}} — the choice the
+/// provision dialog made, so a settled pair skips the dialog from then on
+/// (D4's 选择按目标机记忆). "provision" pairs normally hit the connected
+/// fast path; the record is what remains if the client later goes missing.
+export const MAGPIE_OK = "provider-menu.magpie.ok";
+
+/// shared() key for the auto-provision master switch (per machine, "" = this
+/// machine): absent = on. Off = only already-connected machines launch;
+/// anything else gets the dialog again, whatever the memory says (D5).
+export const MAGPIE_AUTO = "provider-menu.magpie.auto";
+
+/// The provision state of one target×pool — the probe chain P4→P1→P3→P2
+/// (D5), blocking-cheapest first: P4 the pool endpoint reachable from the
+/// target (asked with the launch key — a listener that does not know the
+/// key is no good to provision against); P1 the magpie CLI on the target;
+/// P3 the loopback gateway listing THIS pool's namespace (D4's pair: P2 the
+/// ping, then the namespace check). action: "none" (connected — launch
+/// straight away) | "join" (client, other pool) | "install" (no client) |
+/// "blocked" (P4 failed — nothing to provision against, and a direct launch
+/// would fail too; detail carries the copy).
+export async function provisionState(machine, poolId) {
+  const profile = poolProfiles()[String(poolId)];
+  if (!profile) throw new Error('no pool profile "' + String(poolId) + '" — reconnect the pool in the panel');
+  const base = poolBase(profile.endpoint);
+  const p4 = await gatewayModels(machine, base, profile.launchKey);
+  if (p4.reason) {
+    if (p4.reason === "no-curl") return { reachable: false, client: false, connected: false, action: "blocked", detail: poolError(p4) };
+    return { reachable: false, client: false, connected: false, action: "blocked", detail: p4.reason === "unreachable"
+      ? "the pool endpoint " + base + " is unreachable from " + (machine || "this machine")
+        + " (" + (p4.detail || "no answer") + ") — network reachability is yours to arrange (VPN, tunnel, LAN); the mod does not configure networks"
+      : poolError(p4) };
+  }
+  let client = false;
+  try { client = (await exec("sh", ["-c", "command -v magpie >/dev/null 2>&1"], { on: machine, timeout: 8000 })).code === 0; } catch { client = false; }
+  let connected = false;
+  if (await poolPing(machine, "http://127.0.0.1:3425")) {
+    const v = await gatewayModels(machine, "http://127.0.0.1:3425", profile.launchKey);
+    connected = !v.reason && v.ids.some(x => x === String(poolId) || x.startsWith(String(poolId) + "/"));
+  }
+  return { reachable: true, client, connected, action: !client ? "install" : connected ? "none" : "join" };
+}
+
+/// The consent memory, read and written (choice null clears — un-remember).
+/// Pure helpers so the rig can drive the dialog's policy.
+export function provisionChoice(machine, poolId) {
+  return ((shared(MAGPIE_OK) ?? {})[machine ?? ""] ?? {})[String(poolId)] ?? null;
+}
+
+export function rememberProvision(machine, poolId, choice) {
+  const all = shared(MAGPIE_OK) ?? {};
+  const row = { ...(all[machine ?? ""] ?? {}) };
+  if (choice) row[String(poolId)] = choice; else delete row[String(poolId)];
+  setShared(MAGPIE_OK, { ...all, [machine ?? ""]: row });
+}
+
+/// The master switch read: absent is ON (D5 default).
+export function autoProvision(machine) {
+  return ((shared(MAGPIE_AUTO) ?? {})[machine ?? ""] ?? true) !== false;
+}
+
+/// The provision terminal: install (when asked) then join, ONE terminal the
+/// person watches. The launch key is planted now and read LATE — after the
+/// installer had its go — so the recorded command line keeps only the
+/// "$PMK" reference; nothing secret ever rides argv. The join is magpie's
+/// additive spell (`provider add remote-magpie … id=<pool>`): pools already
+/// on the machine stay, `id=<pool>` namespaces the new one.
+export async function poolProvisionArgv(machine, poolId, install) {
+  const profile = poolProfiles()[String(poolId)];
+  if (!profile) throw new Error('no pool profile "' + String(poolId) + '" — reconnect the pool in the panel');
+  const base = poolBase(profile.endpoint);
+  if (!base) throw new Error("the pool profile has no endpoint — reconnect the pool in the panel");
+  const file = await handoffFile(machine, String(profile.launchKey));
+  if (!file)
+    throw new Error("no RAM handoff on this machine — the pool key refuses to ride argv (docs/arch-magpie-source.md §5)");
+  const die = '{ echo \'provider credential file missing (session ended?) — retry from the menu\'; exit 1; }';
+  const join = 'PMK="$(cat ' + file + ' 2>/dev/null)"; [ -n "$PMK" ] || ' + die + "; rm -f " + file
+    + '; echo "adding pool ' + shellQuote(String(poolId)) + ' (additive — pools already on this machine stay)…"; '
+    + "magpie provider add remote-magpie \"$PMK\" url=" + shellQuote(base) + " id=" + shellQuote(String(poolId))
+    + '; st=$?; echo; [ $st -eq 0 ] && echo "added pool ' + shellQuote(String(poolId))
+    + ' — click the card again to launch" || echo "join failed (exit $st) — check the address and pool id"';
+  return ["bash", "-c", install
+    ? "echo 'installing magpie (official installer)…'; curl -fsSL https://usemagpie.ai/install.sh | sh; st=$?; [ $st -eq 0 ] || { echo \"install failed (exit $st) — install manually and retry\"; exit $st; }; echo; " + join
+    : join];
+}
+
+/// The panel's rows for one machine+app — the source seam, one call: the
+/// incumbent cc-switch rows verbatim (byte-for-byte what readProviders
+/// returned before this round), or pool rows normalized to the same render
+/// contract ({name, current:false, launchable:true} plus the fields the
+/// launch branch reads). The pool list is harness-independent (D3): every
+/// harness section shows it, the click's app picks the leg. poolId null =
+/// the first recorded pool (the picker refines this in T5).
+export async function panelRows(machine, app, poolId = null) {
+  const source = activeSource(machine, await sourceDetect(machine));
+  if (source !== "magpie") return readProviders(machine, app);
+  const pool = String(poolId ?? Object.keys(poolProfiles())[0] ?? "");
+  if (!pool || !poolProfiles()[pool]) return [];
+  return (await readCards("magpie", machine, app, pool)).map(c => ({
+    name: c.name, current: false, launchable: true, reason: "",
+    kind: c.kind, pool_prefix: c.pool_prefix, payload: c.payload,
+  }));
+}
+
+/// The panel's view source for one machine — the picker, the row set and
+/// the status row all derive from this one call.
+export async function panelSource(machine) {
+  return activeSource(machine, await sourceDetect(machine));
+}
+
+/// The pool's status-row facts: display name, asserted endpoint, and
+/// whether the launch key may see usage (GET /v1/magpie/limit — a key reads
+/// only its own status). quotas off, an unreadable answer, or no answer at
+/// all all hide the usage entry — the §7 graceful degradation; the rest of
+/// the row stays.
+export async function poolStatus(machine, poolId) {
+  const profile = poolProfiles()[String(poolId)];
+  if (!profile) throw new Error('no pool profile "' + String(poolId) + '" — reconnect the pool in the panel');
+  const base = poolBase(profile.endpoint);
+  let usageOn = false;
+  try {
+    const r = await curlGet(machine, base + "/v1/magpie/limit", profile.launchKey);
+    usageOn = !r.reason && r.json?.quotas === true;
+  } catch { usageOn = false; }
+  return { id: String(poolId), name: String(profile.name ?? poolId), endpoint: base, usageOn };
+}
+
+// ---------------------------------------------------------------------------
+// Cross-source carry classes (magpie round T6, D7): what a cc-switch card
+// does when its launch rides onto a machine whose manager is the pool.
+// "vendor" — the payload is self-sufficient (a global endpoint + its own
+// key): it carries; the advisory says the session pins the carried identity.
+// "manager" — the payload points at A manager (a loopback gateway, the
+// cc-switch router, an official/router contract): carried verbatim it hits
+// the wrong gateway or a 401, and translating needs to read the other
+// manager — refused in v1 (the deferred ODP). Pool cards never enter this:
+// their payload is re-synthesized at the target (D4), nothing carries.
+
+function hostIsLoopback(host) {
+  const h = String(host ?? "").toLowerCase().replace(/\.$/, "");
+  return h === "localhost" || h === "::1" || h === "[::1]" || /^127\.(?:\d{1,3})\.(?:\d{1,3})\.(?:\d{1,3})$/.test(h);
+}
+
+function urlHostIsLoopback(u) {
+  const s = String(u ?? "").trim();
+  if (!s) return false;
+  let rest = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/?#]/)[0].replace(/^[^@]*@/, "");
+  const host = rest.includes("]:") ? rest.slice(0, rest.indexOf("]:") + 1) : rest.split(":")[0];
+  return hostIsLoopback(host);
+}
+
+/// The carry class of one card (pure, for the rig): "vendor" | "manager" |
+/// "pool". codex table values are TOML raw (JSON-quoted strings) — stripped
+/// here before the host test.
+export function crossSourceClass(card, app) {
+  if (card?.kind === "pool-provider" || card?.kind === "pool-group") return "pool";
+  if (app === "codex") {
+    if (card.launchable === false || card.reason === "router") return "manager";
+    for (const [k, v] of Object.entries(card.table ?? {}))
+      if ((k === "base_url" || k.endsWith(".base_url")) && urlHostIsLoopback(String(v ?? "").replace(/^["']|["']$/g, "")))
+        return "manager";
+    return "vendor";
+  }
+  if (typeof card?.settings?.env?.ANTHROPIC_BASE_URL === "string" && urlHostIsLoopback(card.settings.env.ANTHROPIC_BASE_URL))
+    return "manager";
+  return "vendor";
+}
+
+/// Validate the Connect-pool form (pure, for the rig): a null return means
+/// the profile is writable as-is, a string is the sentence the dialog shows.
+/// The pool id becomes the profile key AND the model namespace prefix, so it
+/// is a slug; the two keys are both required — admin “any” for reading the
+/// pool, the launch gateway key for launching (D2/D4).
+export function validPoolProfile(p) {
+  if (!p || typeof p !== "object") return "fill in the pool's details";
+  const id = String(p.id ?? "").trim();
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) return "the pool id must be a short slug (lowercase letters, digits, dashes) — it prefixes every model id, e.g. office";
+  if (!String(p.endpoint ?? "").trim()) return "the endpoint is required — copy it from the server's Gateway → Connect page";
+  if (!String(p.adminKey ?? "").trim()) return "the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <id> any)";
+  if (!String(p.launchKey ?? "").trim()) return "the launch key is required — a regular enabled gateway key (never reuse the admin key for launches)";
+  return null;
+}
+
 
 /// Providers of one machine (null: this one), cc-switch's order, current first.
 /// Throws when sqlite3 or the database is missing — callers show a hint row.

@@ -8,7 +8,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
-import { readProviders, launchArgv, HARNESS, cardNote } from "./providers.js";
+import { panelRows, launchArgv, launchPool, provisionState, HARNESS, cardNote } from "./providers.js";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
@@ -75,7 +75,7 @@ export default class AgentMenu extends View {
     this.launchNote = "";
     cx.notify();
     cx.spawn(async cx => {
-      try { this.providers = await readProviders(machine, key); }
+      try { this.providers = await panelRows(machine, key); }
       catch (e) { this.note = String(e?.message ?? e); }
       cx.notify();
     });
@@ -86,6 +86,24 @@ export default class AgentMenu extends View {
     const app = this.sub;
     cx.spawn(async cx => {
       try {
+        // Pool cards (magpie round T5): the same duality as the panel's
+        // click, minus the heavy provisioning — a machine not on the pool
+        // gets pointed at the Providers panel, where the install/direct
+        // dialog lives. A connected machine launches straight away.
+        if (p.kind === "pool-provider" || p.kind === "pool-group") {
+          const state = await provisionState(space?.machine ?? null, p.pool_prefix);
+          if (state.action !== "none") {
+            this.launchNote = state.action === "blocked" ? state.detail
+              : "this machine is not on pool " + p.pool_prefix + " yet — open the Providers panel and click the card to provision it (install or direct)";
+            cx.notify();
+            return;
+          }
+          const info = {};
+          const argv = await launchPool(p, [], space?.machine ?? null, app, info);
+          closeOverlay(props().overlay);
+          run("tab.new", { name: HARNESS[app].title + " (" + p.name + ")", space: space?.id, argv });
+          return;
+        }
         // src: the machine the shown cards were READ from (stashed in
         // expand), not a launch-time re-read — same-machine submenu launches
         // stay same-machine, and a space switch mid-menu degrades to the
@@ -168,7 +186,7 @@ export default class AgentMenu extends View {
           }, n, "cc-switch", true));
         }
         else rows.push(this.subRow("sub-" + i, p.name, cx => { this.launchProvider(p, cx); }, n,
-          p.current ? "current" : ""));
+          p.kind === "pool-provider" || p.kind === "pool-group" ? "pool" : p.current ? "current" : ""));
       });
     }
     return v_flex().id("sub").children(rows);
