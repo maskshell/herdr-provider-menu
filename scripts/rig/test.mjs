@@ -52,13 +52,54 @@ ok("twin: providers.js byte-identical across both packages");
   if (fs.existsSync(UP + "/sheet-tabs/main.js")) {
     const a = String(fs.readFileSync(UP + "/sheet-tabs/main.js")).split("\n").find(l => l.includes('button("tab-new"'));
     const b = forkLine(pmt);
-    const diff = String(fs.readFileSync(UP + "/sheet-tabs/main.js")).split("\n")
-      .filter((l, i) => l !== String(fs.readFileSync(pmt)).split("\n")[i]).length;
-    assert.equal(diff, 1, `provider-menu-tabs vs factory sheet-tabs: exactly one differing line (got ${diff})`);
-    assert(a.includes('"new-menu"') && b.includes('"agent-menu"'), "the differing line is the tab-new overlay target");
+    assert(a.includes('"new-menu"') && b.includes('"agent-menu"'), "the overlay line is the tab-new target");
     const strip = l => l.replace(/new-menu|agent-menu/, "MENU").trim();
-    assert.equal(strip(a), strip(b), "the differing line differs only in the overlay target (rest of line equal)");
-    ok("fork pin: provider-menu-tabs is the factory sheet-tabs with only the overlay target swapped");
+    assert.equal(strip(a), strip(b), "the overlay line differs only in the overlay target (rest of line equal)");
+    // The declared delta (2026-12-08): the fork = the factory sheet-tabs +
+    // the overlay target swap + the Providers button — these exact added
+    // lines and three substituted panelButton lines, nothing else. Any
+    // other drift from the factory fails the pin (re-port discipline).
+    const DELTA = [
+      "// The docked provider panel in the shown layout (ours, not the toggle pill):",
+      "// the Providers button shows only when the layout mounts it, active while",
+      "// the node is visible — the layout node's own hidden flag is the state, the",
+      "// same node the panel's close button hides.",
+      "function findPm(n) {",
+      "  if (n?.content?.mod === \"provider-menu\" && n.content.props?.role !== \"toggle\") return n;",
+      "  for (const c of n?.children ?? []) { const hit = findPm(c); if (hit) return hit; }",
+      "  return null;",
+      "}",
+      "",
+      "    const pm = findPm(root);",
+      "        .when(Boolean(pm), el => el.child(panelButton(\"providers\", \"Providers\", \"mods/provider-menu-tabs/providers.svg\", pm)))",
+    ];
+    const SUBS = [
+      ["        .child(button(\"tab-new\", svg(\"mods/workspace-chrome/plus.svg\").size(15), \"New tab\", () => openOverlay({ mod: \"new-menu\", kind: \"popup\", width: 250, height: 512 }))))",
+       "        .child(button(\"tab-new\", svg(\"mods/workspace-chrome/plus.svg\").size(15), \"New tab\", () => openOverlay({ mod: \"agent-menu\", kind: \"popup\", width: 250, height: 512 }))))"],
+      ["    const panelButton = (id, label, icon) => {",
+       "    const panelButton = (id, label, icon, pmNode) => {"],
+      ["      const on = panel && !panel.hidden && body?.active === id;",
+       "      const on = pmNode ? Boolean(!pmNode.hidden) : (panel && !panel.hidden && body?.active === id);"],
+      ["        .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));",
+       "        .on_click((_e, cx) => pmNode ? run(\"layout.toggle\", { id: pmNode.id }) : this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));"],
+    ];
+    const A = String(fs.readFileSync(UP + "/sheet-tabs/main.js")).split("\n");
+    const B = String(fs.readFileSync(pmt)).split("\n");
+    let i = 0, j = 0;
+    const used = new Set(), subs = new Set();
+    while (i < A.length && j < B.length) {
+      if (A[i] === B[j]) { i++; j++; continue; }
+      const di = DELTA.findIndex((d, k) => !used.has(k) && d === B[j]);
+      if (di >= 0) { used.add(di); j++; continue; }
+      const si = SUBS.findIndex(([f, g], k) => !subs.has(k) && f === A[i] && g === B[j]);
+      if (si >= 0) { subs.add(si); i++; j++; continue; }
+      break;
+    }
+    assert.equal(i, A.length, `fork pin: factory line ${i} not matched in the fork: ${JSON.stringify(A[i])}`);
+    assert.equal(j, B.length, `fork pin: unexpected fork line ${j}: ${JSON.stringify(B[j])}`);
+    assert.equal(used.size, DELTA.length, "fork pin: not every declared delta line was found");
+    assert.equal(subs.size, SUBS.length, "fork pin: not every declared substitution was found");
+    ok("fork pin: provider-menu-tabs = factory sheet-tabs + overlay target + the Providers button delta (13 added, 3 substituted lines)");
   } else {
     console.log("# skip: sibling herdr-app checkout not found — provider-menu-tabs diff pin not runnable here");
   }
@@ -1197,11 +1238,17 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert.equal(prov.activeSource("B", { ccswitch: false, magpie: true }), "magpie", "pool only -> magpie");
   herdr.setShared(prov.SOURCE, { B: "magpie" });
   assert.equal(prov.activeSource("B", { ccswitch: false, magpie: true }), "magpie", "recorded choice respected");
-  assert.equal(prov.activeSource("B", { ccswitch: false, magpie: false }), null, "recorded magpie, profiles gone -> null (stale record, not an error)");
-  assert.equal(prov.activeSource("B", { ccswitch: true, magpie: false }), "cc-switch", "recorded magpie, no profiles but a db -> incumbent");
+  assert.equal(prov.activeSource("B", { ccswitch: false, magpie: false }), "magpie", "recorded pool view with no pools -> the empty state (a recorded choice IS the view, 2026-12-08)");
+  assert.equal(prov.activeSource("B", { ccswitch: true, magpie: false }), "magpie", "recorded pool wins over an incumbent db — the other tab is one click away");
+  herdr.setShared(prov.SOURCE, { B: "cc-switch" });
+  assert.equal(prov.activeSource("B", { ccswitch: false, magpie: true }), "cc-switch", "recorded cc-switch without a db keeps the tab (its read note shows inside)");
   herdr.setShared(prov.SOURCE, { A: "magpie" });
   assert.equal(prov.activeSource("A", { ccswitch: true, magpie: true }), "magpie", "recorded magpie over a db machine is honored");
-  ok("activeSource: recorded > incumbent > pool > null, stale falls back");
+  herdr.setShared(prov.SOURCE, {});
+  assert.equal(prov.activeSource("A", { ccswitch: true, magpie: true }), "cc-switch", "no record -> incumbent cc-switch (D9)");
+  assert.equal(prov.activeSource("B", { ccswitch: false, magpie: true }), "magpie", "no record, pool only -> magpie");
+  assert.equal(prov.activeSource("B", { ccswitch: false, magpie: false }), null, "nothing anywhere -> null (neither tab active)");
+  ok("activeSource: recorded = view selector (always honored); fallback = incumbent > pool > null");
 
   // unified cards: the cc-switch branch wraps readProviders VERBATIM
   const raw = await prov.readProviders("A", "claude");
@@ -1216,6 +1263,27 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
 
   herdr.setShared(prov.POOLS, {});
   herdr.setShared(prov.SOURCE, {});
+}
+
+// --- pool profile management (2026-12-08 ruling): the panel's forget
+// control drops the profile AND every machine's provision record -----------
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+
+  herdr.setShared(prov.POOLS, {
+    nas: { name: "NAS", endpoint: "http://nas:3425", adminKey: "mk-1", launchKey: "gk-1" },
+    office: { name: "Office", endpoint: "http://office:3425", adminKey: "mk-2", launchKey: "gk-2" },
+  });
+  herdr.setShared(prov.MAGPIE_OK, { A: { nas: "direct" }, B: { nas: "provision", office: "direct" } });
+  prov.forgetPool("nas");
+  assert.deepEqual(Object.keys(prov.poolProfiles()), ["office"], "forget drops only the named profile");
+  assert.deepEqual(herdr.shared(prov.MAGPIE_OK), { B: { office: "direct" } }, "provision records for the forgotten pool go on every machine; other pools keep");
+  prov.forgetPool("not-there");
+  assert.deepEqual(herdr.shared(prov.POOLS), { office: herdr.shared(prov.POOLS).office }, "forgetting an unknown id is a no-op, not a clobber");
+  herdr.setShared(prov.POOLS, {});
+  herdr.setShared(prov.MAGPIE_OK, {});
+  ok("forgetPool: profile + all-machine provision records, unknown id no-op");
 }
 
 // --- magpie round T2: pool read backend — Management API client via the
@@ -1549,22 +1617,158 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   const { spawnSync } = await import("node:child_process");
   const REPO = ROOT + "/../..";
   const FACTORY = {
-    sheet: { id: "root", type: "row", children: [
-      { id: "sidebar", type: "column", children: [
-        { id: "sidebar-top", type: "block", size: { px: 46 }, content: { mod: "sheet-side" } },
-        { id: "spaces", type: "block", size: { weight: 1 }, content: { mod: "sheet-side" } },
-        { id: "sidebar-footer", type: "block", size: { px: 32 }, content: { mod: "sheet-side" } } ] },
-      { id: "work", type: "column", children: [
-        { id: "tabs", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
-        { id: "work-body", type: "row", children: [
-          { id: "sheet", type: "row", children: [
-            { id: "main", type: "block" },
-            { id: "panel", type: "column", children: [
-              { id: "panel-body", type: "stack", children: [ { id: "files", type: "block", content: { mod: "files" } } ] } ] } ] } ] } ] } ] },
-    tabs: { id: "root", type: "row", children: [
-      { id: "work", type: "column", children: [
-        { id: "tabs", type: "block", size: { px: 42 }, content: { mod: "tabs" } },
-        { id: "inner", type: "row", padding: 10, gap: 6, children: [ { id: "main", type: "block" } ] } ] } ] },
+    sheet: {
+     "id": "root",
+     "type": "row",
+     "children": [
+      {
+       "id": "sidebar",
+       "type": "column",
+       "children": [
+        {
+         "id": "sidebar-top",
+         "type": "block",
+         "size": {
+          "px": 46
+         },
+         "content": {
+          "mod": "sheet-side"
+         }
+        },
+        {
+         "id": "spaces",
+         "type": "block",
+         "size": {
+          "weight": 1
+         },
+         "content": {
+          "mod": "sheet-side"
+         }
+        },
+        {
+         "id": "sidebar-footer",
+         "type": "block",
+         "size": {
+          "px": 32
+         },
+         "content": {
+          "mod": "sheet-side"
+         }
+        }
+       ]
+      },
+      {
+       "id": "work",
+       "type": "column",
+       "children": [
+        {
+         "id": "tabs",
+         "type": "block",
+         "size": {
+          "px": 46
+         },
+         "content": {
+          "mod": "sheet-tabs"
+         }
+        },
+        {
+         "id": "work-body",
+         "type": "row",
+         "resizable": false,
+         "children": [
+          {
+           "id": "sheet-left-margin",
+           "type": "row",
+           "size": {
+            "px": 8
+           },
+           "hidden": true,
+           "children": []
+          },
+          {
+           "id": "sheet",
+           "type": "row",
+           "children": [
+            {
+             "id": "main",
+             "type": "block",
+             "content": {
+              "tab": "active"
+             }
+            },
+            {
+             "id": "panel",
+             "type": "column",
+             "children": [
+              {
+               "id": "panel-body",
+               "type": "stack",
+               "children": [
+                {
+                 "id": "files",
+                 "type": "block",
+                 "content": {
+                  "mod": "files"
+                 }
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "sheet-right-margin",
+           "type": "row",
+           "size": {
+            "px": 8
+           },
+           "hidden": true,
+           "children": []
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    tabs: {
+     "id": "root",
+     "type": "row",
+     "children": [
+      {
+       "id": "work",
+       "type": "column",
+       "children": [
+        {
+         "id": "tabs",
+         "type": "block",
+         "size": {
+          "px": 42
+         },
+         "content": {
+          "mod": "tabs"
+         }
+        },
+        {
+         "id": "inner",
+         "type": "row",
+         "padding": 10,
+         "gap": 6,
+         "children": [
+          {
+           "id": "main",
+           "type": "block",
+           "content": {
+            "tab": "active"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
   };
   const seedHome = (name, factory) => {
     const home = ROOT + "/homeInst-" + name;
@@ -1579,26 +1783,40 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   const install = (home) => spawnSync("sh", [REPO + "/scripts/p1-install.sh"], {
     env: { ...process.env, HERDR_APP_HOME: home, USER: "rigger" }, encoding: "utf8" });
 
-  // sheet shape: the bar wraps in place, the panel docks at the root (T3 spike decision)
+  // sheet shape: the bar fork replaces the sheet-tabs block in place (its own
+  // Providers button — no pill row), the panel docks into work-body under the
+  // bar, which spans it again (2026-12-08 ruling)
   const homeS = seedHome("sheet", FACTORY.sheet);
   const runS = install(homeS);
   assert.equal(runS.status, 0, "installer exits 0 on a sheet factory: " + ((runS.stderr || "") + (runS.stdout || "")).slice(-200));
   const cloneS = JSON.parse(fs.readFileSync(homeS + "/layouts/main-rigger.json"));
   const work = cloneS.children.find(c => c.id === "work");
-  const row = work.children[0];
-  assert.equal(row.id, "tabs-row");
-  assert.equal(row.size.px, 46);
-  assert.equal(row.children[0].content.mod, "provider-menu-tabs");
-  assert.deepEqual(row.children[0].size, { weight: 1 });
-  assert.equal(row.children[1].content.props.role, "toggle");
-  assert.equal(work.children[1].id, "work-body", "work-body untouched after the bar");
-  assert.equal(cloneS.children.length, 3, "panel docked as a third root column");
-  assert.equal(cloneS.children[2].content.mod, "provider-menu");
+  const bar = work.children[0];
+  assert.equal(bar.id, "tabs", "the bar block keeps its factory id");
+  assert.equal(bar.content.mod, "provider-menu-tabs", "the bar is the sheet fork");
+  assert.deepEqual(bar.size, { px: 46 }, "the bar keeps the factory's px height (no pill row beside it)");
+  const body = work.children[1];
+  assert.equal(body.id, "work-body", "work-body follows the bar");
+  const docked = body.children.find(c => c.content?.mod === "provider-menu");
+  assert(docked, "the panel sits inside work-body (under the spanning bar)");
+  assert.deepEqual(body.divider, { width: 1, color: "border", hover: "accent", active: "accent" }, "the panel boundary carries the drag divider");
+  assert.equal(body.resizable, true, "the docked row is resizable (the factory ships work-body resizable:false — without the flip the handle never renders)");
+  assert.equal(docked.size.px, 280, "panel keeps its width spec");
+  assert.equal(cloneS.children.length, 2, "no third root column");
   assert.equal(cloneS.cloned_from.name, "main");
   assert.equal(cloneS.cloned_from.base_fp, "fp-sheet");
   assert(fs.existsSync(homeS + "/mods/provider-menu-tabs/main.js"), "sheet fork copied");
   assert(fs.existsSync(homeS + "/mods/my-tabs/main.js"), "tabs fork copied too — both install unconditionally");
-  ok("installer (sheet factory): in-place bar wrap, root dock, lineage stamped, both forks carried");
+  ok("installer (sheet factory): in-place bar fork, work-body dock, lineage stamped, both forks carried");
+
+  // upgrade: a clone docked by the pre-2026-12-08 installer carries the divider
+  // but not the resizable flip — the re-run turns the flag on and says so
+  body.resizable = false;
+  fs.writeFileSync(homeS + "/layouts/main-rigger.json", JSON.stringify(cloneS));
+  const runU = install(homeS);
+  assert.equal(runU.status, 0, "upgrade run exits 0");
+  assert(((runU.stdout || "")).includes("became draggable"), "the resizable flip prints what it did");
+  assert.equal(JSON.parse(fs.readFileSync(homeS + "/layouts/main-rigger.json")).children.find(c => c.id === "work").children[1].resizable, true, "the upgrade turn the flag on");
 
   // tabs shape: the v0.6 behavior unchanged
   const homeT = seedHome("tabs", FACTORY.tabs);
@@ -1615,7 +1833,8 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   ok("installer (tabs factory): v0.6 shell-wrap behavior unchanged, padding/gap carried");
 
   // hand-made sheet-shape personal layout: walked per-block (D5) — the stock
-  // sheet bar becomes provider-menu-tabs, panel docks, pill wraps
+  // sheet bar becomes provider-menu-tabs (no pill: the fork carries its own
+  // button), panel docks at the root (this hand-made layout has no work-body)
   fs.writeFileSync(homeS + "/layouts/side.json", JSON.stringify({ id: "root", type: "row", children: [
     { id: "bar", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
     { id: "m", type: "block" } ] }));
@@ -1628,9 +1847,9 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   const runW = install(homeS);
   assert.equal(runW.status, 0, "sheet re-run exits 0");
   const side = JSON.parse(fs.readFileSync(homeS + "/layouts/side.json"));
-  assert.equal(side.children[0].id, "tabs-row", "the walked sheet fork is pill-wrapped in place");
-  assert.equal(side.children[0].children[0].content.mod, "provider-menu-tabs", "sheet bar walked to the sheet fork");
-  assert.equal(side.children[0].children[1].content.props.role, "toggle");
+  assert.equal(side.children[0].id, "bar", "the walked sheet fork keeps its place (no pill row)");
+  assert.equal(side.children[0].content.mod, "provider-menu-tabs", "sheet bar walked to the sheet fork");
+  assert.deepEqual(side.children[0].size, { px: 46 }, "the walked bar keeps its own size");
   assert.equal(side.children[1].id, "m", "the layout's own blocks stay put");
   assert.equal(side.children[2].content.mod, "provider-menu", "panel docked into the hand-made sheet layout");
   const runW2 = install(homeT);
@@ -1639,6 +1858,52 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert.equal(plain.children[0].id, "tabs-row", "plain tabs bar pill-wrapped");
   assert.equal(plain.children[0].children[0].content.mod, "my-tabs", "plain tabs bar walked to the tabs fork (D5, existing mechanic)");
   ok("installer (walk): per-block wiring on hand-made layouts of both generations");
+
+  // migration: a clone in the FIRST sheet shape (pill row beside the fork,
+  // panel as a root-level third column — what this installer shipped before
+  // 2026-12-08) moves under the bar and loses the pill on the next run
+  const oldShape = { id: "root", type: "row", children: [
+      { id: "work", type: "column", children: [
+        { id: "tabs-row", type: "row", size: { px: 46 }, children: [
+          { id: "tabs", type: "block", size: { weight: 1 }, content: { mod: "provider-menu-tabs" } },
+          { id: "provider-toggle", type: "block", size: { px: 104 }, content: { mod: "provider-menu", props: { role: "toggle" } } } ] },
+        { id: "work-body", type: "row", resizable: false, children: [
+          { id: "sheet-left-margin", type: "row", size: { px: 8 }, hidden: true, children: [] },
+          { id: "sheet", type: "row", children: [ { id: "main", type: "block", content: { tab: "active" } } ] },
+          { id: "sheet-right-margin", type: "row", size: { px: 8 }, hidden: true, children: [] } ] } ] },
+      { id: "provider-menu-panel", type: "block", size: { px: 280 }, min: 200, content: { mod: "provider-menu" } } ],
+    cloned_from: { name: "main", version: "0.6.0", base_fp: "fp-sheet" } };
+  const homeM = seedHome("migrate", FACTORY.sheet);
+  fs.writeFileSync(homeM + "/layouts/main-rigger.json", JSON.stringify(oldShape));
+  fs.writeFileSync(homeM + "/shared.json", JSON.stringify({ layout: "main-rigger" }));
+  const runM = install(homeM);
+  assert.equal(runM.status, 0, "migration run exits 0");
+  const migrated = JSON.parse(fs.readFileSync(homeM + "/layouts/main-rigger.json"));
+  const mWork = migrated.children.find(c => c.id === "work");
+  assert.equal(mWork.children[0].id, "tabs", "the pill row unwraps back to the bare fork block");
+  assert.deepEqual(mWork.children[0].size, { px: 46 }, "the fork regains the bar's px height");
+  const mBody = mWork.children.find(c => c.id === "work-body");
+  const mSpot = mBody.children.findIndex(c => c.content?.mod === "provider-menu");
+  assert.notEqual(mSpot, -1, "the panel now sits inside work-body");
+  assert.equal(mBody.children[mBody.children.length - 1].id, "sheet-right-margin", "the panel slid in before the trailing margin");
+  assert.deepEqual(mBody.divider, { width: 1, color: "border", hover: "accent", active: "accent" }, "the migrated boundary gets the drag divider");
+  assert.equal(mBody.resizable, true, "the migrated row flips resizable on (the flag ships false in the factory)");
+  assert.equal(migrated.children.length, 1, "no third root column any more");
+  assert(((runM.stdout || "")).includes("moved under the tab bar"), "the migration prints what it did");
+  assert(((runM.stdout || "")).includes("pill came out"), "the unwrap prints what it did");
+  // a hand-placed panel (no installer id) never moves
+  const homeK = seedHome("keep", FACTORY.sheet);
+  const handMade = { id: "root", type: "row", children: [
+    { id: "my-own-panel", type: "block", size: { px: 280 }, content: { mod: "provider-menu" } },
+    { id: "work", type: "column", children: [
+      { id: "tabs", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
+      { id: "work-body", type: "row", children: [ { id: "sheet", type: "row", children: [ { id: "main", type: "block" } ] } ] } ] } ] };
+  fs.writeFileSync(homeK + "/layouts/keep.json", JSON.stringify(handMade));
+  const runK = install(homeK);
+  assert.equal(runK.status, 0, "keep run exits 0");
+  const kept = JSON.parse(fs.readFileSync(homeK + "/layouts/keep.json"));
+  assert.equal(kept.children[0].id, "my-own-panel", "a hand-placed panel block never moves");
+  ok("installer (migration): first-sheet-shape clones move under the bar + lose the pill; hand-placed panels keep");
 
   // drift detail: bump the factory fp and add a mod — the fold must name the gain,
   // the guidance sentences must print, and the clone file must stay byte-identical
@@ -1683,6 +1948,6 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   }
   ok("installer (unreadable factory main): honest sentence, no clone, walk still runs — missing and invalid both");
 
-  fs.rmSync(homeS, { recursive: true, force: true });
-  fs.rmSync(homeT, { recursive: true, force: true });
+  for (const h of ["sheet", "tabs", "migrate", "keep"])
+    fs.rmSync(`${ROOT}/homeInst-${h}`, { recursive: true, force: true });
 }

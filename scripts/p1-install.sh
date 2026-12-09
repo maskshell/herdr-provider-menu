@@ -7,9 +7,11 @@
 #   agent-menu/mods/agent-menu         the + popup with cc-switch submenus
 #   agent-menu/mods/my-tabs            tabs clone wiring + to that popup
 #   agent-menu/mods/provider-menu-tabs sheet-tabs clone wiring + to that popup
-# Plus the layout work: a once-created main clone named after you (panel +
-# reopen pill docked), the panel docked into your other personal layouts,
-# and the alt-p / cmd-shift-b toggle key. Herdr reloads keys.json live.
+# Plus the layout work: a once-created main clone named after you (panel
+# docked under the tab bar, which spans it; the sheet-era bar carries its
+# own Providers button, tabs-era layouts get a reopen pill), the panel
+# docked into your other personal layouts, and the alt-p / cmd-shift-b
+# toggle key. Herdr reloads keys.json live.
 set -eu
 
 CFG="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
@@ -121,6 +123,108 @@ def modset(n, acc):
         for ch in n:
             modset(ch, acc)
 
+def body_spot(doc):
+    # The work column's body row (factory id "work-body"): [left margin,
+    # sheet area, right margin]. The panel slides in before the trailing
+    # margin, inside the same insets as the Files/Changes column.
+    def visit(n):
+        if isinstance(n, dict):
+            if n.get("id") == "work-body" and n.get("type") == "row" and isinstance(n.get("children"), list):
+                return n
+            for ch in n.get("children", []):
+                hit = visit(ch)
+                if hit is not None:
+                    return hit
+        elif isinstance(n, list):
+            for ch in n:
+                hit = visit(ch)
+                if hit is not None:
+                    return hit
+        return None
+    return visit(doc)
+
+def in_body(body):
+    return any(isinstance(ch, dict) and isinstance(ch.get("content"), dict)
+               and ch["content"].get("mod") == "provider-menu" for ch in body.get("children", []))
+
+def stamp_boundary(body):
+    # The panel boundary gets the factory's own divider treatment (the
+    # Files/Changes panel edge carries the same line): a visible border
+    # with hover/active accent, which is also the drag affordance. The
+    # factory marks its chrome rows non-resizable (work-body among them),
+    # and a non-resizable row renders no drag handle — the divider line
+    # paints, but there is no hover, no resize cursor, no drag. With the
+    # panel docked the row owns a user boundary, so the clone turns the
+    # flag back on.
+    body.setdefault("divider", {"width": 1, "color": "border", "hover": "accent", "active": "accent"})
+    body["resizable"] = True
+
+def dock_into(doc):
+    body = body_spot(doc)
+    if body is None or in_body(body):
+        return False
+    stamp_boundary(body)
+    kids = body["children"]
+    at = len(kids)
+    if at > 0 and isinstance(kids[-1], dict) and str(kids[-1].get("id", "")).endswith("-margin"):
+        at -= 1
+    kids.insert(at, json.loads(json.dumps(PANEL)))
+    return True
+
+def migrate_root_panel(doc):
+    # 2026-12-08: layouts the earlier sheet shape docked as a root-level
+    # third column move under the tab bar (the bar spans them again). Only
+    # the installer's own block moves — a provider-menu panel with our id
+    # sitting directly in the root's children — and only into a work-body
+    # row; anything hand-made keeps its place.
+    kids = doc.get("children") if isinstance(doc.get("children"), list) else []
+    at = next((i for i, ch in enumerate(kids)
+               if isinstance(ch, dict) and ch.get("id") == "provider-menu-panel"
+               and isinstance(ch.get("content"), dict) and ch["content"].get("mod") == "provider-menu"), None)
+    if at is None:
+        return False
+    panel = kids.pop(at)
+    body = body_spot(doc)
+    if body is None or in_body(body):
+        kids.insert(at, panel)
+        return False
+    stamp_boundary(body)
+    bk = body["children"]
+    spot = len(bk) - (1 if bk and isinstance(bk[-1], dict) and str(bk[-1].get("id", "")).endswith("-margin") else 0)
+    bk.insert(spot, panel)
+    return True
+
+def unwrap_pill(doc):
+    # The pill row this installer wrapped around a provider-menu-tabs bar
+    # comes out: the bar's own Providers button covers it. Only the exact
+    # wrapped shape (a tabs-row holding the fork and the toggle pill) is
+    # touched — hand-made rows keep.
+    def visit(n):
+        if isinstance(n, dict):
+            kids = n.get("children")
+            if isinstance(kids, list):
+                for i, ch in enumerate(kids):
+                    if (isinstance(ch, dict) and ch.get("id") == "tabs-row" and ch.get("type") == "row"
+                            and isinstance(ch.get("children"), list) and len(ch["children"]) == 2
+                            and isinstance(ch["children"][0], dict) and isinstance(ch["children"][0].get("content"), dict)
+                            and ch["children"][0]["content"].get("mod") == "provider-menu-tabs"
+                            and isinstance(ch["children"][1], dict) and isinstance(ch["children"][1].get("content"), dict)
+                            and ch["children"][1]["content"].get("mod") == "provider-menu"
+                            and (ch["children"][1].get("content").get("props") or {}).get("role") == "toggle"):
+                        fork = ch["children"][0]
+                        fork["size"] = {"px": (ch.get("size") or {}).get("px", 46)}
+                        kids[i] = fork
+                        return True
+                for ch in kids:
+                    if visit(ch):
+                        return True
+        elif isinstance(n, list):
+            for ch in n:
+                if visit(ch):
+                    return True
+        return False
+    return visit(doc)
+
 fps = installed_fps()
 created = False
 
@@ -175,20 +279,19 @@ if cur == "main" and not os.path.exists(name_path):
         else:
             work_col, tabs_node = found[pick]
             if pick == "sheet-tabs":
-                # sheet shape: swap the bar block in place for a row carrying the
-                # provider-menu-tabs fork + the pill; the work column's other
-                # children (work-body and friends) are untouched.
+                # sheet shape: the provider-menu-tabs fork replaces the
+                # sheet-tabs block in place — the fork draws its own Providers
+                # button in the bar (the same panelButton as Files/Changes),
+                # so no pill row. The panel docks into the work-body row,
+                # beside the Files/Changes column: under the bar, which spans
+                # it again (2026-12-08 ruling; the root-level third column of
+                # the first sheet clone is retired — re-running migrates it).
                 bar_px = tabs_node.get("size", {}).get("px", 46)
                 fork = json.loads(json.dumps(tabs_node))
                 fork["content"]["mod"] = "provider-menu-tabs"
-                fork["size"] = {"weight": 1}
-                row = {"id": "tabs-row", "type": "row", "size": {"px": bar_px},
-                       "children": [fork, json.loads(json.dumps(PILL))]}
-                work_col["children"] = [row if ch is tabs_node else ch for ch in work_col.get("children", [])]
-                # panel dock: a third root column, the same mechanism the
-                # personal-layout walk uses — decided by the T3 sandbox spike
-                # (2026-12-07: persists across spaces beside the work area).
-                if isinstance(doc.get("children"), list) and not any(
+                fork["size"] = {"px": bar_px}
+                work_col["children"] = [fork if ch is tabs_node else ch for ch in work_col.get("children", [])]
+                if not dock_into(doc) and isinstance(doc.get("children"), list) and not any(
                         isinstance(ch, dict) and isinstance(ch.get("content"), dict) and ch["content"].get("mod") == "provider-menu"
                         for ch in doc["children"]):
                     doc["children"].append(json.loads(json.dumps(PANEL)))
@@ -300,13 +403,15 @@ def has(n, mod, role=None):
         return any(has(ch, mod, role) for ch in n)
     return False
 def wrap_tabs(n):
+    # Only the tabs-era fork gets a pill row: the sheet-era bar draws its own
+    # Providers button, so a pill beside it would be a second control.
     if isinstance(n, dict):
         kids = n.get("children")
         if isinstance(kids, list):
             for i, ch in enumerate(kids):
                 c = ch.get("content") if isinstance(ch, dict) else None
                 if (isinstance(ch, dict) and ch.get("type") == "block"
-                        and isinstance(c, dict) and c.get("mod") in ("my-tabs", "provider-menu-tabs")):
+                        and isinstance(c, dict) and c.get("mod") == "my-tabs"):
                     size = ch.get("size") or {"px": 42 if c.get("mod") == "my-tabs" else 46}
                     tabs = dict(ch)
                     tabs["size"] = {"weight": 1}
@@ -344,12 +449,26 @@ for p in sorted(glob.glob(os.path.join(d, "*.json"))):
     except Exception as e:
         print("  ?", os.path.basename(p), e)
         continue
+    moved = migrate_root_panel(doc)
+    unwrapped = unwrap_pill(doc)
     walk(doc)
     if not has(doc, "provider-menu") and isinstance(doc.get("children"), list):
-        doc["children"].append(json.loads(json.dumps(PANEL)))
-        print(f"  docked provider-menu into {os.path.basename(p)}")
+        if dock_into(doc):
+            print(f"  docked provider-menu into {os.path.basename(p)}")
+        else:
+            doc["children"].append(json.loads(json.dumps(PANEL)))
+            print(f"  docked provider-menu into {os.path.basename(p)} (root — no work-body row)")
         docked += 1
-    if has(doc, "provider-menu") and not has(doc, "provider-menu", "toggle") and wrap_tabs(doc):
+    if body_spot(doc) is not None and in_body(body_spot(doc)) and ("divider" not in body_spot(doc) or body_spot(doc).get("resizable") is not True):
+        got_divider = "divider" not in body_spot(doc)
+        stamp_boundary(body_spot(doc))
+        print(f"  {os.path.basename(p)}: the panel boundary got the divider (drag affordance)" if got_divider
+              else f"  {os.path.basename(p)}: the panel boundary became draggable (the row's resizable flag is on)")
+    if moved:
+        print(f"  {os.path.basename(p)}: the panel moved under the tab bar (the bar spans it again)")
+    if unwrapped:
+        print(f"  {os.path.basename(p)}: the pill came out — the bar's own Providers button covers it")
+    if has(doc, "provider-menu") and not has(doc, "provider-menu", "toggle") and not has(doc, "provider-menu-tabs") and wrap_tabs(doc):
         print(f"  added the reopen pill to {os.path.basename(p)}")
         pilled += 1
     json.dump(doc, open(p, "w"), indent=2)

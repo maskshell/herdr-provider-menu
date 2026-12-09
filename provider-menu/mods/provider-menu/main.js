@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, run, shared, setShared, window, checking, props, openOverlay, closeOverlay, knownAgents, layout, agents, panes, hc, exec } from "herdr";
-import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, provisionState, provisionChoice, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
+import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
 
 /// A degraded synthesis still launches — this names WHY, so the panel note
 /// reads as information, not as a failure (Pi review: probe-miss and
@@ -66,14 +66,17 @@ function panelTarget() {
   return parent && (parent.children ?? []).length === 1 ? parent : node;
 }
 
-/// Whether the layout also mounts a toggle block (props.role === "toggle").
-/// The close button is drawn only when it does: a hidden panel with no toggle
-/// anywhere has no visible way back (only `herdr-app do layout.show`), so a
-/// layout without the pill keeps the panel permanently shown instead. The
-/// two blocks ship as a pair in the layout and in the recipe's install.
+/// Whether the layout offers a visible way back to a hidden panel: either a
+/// toggle block (props.role === "toggle", the tabs-era pill) or the sheet-era
+/// bar fork (provider-menu-tabs), which draws its own Providers button —
+/// the same panelButton as Files/Changes — right in the tab bar. The close
+/// button is drawn only then: a hidden panel with no way back anywhere would
+/// leave `herdr-app do layout.show` as the only door, so a layout with
+/// neither keeps the panel permanently shown instead.
 function hasToggle() {
   const visit = (n) => {
     if (n?.content?.mod === "provider-menu" && n.content.props?.role === "toggle") return true;
+    if (n?.content?.mod === "provider-menu-tabs") return true;
     return (n?.children ?? []).some(visit);
   };
   return visit(layout());
@@ -287,11 +290,16 @@ export default class ProviderMenu extends View {
       try {
         this.avail = await sourceDetect(machine);
         this.source = activeSource(machine, this.avail);
-        const reads = await Promise.all(Object.keys(HARNESS).map(async app => {
-          const rows = await panelRows(machine, app, this.pool);
-          setShared(cacheKey(app), rows);
-          return [app, rows];
-        }));
+        // The pool view with nothing connected has nothing to read — the
+        // empty state renders instead, and the read (which would throw the
+        // no-profile sentence) is skipped, keeping note empty.
+        const noPools = this.source === "magpie" && Object.keys(poolProfiles()).length === 0;
+        const reads = noPools ? Object.keys(HARNESS).map(app => [app, []])
+          : await Promise.all(Object.keys(HARNESS).map(async app => {
+            const rows = await panelRows(machine, app, this.pool);
+            setShared(cacheKey(app), rows);
+            return [app, rows];
+          }));
         this.sections = Object.fromEntries(reads);
         this.src = Object.fromEntries(Object.keys(HARNESS).map(app => [app, machine ?? ""]));
         setShared(SRC, this.src);
@@ -698,11 +706,20 @@ export default class ProviderMenu extends View {
           .when(!on, el => el.bg(t.dim))));
   }
 
-  /// The source picker (D9, magpie round T5): on a machine with BOTH
-  /// managers, one row of two chips — the incumbent cc-switch view and the
-  /// pool view. The choice is remembered per machine (SOURCE) and defaults
-  /// to cc-switch; each chip's click records it and re-reads the list.
-  sourceRow() {
+  /// The source tabs (2026-12-08 ruling: always shown). Both entries render
+  /// on every machine — the magpie tab never hides, so the pool entry and
+  /// its controls are one click away whatever this machine has. The tabs
+  /// name the SOURCES (cc-switch, magpie — the same words the docs use and
+  /// the recorded choice stores); "pool" stays the noun for what the magpie
+  /// view holds (its profiles). Tab-shaped: rounded top, an accent underline
+  /// on the active one. A machine without a cc-switch database dims its tab
+  /// but keeps it clickable — selecting it shows that machine's honest read
+  /// note in the list. The "＋ pool" chip opens the Connect dialog (the
+  /// header carries no source wording at all). The choice is remembered per
+  /// machine (SOURCE) and defaults to the incumbent cc-switch (D9); the
+  /// tabs show the EFFECTIVE source, so a stale record that fell back reads
+  /// as the fallback.
+  sourceTabs() {
     const t = theme();
     const machine = spaces().find(s => s.active)?.machine ?? "";
     const pick = (choice, cx) => {
@@ -710,19 +727,27 @@ export default class ProviderMenu extends View {
       all[machine] = choice;
       setShared(SOURCE, all);
       this.pool = null;
+      this.forgetArm = null;
       this.refresh(cx);
     };
-    const chip = (id, label, on, act) => h_flex().id(id).h(22).px(8).items_center().rounded(6)
-      .border_1().border_color(on ? t.solid : t.input)
-      .when(on, el => el.bg(t.solid).text_color(t.solid_foreground))
-      .cursor_pointer().hover(s => s.bg(on ? t.solid : t.raised))
+    const tab = (id, label, on, dim, act) => h_flex().id(id).h(24).px(10).gap(5).items_center()
+      .rounded_t(6).border_b(2).border_color(on ? t.accent : "#00000000")
+      .when(on, el => el.bg(t.raised))
+      .text_color(on ? t.foreground : dim ? t.dim : t.muted)
+      .cursor_pointer().hover(s => s.bg(on ? t.raised : t.hover))
       .on_click((_e, cx) => act(cx))
-      .child(div().text_size(10.5).child(label));
-    return h_flex().id("source-row").h(26).px(6).gap(6).items_center()
-      .child(div().text_size(10.5).text_color(t.dim).child("view"))
-      .child(div().flex_1())
-      .child(chip("src-ccswitch", "cc-switch", this.source !== "magpie", cx => pick("cc-switch", cx)))
-      .child(chip("src-pool", "pool", this.source === "magpie", cx => pick("magpie", cx)));
+      .child(div().text_size(11).child(label));
+    return h_flex().id("source-tabs").h(26).px(6).gap(2).items_end()
+      .child(tab("src-ccswitch", "cc-switch", this.source === "cc-switch", this.avail?.ccswitch !== true, cx => pick("cc-switch", cx)))
+      .child(tab("src-magpie", "magpie", this.source === "magpie", false, cx => pick("magpie", cx)))
+      // The chip rides a 24px locator box (the tabs' own height, bottom-
+      // aligned like them) so its text center matches the tab labels by
+      // construction — a bottom-margin guess was measured misaligned.
+      .child(h_flex().h(24).flex_none().items_center()
+        .child(h_flex().id("add-pool").h(18).px(7).items_center().rounded(5).border_1().border_color(t.input)
+          .text_color(t.dim).cursor_pointer().hover(s => s.bg(t.raised))
+          .on_click((_e, cx) => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 470, props: { mode: "connect" } }))
+          .child(div().text_size(10).child("＋ pool"))));
   }
 
   /// The pool area (T5): one chip per recorded pool (the picker, when there
@@ -741,14 +766,48 @@ export default class ProviderMenu extends View {
       .on_click((_e, cx) => { if (!on) { this.pool = id; this.refresh(cx); } })
       .child(div().text_size(10).child(label));
     const s = this.poolStatusRow;
+    // The forget control arms on the first click (the move-flow pattern):
+    // "forget" becomes "forget <id>?" in the blocked color; a second click
+    // drops the profile and every machine's provision record for it. Any
+    // other interaction (switching pool, source or space → refresh) disarms.
+    const arm = this.forgetArm === current;
     return v_flex().id("pool-row").px(6).py(2).gap(2)
       .when(pools.length > 1, el => el.child(h_flex().gap(4).child(pools.map(id =>
         chip(id, poolProfiles()[id]?.name ?? id, id === current)))))
-      .child(h_flex().gap(4).items_center()
-        .child(div().text_size(10.5).text_color(t.dim)
+      .child(h_flex().gap(4).items_center().min_w(0)
+        .child(div().text_size(10.5).text_color(t.dim).truncate()
           .child("pool " + (s?.id ?? current) + " · " + (s?.endpoint ?? poolProfiles()[current]?.endpoint ?? "")))
-        .when(s?.usageOn, el => el.child(div().text_size(10.5).text_color(t.dim)
-          .child("· usage on the pool's /me page"))));
+        .when(s?.usageOn, el => el.child(div().text_size(10.5).text_color(t.dim).truncate()
+          .child("· usage on the pool's /me page")))
+        .child(div().flex_1())
+        .child(h_flex().id("pool-forget").h(16).px(6).items_center().rounded(4)
+          .border_1().border_color(arm ? t.blocked : t.input)
+          .text_color(arm ? t.blocked : t.dim)
+          .cursor_pointer().hover(s => s.bg(t.raised))
+          .on_click((_e, cx) => {
+            if (!arm) { this.forgetArm = current; cx.notify(); return; }
+            forgetPool(current);
+            this.forgetArm = null;
+            this.pool = null;
+            this.refresh(cx);
+          })
+          .child(div().text_size(9.5).child(arm ? "forget " + current + "?" : "forget"))));
+  }
+
+  /// The pool view with nothing connected (the always-present pool tab needs
+  /// a real view here): what a pool is, one sentence, and the connect CTA —
+  /// the header's old "connect pool" entry lives here now.
+  poolEmpty() {
+    const t = theme();
+    return v_flex().id("pool-empty").flex_1().px(6).py(10).gap(6)
+      .child(div().text_size(12).text_color(t.muted).child("No pool connected."))
+      .child(div().text_size(11.5).text_color(t.dim)
+        .child("A pool is a magpie gateway: its providers and routing groups show up here as launchable entries on every machine that can reach it. The endpoint and keys stay in this panel's profile, on this machine only."))
+      .child(h_flex().id("pool-empty-cta").h(24).px(10).mt(2).items_center().self_start().rounded(6)
+        .border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground)
+        .cursor_pointer().hover(s => s.bg(t.solid))
+        .on_click((_e, cx) => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 470, props: { mode: "connect" } }))
+        .child(div().text_size(11).child("Connect a pool")));
   }
 
   /// The "?" help for the carry row: what carries, what stays, what "only
@@ -1477,8 +1536,16 @@ export default class ProviderMenu extends View {
       const bad = validPoolProfile(profile);
       if (bad) { this.cNote = bad; cx.notify(); return; }
       const all = shared(POOLS) ?? {};
+      const first = Object.keys(all).length === 0;
       all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey };
       setShared(POOLS, all);
+      // The first pool flips the panel's view to it (machines with no
+      // recorded choice only — a deliberate cc-switch record stands).
+      if (first) {
+        const rec = shared(SOURCE) ?? {};
+        const m = spaces().find(s => s.active)?.machine ?? "";
+        if (!rec[m]) { rec[m] = "magpie"; setShared(SOURCE, rec); }
+      }
       closeOverlay(p.overlay);
     };
     return v_flex().id("connect-pool-dialog").track_focus(this.handle)
@@ -1489,7 +1556,7 @@ export default class ProviderMenu extends View {
         .child(this.escChip(p)))
       .child(div().pt(4).text_size(11.5).text_color(t.dim)
         .child("Recorded on this machine only. The pool id prefixes every model id; the endpoint is yours to assert — copy it from the server's Gateway → Connect page (a bare host gets the gateway's :3425)."))
-      .child(field("id", "pool id", "a short slug — lowercase letters, digits, dashes (e.g. office)"))
+      .child(field("id", "pool id", "a short slug — lowercase letters, digits, dashes; reusing an existing id updates that profile"))
       .child(field("name", "display name (optional)", ""))
       .child(field("endpoint", "endpoint", ""))
       .child(field("adminKey", "admin key", "admin “any” gateway key, made once on the server — reads the pool only"))
@@ -1600,14 +1667,19 @@ export default class ProviderMenu extends View {
     // move via setShared, only a re-read here retires this panel's card —
     // init alone would leave it armed on screen until a restart.
     this.move = shared(MOVE);
+    // A connect (or forget) from any instance lands in shared state; the
+    // pool set or this machine's source record changing shape is this
+    // panel's cue to re-read — init alone would leave a stale view on
+    // screen (the staged-move pattern, T12).
+    const sig = JSON.stringify([Object.keys(poolProfiles()).sort(), (shared(SOURCE) ?? {})[spaces().find(s => s.active)?.machine ?? ""] ?? null]);
+    if (this.srcSig !== undefined && this.srcSig !== sig && !checking()) later(cx, cx2 => this.refresh(cx2));
+    this.srcSig = sig;
     return v_flex().id("provider-menu").size_full().bg(t.surface).p(6).gap(2).text_size(12.5)
+      // Two header rows (2026-12-08 ruling): the title row carries no source
+      // wording at all — the source tabs below own it. At the panel's 280px
+      // the single-row header overflowed once the pool chip joined it.
       .child(h_flex().id("header").px(6).py(4).gap(6).items_center()
         .child(div().font_semibold().child("Providers"))
-        .child(div().text_size(11).text_color(t.dim).child(this.source === "magpie" ? "pool" : "cc-switch"))
-        .child(h_flex().id("connect-pool").h(18).px(6).items_center().rounded(5).border_1().border_color(t.input)
-          .cursor_pointer().hover(s => s.bg(t.raised))
-          .on_click((_e, cx) => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 470, props: { mode: "connect" } }))
-          .child(div().text_size(10).text_color(t.dim).child("connect pool")))
         .child(div().flex_1())
         .child(h_flex().id("refresh").h(20).px(7).gap(4).items_center().rounded(6)
           .border_1().border_color(t.input).bg(t.raised).cursor_pointer()
@@ -1616,7 +1688,7 @@ export default class ProviderMenu extends View {
           .child(div().text_size(11).child("↻"))
           .child(div().text_size(10).text_color(t.dim).child(this.srcLabel())))
         .when(closable, el => el.child(this.closeChip(t, target))))
-      .when(this.avail?.ccswitch && this.avail?.magpie, el => el.child(this.sourceRow()))
+      .child(this.sourceTabs())
       .child(this.argsRow())
       .child(this.rcRow())
       .when(this.source !== "magpie", el => el.child(this.mcpRow()))
@@ -1626,8 +1698,11 @@ export default class ProviderMenu extends View {
       .when(!unix, el => el.child(div().flex_1().px(6).py(8).text_color(t.dim)
         .child("Windows lands in Phase 2 (test T3).")))
       .when(unix && this.note, el => el.child(div().flex_1().px(6).py(8).text_color(t.dim).child(this.hint())))
-      .when(unix && !this.note, el => el.child(v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar()
-        .children(Object.keys(HARNESS).map(app => this.section(app)))))
+      .when(unix && !this.note && this.source === "magpie" && !Object.keys(poolProfiles()).length,
+        el => el.child(this.poolEmpty()))
+      .when(unix && !this.note && !(this.source === "magpie" && !Object.keys(poolProfiles()).length),
+        el => el.child(v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar()
+          .children(Object.keys(HARNESS).map(app => this.section(app)))))
       .when(this.notice, el => el.child(div().px(6).py(6).text_color(t.dim)
         .child(this.notice)))
       // A launch failure is an error — the blocked color, not the dim gray

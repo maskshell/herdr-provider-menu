@@ -104,7 +104,7 @@ herdr-app do layout.switch '{"name":"main"}'
 
 ## magpie 池源
 
-一台机器的供应商菜单可以来自 magpie 池而非 cc-switch。通过面板头部的 `connect pool` 录入一次：池 id、endpoint（从 server 的 Gateway → Connect 页抄写——机器间的网络通路由你解决，VPN/隧道/局域网皆可，mod 只验证你断言的地址）、以及 server 上手建的两把 key——读池用的 admin `any` 级 gateway key，与发起 agent 用的普通 launch gateway key（绝不用 admin key 发起启动）。池的 providers 与 routing groups 随即以卡的形式出现在两个面板；在没有 magpie client 的机器上点池卡，可选「安装 client 并追加池」（增量语义——机器上已有的池不受影响）或「本次直连启动」。详见 [provider-menu/RECIPE.md](provider-menu/RECIPE.md) 的 pool view 一节。
+一台机器的供应商菜单可以来自 magpie 池而非 cc-switch。通过面板 `＋ pool` 录入一次（cc-switch/magpie 源 TAB 行在表头之下、恒显——magpie 入口永不隐藏）：池 id、endpoint（从 server 的 Gateway → Connect 页抄写——机器间的网络通路由你解决，VPN/隧道/局域网皆可，mod 只验证你断言的地址）、以及 server 上手建的两把 key——读池用的 admin `any` 级 gateway key，与发起 agent 用的普通 launch gateway key（绝不用 admin key 发起启动）。池的 providers 与 routing groups 随即以卡的形式出现在两个面板；在没有 magpie client 的机器上点池卡，可选「安装 client 并追加池」（增量语义——机器上已有的池不受影响）或「本次直连启动」。详见 [provider-menu/RECIPE.md](provider-menu/RECIPE.md) 的 pool view 一节。
 
 ## 制约
 

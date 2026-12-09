@@ -1365,6 +1365,30 @@ export function poolProfiles() {
   return p && typeof p === "object" && !Array.isArray(p) ? p : {};
 }
 
+/// Forget a pool profile (the panel's arm-to-confirm "forget" control): the
+/// profile goes, and every machine's provision record for it (MAGPIE_OK)
+/// goes with it — a re-connect starts clean instead of skipping straight to
+/// "connected" off a stale record.
+export function forgetPool(poolId) {
+  const all = shared(POOLS);
+  if (all && typeof all === "object" && !Array.isArray(all)) {
+    delete all[String(poolId)];
+    setShared(POOLS, all);
+  }
+  const ok = shared(MAGPIE_OK);
+  if (ok && typeof ok === "object" && !Array.isArray(ok)) {
+    let touched = false;
+    for (const m of Object.keys(ok)) {
+      if (ok[m] && typeof ok[m] === "object" && String(poolId) in ok[m]) {
+        delete ok[m][String(poolId)];
+        if (Object.keys(ok[m]).length === 0) delete ok[m]; // no empty per-machine husks
+        touched = true;
+      }
+    }
+    if (touched) setShared(MAGPIE_OK, ok);
+  }
+}
+
 /// What each machine has: {ccswitch, magpie}. ccswitch probes the db FILE
 /// on that machine — one exec, a plain shell test (checkPaths precedent),
 /// so it works even before sqlite3 is present; magpie is panel-side
@@ -1378,15 +1402,17 @@ export async function sourceDetect(machine) {
   return { ccswitch, magpie: Object.keys(poolProfiles()).length > 0 };
 }
 
-/// The source this machine's panel view shows, pure given the availability:
-/// the recorded choice when it is still available, else the incumbent
-/// cc-switch, else magpie, else null (nothing to show). A stale record
-/// (profiles removed, db uninstalled) falls back instead of erroring.
+/// The source this machine's panel view shows. With the tabs always visible
+/// (2026-12-08), a recorded choice IS the view selector: the pool tab with
+/// no pools shows its empty state, a cc-switch tab without a db shows that
+/// machine's read note — each view carries its own unavailable story, and
+/// the other tab is one click away. Only the FALLBACK chain (no recorded
+/// choice) consults availability: the incumbent cc-switch, then magpie,
+/// else null (nothing to show yet).
 export function activeSource(machine, avail) {
-  const a = avail ?? {};
   const want = (shared(SOURCE) ?? {})[machine ?? ""];
-  if (want === "cc-switch" && a.ccswitch === true) return want;
-  if (want === "magpie" && a.magpie === true) return want;
+  if (want === "cc-switch" || want === "magpie") return want;
+  const a = avail ?? {};
   if (a.ccswitch === true) return "cc-switch";
   if (a.magpie === true) return "magpie";
   return null;

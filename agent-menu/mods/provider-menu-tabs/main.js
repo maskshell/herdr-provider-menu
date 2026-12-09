@@ -41,6 +41,16 @@ function shownPanel(panel, body) {
   return panel && !panel.hidden ? body?.active ?? null : null;
 }
 
+// The docked provider panel in the shown layout (ours, not the toggle pill):
+// the Providers button shows only when the layout mounts it, active while
+// the node is visible — the layout node's own hidden flag is the state, the
+// same node the panel's close button hides.
+function findPm(n) {
+  if (n?.content?.mod === "provider-menu" && n.content.props?.role !== "toggle") return n;
+  for (const c of n?.children ?? []) { const hit = findPm(c); if (hit) return hit; }
+  return null;
+}
+
 function savedPanels() {
   try {
     const panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
@@ -239,13 +249,14 @@ export default class Tabs extends View {
     };
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
     this.syncPanel(space, panel, body, enabled, cx);
-    const panelButton = (id, label, icon) => {
-      const on = panel && !panel.hidden && body?.active === id;
+    const pm = findPm(root);
+    const panelButton = (id, label, icon, pmNode) => {
+      const on = pmNode ? Boolean(!pmNode.hidden) : (panel && !panel.hidden && body?.active === id);
       return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
         .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
         .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
+        .on_click((_e, cx) => pmNode ? run("layout.toggle", { id: pmNode.id }) : this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
     };
     const windowIcon = name => svg(`mods/tabs/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
@@ -274,6 +285,7 @@ export default class Tabs extends View {
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
         .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
+        .when(Boolean(pm), el => el.child(panelButton("providers", "Providers", "mods/provider-menu-tabs/providers.svg", pm)))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))
