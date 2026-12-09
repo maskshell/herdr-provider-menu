@@ -2350,6 +2350,6 @@ async function withDeadShm(tmpdir, run) {
   }
   ok("installer (unreadable factory main): honest sentence, no clone, walk still runs — missing and invalid both");
 
-  for (const h of ["sheet", "tabs", "migrate", "keep"])
+  for (const h of ["sheet", "tabs", "migrate", "keep", "rerun"])
     fs.rmSync(`${ROOT}/homeInst-${h}`, { recursive: true, force: true });
 }
