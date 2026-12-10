@@ -781,7 +781,7 @@ export default class ProviderMenu extends View {
       // by its dim color. A smaller pill rode here before and sat visibly
       // off the tabs' rhythm (the user's word: 难过).
       .child(tab("add-pool", "＋ gateway", false, true,
-        () => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 470, props: { mode: "connect" } })));
+        () => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 560, props: { mode: "connect" } })));
   }
 
   /// The pool area (T5): one chip per recorded pool (the picker, when there
@@ -859,7 +859,7 @@ export default class ProviderMenu extends View {
       .child(h_flex().id("pool-empty-cta").h(24).px(10).mt(2).items_center().self_start().rounded(6)
         .border_1().border_color(t.solid).bg(t.solid).text_color(t.solid_foreground)
         .cursor_pointer().hover(s => s.bg(t.solid))
-        .on_click((_e, cx) => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 470, props: { mode: "connect" } }))
+        .on_click((_e, cx) => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 560, props: { mode: "connect" } }))
         .child(div().text_size(11).child("Connect a gateway")));
   }
 
