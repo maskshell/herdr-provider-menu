@@ -17,8 +17,9 @@ import { MOVE, EXCLUDE, findClaudeSession, findCodexSession, buildManifest, mark
 
 /// shared() key for the last good read of one harness (instant open, re-check).
 const cacheKey = app => "provider-menu." + app;
-/// shared() key for the folded-away harness sections ({app: true}; persists).
-const FOLD = "provider-menu.fold";
+/// shared() key for the OPEN harness section (single-open accordion: the
+/// key names the one section whose providers show; persists).
+const OPEN = "provider-menu.sections.open";
 /// The last agents each machine reported — the same cache the agent-menu
 /// clone keeps ("new-menu.agents"); the panel reads icons/tints from it.
 const KNOWN = "new-menu.agents";
@@ -234,7 +235,12 @@ export default class ProviderMenu extends View {
     // One stacked section per harness: cached rows render at once, the reads
     // re-check below. A new harness in HARNESS appears here by itself.
     this.sections = Object.fromEntries(Object.keys(HARNESS).map(app => [app, shared(cacheKey(app)) ?? []]));
-    this.fold = shared(FOLD) ?? {};
+    // Single-open accordion (2026-12-10 ruling): exactly one harness
+    // section shows its providers at any time. The stored key wins; the
+    // first HARNESS key opens initially — and whenever a stored key stops
+    // naming a harness (sections appear and disappear with HARNESS).
+    const stored = shared(OPEN);
+    this.open = Object.keys(HARNESS).includes(stored) ? stored : Object.keys(HARNESS)[0];
     this.src = shared(SRC) ?? {};
     this.agents = shared(KNOWN)?.[""] ?? []; // section icons render at once, re-check below
     this.note = "";
@@ -578,45 +584,29 @@ export default class ProviderMenu extends View {
       .when(p.current, el => el.child(div().text_size(10).text_color(t.dim).child("current")));
   }
 
-  /// Fold-all / expand-all for the harness sections, right above them: two
-  /// bordered chips (the Pass-21 control idiom — no native Button in the SDK).
-  /// Both stay active; a no-op click is harmless and keeps each direction one
-  /// click away regardless of the current fold mix.
-  foldRow() {
-    const t = theme();
-    const chip = (id, label, act) => h_flex().id(id).h(18).px(7).items_center().rounded(6)
-      .border_1().border_color(t.input).bg(t.raised).cursor_pointer()
-      .hover(s => s.bg(t.selected))
-      .on_click((_e, cx) => act(cx))
-      .child(div().text_size(10).child(label));
-    return h_flex().id("fold").h(26).px(6).gap(6).items_center()
-      .child(div().text_size(10.5).text_color(t.dim).child("sections"))
-      .child(div().flex_1())
-      .child(chip("fold-all", "Fold all", cx => {
-        this.fold = Object.fromEntries(Object.keys(HARNESS).map(a => [a, true]));
-        setShared(FOLD, this.fold); cx.notify();
-      }))
-      .child(chip("expand-all", "Expand all", cx => {
-        this.fold = {}; setShared(FOLD, this.fold); cx.notify();
-      }));
-  }
-
   /// One harness section: a clickable header (icon + title, count and a ▾/▸
   /// on the right — same arrow semantics as the agent-menu submenus — and
-  /// "not installed" when knownAgents says so). Clicking folds the section
-  /// away (state persists via FOLD); cards indent under the title. The
+  /// "not installed" when knownAgents says so). The sections are a
+  /// single-open accordion (2026-12-10 ruling): clicking a closed header
+  /// opens it and closes the others — the open one never closes, so
+  /// exactly one section is open at any time and the duplicate row lists
+  /// (the pool's list is harness-independent, D3) never stack on screen.
+  /// The open key persists via OPEN; cards indent under the title. The
   /// chevron stays on the right so the title's x-position (and the cards'
   /// pl(24) alignment with it) never moves.
   section(app) {
     const t = theme();
     const rows = this.sections[app] ?? [];
-    const folded = Boolean(this.fold[app]);
+    const folded = app !== this.open;
     const a = this.agents.find(x => x.key === app);
     const icon = a?.tint ? svg(a.icon).size(12).text_color(t.dim) : a ? image(a.icon).size(12) : null;
     return v_flex().id("section-" + app).pt(4)
       .child(h_flex().id("section-" + app + "-head").h(20).px(6).gap(6).items_center()
         .rounded(6).cursor_pointer().hover(s => s.bg(t.raised))
-        .on_click((_e, cx) => { this.fold = { ...this.fold, [app]: !folded }; setShared(FOLD, this.fold); cx.notify(); })
+        .on_click((_e, cx) => {
+          if (app === this.open) return; // the open section never closes — the invariant holds by construction
+          this.open = app; setShared(OPEN, app); cx.notify();
+        })
         .when(icon, el => el.child(icon))
         .child(div().font_semibold().text_color(a && a.installed === false ? t.dim : t.foreground).child(HARNESS[app].title))
         .when(a && a.installed === false, el => el.child(div().text_size(10).text_color(t.dim).child("not installed")))
@@ -1004,6 +994,11 @@ export default class ProviderMenu extends View {
       this.move = { src: machine ?? "", app, root: cwd, session, id: marker?.id ?? null, address: focus.address ?? "", target: null, armed: false, note: "" };
       this.movePrompt = null;
       setShared(MOVE, this.move);
+      // The staged move's next required click is a provider card of ITS
+      // harness — the accordion opens that section with the move instead
+      // of letting the click land on the wrong one ("pick a Claude Code
+      // provider").
+      if (Object.keys(HARNESS).includes(app) && this.open !== app) { this.open = app; setShared(OPEN, app); }
       cx.notify();
     });
   }
@@ -1820,7 +1815,6 @@ export default class ProviderMenu extends View {
       .when(this.source === "magpie", el => el.child(this.poolRow()))
       .when(!this.note && this.channelNote,
         el => el.child(div().px(6).text_size(10.5).text_color(t.dim).child(this.channelNote)))
-      .child(this.foldRow())
       .when(!unix, el => el.child(div().flex_1().px(6).py(8).text_color(t.dim)
         .child("Windows lands in Phase 2 (test T3).")))
       .when(unix && this.note, el => el.child(div().flex_1().px(6).py(8).text_color(t.dim).child(this.hint())))

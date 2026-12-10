@@ -40,7 +40,7 @@ sh scripts/p1-install.sh    # 装入 mod、生成以你命名的 main 克隆、�
 
 面板以 280px 停靠进个人布局，提供：
 
-- 各 harness 的 cc-switch 供应商列表，按堆叠区块分组，可折叠。
+- 各 harness 的 cc-switch 供应商列表，按堆叠区块分组，同时只展开一个：点击某 harness 的区块头即展开它、收起其余，同一份列表不会在屏上重复堆叠（gateway 视图的卡列表本与 harness 无关——区块头切换的就是启动腿）。
 - 头部的关闭 ✕ 与 tab 栏的 “Providers” 重开钮：面板可收起、可复原，状态重启后保留。键位同样可开合(`alt-p`；macOS 为 `cmd-shift-b`——那里的 alt 是 option 键，⌥P 会打出 π)。
 - 每机一个 `args` 行：持久附加参数，例如 `--allow-dangerously-skip-permissions`。本 mod 自身不添加任何参数。参数进入启动的唯一途径是这个被记录的行。
 - 每机一个 `rc profile` 行：经 shell profile 运行启动，shell 的 alias 与 function 因此生效。默认关闭。

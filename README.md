@@ -40,7 +40,7 @@ Installing from herdr.dev/mods instead of a checkout works too: copy each packag
 
 The panel docks into personal layouts at 280px and gives:
 
-- The cc-switch providers of each harness, in stacked sections that fold.
+- The cc-switch providers of each harness, in stacked sections with exactly one open: clicking a harness header opens it and closes the others, so the same list never stacks twice (the gateway view's card list is harness-independent — the headers switch the launch leg).
 - A close ✕ in the header and a "Providers" pill in the tab bar: the panel hides and comes back, and the state survives restarts. A key does the same (`alt-p`; `cmd-shift-b` on macOS — `alt` is the option key there and ⌥P types π).
 - An `args` row per machine: persistent extra parameters, for example `--allow-dangerously-skip-permissions`. The mod itself adds no parameter. The recorded row is the only way one enters a launch.
 - An `rc profile` row per machine: run launches through the shell profile, so shell aliases and functions apply. Off by default.
