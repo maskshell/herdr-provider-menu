@@ -776,14 +776,12 @@ export default class ProviderMenu extends View {
     return h_flex().id("source-tabs").h(26).px(6).gap(2).items_end()
       .child(tab("src-ccswitch", "cc-switch", this.source === "cc-switch", this.avail?.ccswitch !== true, cx => pick("cc-switch", cx)))
       .child(tab("src-magpie", "magpie", this.source === "magpie", false, cx => pick("magpie", cx)))
-      // The chip rides a 24px locator box (the tabs' own height, bottom-
-      // aligned like them) so its text center matches the tab labels by
-      // construction — a bottom-margin guess was measured misaligned.
-      .child(h_flex().h(24).flex_none().items_center()
-        .child(h_flex().id("add-pool").h(18).px(7).items_center().rounded(5).border_1().border_color(t.input)
-          .text_color(t.dim).cursor_pointer().hover(s => s.bg(t.raised))
-          .on_click((_e, cx) => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 470, props: { mode: "connect" } }))
-          .child(div().text_size(10).child("＋ gateway"))));
+      // The add affordance wears the tabs' own chrome — same height,
+      // padding, top rounding and label size — and reads as an action only
+      // by its dim color. A smaller pill rode here before and sat visibly
+      // off the tabs' rhythm (the user's word: 难过).
+      .child(tab("add-pool", "＋ gateway", false, true,
+        () => openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 470, props: { mode: "connect" } })));
   }
 
   /// The pool area (T5): one chip per recorded pool (the picker, when there
