@@ -1924,10 +1924,17 @@ export async function launchPool(card, extra = [], machine = null, app = "claude
 // (additive Remote magpie) — with consent before every heavy step (D5).
 
 /// shared() key for the per-target×pool provision memory:
-/// {[machine ?? ""]: {[poolId]: "direct" | "provision"}} — the choice the
-/// provision dialog made, so a settled pair skips the dialog from then on
-/// (D4's 选择按目标机记忆). "provision" pairs normally hit the connected
-/// fast path; the record is what remains if the client later goes missing.
+/// {[machine ?? ""]: {[poolId]: {choice: "direct" | "provision",
+/// client: boolean | null}}} — the choice the provision dialog made, so a
+/// settled pair skips the dialog from then on (D4's 选择按目标机记忆).
+/// The record is context-bound (建议 5, ruled 2026-12-11): client snapshots
+/// whether the machine had a magpie client when the record was made
+/// (true = made as a join, false = made as an install), and a record whose
+/// snapshot no longer matches a fresh probe re-asks instead of skipping.
+/// null client — records written before this shape existed, and legacy bare
+/// strings read through — matches any presence. "provision" pairs normally
+/// hit the connected fast path; the record is what remains if the client
+/// later goes missing.
 export const MAGPIE_OK = "provider-menu.magpie.ok";
 
 /// shared() key for the auto-provision master switch (per machine, "" = this
@@ -1972,17 +1979,32 @@ export async function provisionState(machine, poolId) {
   return { reachable: true, client, connected, action: !client ? "install" : connected ? "none" : "join" };
 }
 
-/// The consent memory, read and written (choice null clears — un-remember).
-/// Pure helpers so the rig can drive the dialog's policy.
+/// The consent memory, read and written (choice null clears — un-remember;
+/// client snapshots the machine's client presence at record time — the
+/// 建议 5 context binding). Pure helpers so the rig can drive the dialog's
+/// policy. Reads wrap legacy bare strings as {choice, client: null}.
 export function provisionChoice(machine, poolId) {
-  return ((shared(MAGPIE_OK) ?? {})[machine ?? ""] ?? {})[String(poolId)] ?? null;
+  const v = ((shared(MAGPIE_OK) ?? {})[machine ?? ""] ?? {})[String(poolId)] ?? null;
+  return v == null || typeof v === "object" ? v : { choice: v, client: null };
 }
 
-export function rememberProvision(machine, poolId, choice) {
+export function rememberProvision(machine, poolId, choice, client = null) {
   const all = shared(MAGPIE_OK) ?? {};
   const row = { ...(all[machine ?? ""] ?? {}) };
-  if (choice) row[String(poolId)] = choice; else delete row[String(poolId)];
+  // normalize at the only write path: a truthy non-boolean would never
+  // equal the probe's boolean and re-ask forever — the type is the JSDoc's
+  if (choice) row[String(poolId)] = { choice, client: client == null ? null : Boolean(client) }; else delete row[String(poolId)];
   setShared(MAGPIE_OK, { ...all, [machine ?? ""]: row });
+}
+
+/// Is a provision record still true of the machine as probed now? A record
+/// is fresh while its client snapshot matches the fresh probe (action
+/// "join" = a client is present, "install" = none) — a flip re-asks the
+/// dialog instead of trusting the old answer. A null client (the legacy
+/// binding) matches anything; a missing record is not stale.
+export function provisionFresh(record, action) {
+  if (!record || typeof record !== "object") return true;
+  return record.client == null || record.client === (action === "join");
 }
 
 /// The master switch read: absent is ON (D5 default).

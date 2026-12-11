@@ -500,7 +500,7 @@ with weak counted -> coupled: DP8.2_layout, DP8.3_keys, DP8.4_select, DP8.5_chec
 |---|---|---|---|---|
 | A1 | 同意/审计收进统一出口：launchArgv 的 info 改必传；agent-menu 入口接 borrow 门与 manager 拒绝（弹窗或降级为即关浮层前的最小询问） | B9、B10、FR7 入口核对 | agent-menu 的交互时点要一次小设计（弹窗能否跨 space 存活=U2，沿旧第二批） | 高 |
 | A2 | 两句文档改口：RECIPE「every shell」句按 slice(0,4) 实情改写；README「only through the recorded args row」加迁移恢复例外 | B6、B7 | 无 | 高 |
-| A3 | 供给记忆加时效语义（过期重问或 forget-all 面板入口） | FR12×DP13.4 弱耦合 | 记忆语义变更需用户裁定 | 低 |
+| A3 | 供给记忆加时效语义（过期重问或 forget-all 面板入口）——**已闭合 2026-12-11**：裁定取上下文绑定失效（记录携 client 快照，翻转重问；REVIEW Pass 93、建议 5 定案），遗忘入口维持既有逐池芯片+forget 芯片不变 | FR12×DP13.4 弱耦合 | 记忆语义变更需用户裁定 | 低 |
 | A4 | 结果种类单一事实来源（沿用旧 A4）：throw/返回句集中登记一处，两呈现面与测试同源取 | R10、FR8 弱网 | 改动面广，随下一功能轮搭车 | 中 |
 | A5 | provision-launch 正则缝改结构化（join 脚本读环境变量或参数文件而非重解析 argv） | R14、B11 | 触 join 脚本契约，需 rig 重钉 | 低 |
 | A6 | 安装器「只升级未曾编辑的」定案机制落地（旧 B12 定案 2026-12-06 记录在案，未实现） | B12 | 安装逻辑变更，单独一轮 | 中 |

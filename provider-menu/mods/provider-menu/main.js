@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, run, shared, setShared, window, checking, props, openOverlay, closeOverlay, knownAgents, layout, agents, panes, hc, exec } from "herdr";
-import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
+import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
 
 /// A degraded synthesis still launches — this names WHY, so the panel note
 /// reads as information, not as a failure (Pi review: probe-miss and
@@ -510,7 +510,11 @@ export default class ProviderMenu extends View {
         const state = await provisionState(dst === "" ? null : dst, p.pool_prefix);
         if (state.action === "none") return this.doPoolLaunch(p, cx, app);
         if (state.action === "blocked") { this.launchNote = state.detail; cx.notify(); return; }
-        if (autoProvision(dst) && provisionChoice(dst, p.pool_prefix) === "direct")
+        // a remembered "direct" skips the dialog only while it is still true
+        // of the machine as probed now (建议 5): the record binds to the
+        // client presence it was made under, a flip re-asks
+        const mem = provisionChoice(dst, p.pool_prefix);
+        if (autoProvision(dst) && mem?.choice === "direct" && provisionFresh(mem, state.action))
           return this.doPoolLaunch(p, cx, app);
         openOverlay({ mod: "provider-menu", kind: "dialog", width: 560, height: 330,
           props: { mode: "provision", provider: p, app, machine: dst, action: state.action } });
@@ -792,11 +796,12 @@ export default class ProviderMenu extends View {
     const s = this.poolStatusRow;
     // the 280px row truncates; hover carries the whole line
     const full = "gateway " + (s?.id ?? current) + " · " + (s?.endpoint ?? poolProfiles()[current]?.endpoint ?? "");
-    // The install exit (this round): a remembered "direct" choice silences
-    // the provision dialog forever — the chip re-opens the door by clearing
-    // the choice, so the next card click asks install vs direct again.
+    // The install exit: a remembered "direct" choice silences the provision
+    // dialog while it still matches the machine (the client snapshot rides
+    // the record, 建议 5) — the chip re-opens the door by clearing the
+    // choice, so the next card click asks install vs direct again.
     const machine = spaces().find(s2 => s2.active)?.machine ?? "";
-    const directRemembered = provisionChoice(machine, current) === "direct";
+    const directRemembered = provisionChoice(machine, current)?.choice === "direct";
     // The forget control arms on the first click (the move-flow pattern):
     // "forget" becomes "forget <id>?" in the blocked color; a second click
     // drops the profile and every machine's provision record for it. Any
@@ -1524,7 +1529,8 @@ export default class ProviderMenu extends View {
   /// The provision dialog (D4/D5): the dual consent for bringing a machine
   /// onto the pool — install-and-add (recommended, additive) or direct once.
   /// The wording never implies exclusivity: pools already on the machine
-  /// stay. The choice is remembered per target×pool.
+  /// stay. The choice is remembered per target×pool, bound to the client
+  /// presence this probe saw (建议 5): a later flip re-asks.
   provisionDialog() {
     const t = theme();
     const p = props() ?? {};
@@ -1546,7 +1552,7 @@ export default class ProviderMenu extends View {
           // own context, which dies at closeOverlay (the W3 discipline)
           const launchArgv = await launchPool(this.pvProvider, [], space?.machine ?? null, this.pvApp, {});
           const argv = await poolProvisionArgv(this.pvMachine === "" ? null : this.pvMachine, poolId, this.pvAction === "install", launchArgv, HARNESS[this.pvApp].title);
-          rememberProvision(this.pvMachine, poolId, "provision");
+          rememberProvision(this.pvMachine, poolId, "provision", this.pvAction === "join");
           closeOverlay(p.overlay);
           run("tab.new", { name: HARNESS[this.pvApp].title + " (" + this.pvProvider.name + ")", space: space?.id, argv });
         } catch (e) {
@@ -1567,7 +1573,7 @@ export default class ProviderMenu extends View {
           // resumes (the W3 discipline the provision branch next door
           // already follows; the first-click silence was exactly that).
           const argv = await launchPool(this.pvProvider, [], space?.machine ?? null, this.pvApp, info);
-          rememberProvision(this.pvMachine, poolId, "direct");
+          rememberProvision(this.pvMachine, poolId, "direct", this.pvAction === "join");
           closeOverlay(p.overlay);
           run("tab.new", { name: HARNESS[this.pvApp].title + " (" + this.pvProvider.name + ")", space: space?.id, argv });
         } catch (e) {

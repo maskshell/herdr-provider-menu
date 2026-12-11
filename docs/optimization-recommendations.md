@@ -30,9 +30,11 @@ providers.js/migrate.js 的 throw/返回句无登记清单，两处呈现面各�
 
 2026-12-06 定案记录在 docs/findings-decision-brief.md「缓项定案」（:59，维护者授权裁定），机制从未实现：walk 仍无条件按块映射改写（scripts/p1-install.sh:383–394），无「上次安装后布局副本」比对。场景：用户编辑过个人布局 tab 节点后重跑安装器，编辑被覆盖。缓解现状：ADR 15 已删形态转换、克隆契约+漂移点名缩小了爆炸半径，但改写本身仍在。**方向**：安装器记录上次安装后副本，布局与该副本逐字节一致才重做 WIRE 改写（tabs→my-tabs 与 sheet-tabs→provider-menu-tabs 两映射；brief :59 原文只写 tabs→my-tabs，扩到两映射随实施定）、不一致跳过改写并在摘要写明。无基线的情形（首次安装、手写布局、无记录副本）按现行为改写并在改写时落副本基线——此默认待维护者确认（decision brief :59 对此未裁定）。代价：安装逻辑一轮 + rig 安装器块重钉（现有钉按新语义过一遍：keys.json 钉 scripts/rig/test.mjs:841–900、克隆钉 :2169、安装器漂移钉 :2310–2324——注意 :391–458 是迁移 delta 复制的 countDrift 块，不属安装器；:2229–2243 手写布局 walk、:2348 无出厂 main 时的首装 walk 兜底、:2197–2202 升级重跑，亦在重钉面内；另加「编辑过的布局不被改写」与「无基线首装落基线」两新场景）。
 
-## 建议 5（低优先，待语义裁定；authority A3 定低）：供给记忆时效 —— 针对 FR12×DP13.4 弱耦合
+## 建议 5（低优先，待语义裁定；authority A3 定低）：供给记忆时效 —— 针对 FR12×DP13.4 弱耦合【已实施 2026-12-11，REVIEW Pass 93：裁定=上下文绑定失效（非时间戳）——记录携 client 快照（记录时机器有无 client：join=true/install=false），跳过条件经 provisionFresh 比对现探针，翻转即重问；旧裸串读成 client:null 恒通行（grandfather）；纯判定 helper 收 providers.js 双子共享，rig 124/124】
 
 MAGPIE_OK 记忆无过期/版本语义（provisionChoice providers.js:1939–1941 返回裸选择串，rememberProvision :1943–1948 不写时间），读点 main.js:519、poolRow:799，键 providers.js:1893。今天的压闸只有两把：MAGPIE_AUTO 总闸（providers.js:1896–1897「whatever the memory says」，经 autoProvision 在 main.js:519 一起查），与两个既有的逐池控件——「install client」芯片（面板 main.js:817–825，rememberProvision(machine, current, null) 清本机选择）与臂式确认的「forget」芯片（:826–837，forgetPool providers.js:1405 丢该池 profile 与全机记录）——「过期重问」这件事没有。场景按真实分支写：已连接机器在记忆读点之前就走 connected 快路直连（main.js:517），记忆管的是 client 后来掉了的机器（providers.js:1892 注释自陈「the record is what remains if the client later goes missing」）——数月前选过「direct」，如今该机 client 掉了（state 回到 join/install），点池卡仍据旧记忆直连不再问，直到用户手动清该池芯片。**方向（需先裁语义）**：记忆附时间戳/版本、过期重问；或在既有逐池芯片之外加全局 all-pools 清除。这是决策包不是纯工程。
+
+**落定（2026-12-11，决策包过目后按推荐裁上下文绑定，REVIEW Pass 93）**：选**上下文绑定失效**而非时间戳——机器真正会变的维度是 client 在场性（provisionState 每次点击都新探 client），墙钟时间回答不了「旧答案还适用于这台机器吗」。记录改 `{choice, client}`（client=记录时 pvAction==="join"），跳过读点 main.js:516–517 经 `provisionFresh(mem, state.action)` 比对现探针（翻转即重问）；provisionChoice 读旧裸串包成 `{choice, client: null}`（null 恒通行，存量记忆 grandfather）；芯片读法改 `.choice`、清除路径与 forgetPool 不动（只删键，形状无感）；agent-menu 零触点（rig 负钉）。rig +1 组 ok 124（快照记录、翻转失效、legacy 通行、清除、跳过条件/记录点源钉）+ 既有记忆组改形状读法。
 
 ## 建议 6（低优先，挂起）：provision-launch 正则缝改结构化 —— 针对 R14、B11
 
@@ -51,7 +53,7 @@ managed 清单与 keys 解析提为段间唯一传递物加断言（旧报告同
 
 ## 执行顺序
 
-1（现在）→ 2（U2 实测 → 设计稿过目 → 实施）→ 3 与 2 同轮 → 4 单独一轮（7 随做）→ 5 待语义裁定 → 6 挂起。
+1（现在）→ 2（U2 实测 → 设计稿过目 → 实施）→ 3 与 2 同轮 → 4 单独一轮（7 随做）→ 5（裁定=上下文绑定，已实施）→ 6 挂起。
 
 ## 裁定点
 
@@ -95,3 +97,7 @@ managed 清单与 keys 解析提为段间唯一传递物加断言（旧报告同
 **验证面（(c) 的验收）**：rig——闸口本机直通/跨机拒绝/同意记忆三条断言 + agent-menu 出口 info 必传断言 + codex 池腿 audit 断言；沙盒走查六场景照旧（建议 2 列表），其中 agent-menu 跨机点击按 4.1 落地形态走。设计稿 §6 的 moveDialog 字符串断言仅在文案需改时适用。
 
 **(c) 已实施（2026-12-11，REVIEW Pass 91）**：同意支=agent-menu 闸口+本包同意对话框（镜像面板构造、共享 BORROW_OK 逐机对记忆、live audit 行）+manager 拒绝共享句；audit 支=info 必传（哨兵 throw）+launchPool 双腿真 audit（claude 腿 src=面板宿主、codex 腿补 carryAudit）+池出口 notice 呈现；建议 3=readFailureKind 单源。rig 122/122；沙盒走查弹窗面如常（同意对话框单机不可达，沿 U13 注记，闸口逻辑 rig 源钉）；四句许诺按字面变真零改词；armed move 尾步维持披露形态零改动（§2 只取的文案半句核对：move 弹窗现句已写现行通道，无需改）。
+
+### 建议 5 定案（2026-12-11，决策包过目后按推荐裁定）
+
+裁定=**上下文绑定失效**：MAGPIE_OK 记录升形为 `{choice, client}`，client=记录时机器的 client 在场性（弹窗的 pvAction==="join" → true，"install" → false）；跳过读点只在 `provisionFresh(mem, state.action)` 为真时直连——快照与现探针不符（client 掉了或新出现了）即重开弹窗再问。两个既有出口语义不变：「install client」芯片读 `.choice` 显示与清除（清除仍是完全重问的通道）、forgetPool 全机清除形状无感。旧裸串（本形制前写入的存量）由 provisionChoice 包成 `{choice, client: null}`，null 与任何在场性匹配=grandfather，不打扰既有用户；升形如实两分——legacy provision 记录本就每次都问、答一次即落新形状，legacy direct 记录维持旧跳过行为、直至芯片清除/forget/总闸重问才升形（无批量迁移；外环 W1 修正，另 W2 回滚面披露见 Pass 93⑦）。判定 helper 收 providers.js 双子共享（agent-menu 负钉零触点——它的目标机已连接，走的是记忆读点之前的快路）。 RECIPE.md:54 记忆句补绑定从句。

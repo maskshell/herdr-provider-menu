@@ -1276,7 +1276,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
     nas: { name: "NAS", endpoint: "http://nas:3425", adminKey: "mk-1", launchKey: "gk-1" },
     office: { name: "Office", endpoint: "http://office:3425", adminKey: "mk-2", launchKey: "gk-2" },
   });
-  herdr.setShared(prov.MAGPIE_OK, { A: { nas: "direct" }, B: { nas: "provision", office: "direct" } });
+  herdr.setShared(prov.MAGPIE_OK, { A: { nas: "direct" }, B: { nas: { choice: "provision", client: true }, office: "direct" } });
   prov.forgetPool("nas");
   assert.deepEqual(Object.keys(prov.poolProfiles()), ["office"], "forget drops only the named profile");
   assert.deepEqual(herdr.shared(prov.MAGPIE_OK), { B: { office: "direct" } }, "provision records for the forgotten pool go on every machine; other pools keep");
@@ -1695,8 +1695,8 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   herdr.setShared(prov.MAGPIE_OK, {});
   herdr.setShared(prov.MAGPIE_AUTO, {});
   assert.equal(prov.provisionChoice("B", "nas"), null, "no memory yet");
-  prov.rememberProvision("B", "nas", "direct");
-  assert.equal(prov.provisionChoice("B", "nas"), "direct", "remembered per target×pool");
+  prov.rememberProvision("B", "nas", "direct", false);
+  assert.deepEqual(prov.provisionChoice("B", "nas"), { choice: "direct", client: false }, "remembered per target×pool, carrying the client snapshot it was made under");
   assert.equal(prov.provisionChoice("A", "nas"), null, "another target unaffected");
   // the install exit (this round): clearing the choice re-opens the dialog
   prov.rememberProvision("B", "nas", null);
@@ -2485,4 +2485,48 @@ async function withDeadShm(tmpdir, run) {
   assert(!/\/sqlite3\|/.test(panel), "the panel writes no read-failure regex of its own");
   assert(!/\/sqlite3\|/.test(menu), "the menu writes no read-failure regex of its own");
   ok("consent gate single-sourcing: info mandatory, one pair memory, shared hint kinds, menu gate pins");
+}
+
+// --- (e) round (建议 5, ruled 2026-12-11): the provision memory is
+// context-bound --------------------------------------------------------------
+// A remembered "direct" carries the client presence it was made under; when
+// the machine's client presence has flipped since (a client appeared or went
+// missing), the record is stale and the dialog asks again instead of
+// trusting the old answer. Legacy bare strings (records written before the
+// shape) read as client null — matching any presence, grandfathered.
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  herdr.setShared(prov.MAGPIE_OK, {});
+  herdr.setShared(prov.MAGPIE_AUTO, {});
+  assert.equal(prov.provisionFresh(null, "install"), true, "a missing record is not stale");
+  // legacy bare strings read through, bound to nothing
+  herdr.setShared(prov.MAGPIE_OK, { A: { nas: "direct" } });
+  assert.deepEqual(prov.provisionChoice("A", "nas"), { choice: "direct", client: null }, "a legacy bare string reads as {choice, client: null}");
+  assert.equal(prov.provisionFresh(prov.provisionChoice("A", "nas"), "install"), true, "a legacy record is fresh against an install probe");
+  assert.equal(prov.provisionFresh(prov.provisionChoice("A", "nas"), "join"), true, "a legacy record is fresh against a join probe too");
+  // made as an install (no client) -> stale when a client appears
+  prov.rememberProvision("A", "nas", "direct", false);
+  assert.deepEqual(prov.provisionChoice("A", "nas"), { choice: "direct", client: false }, "the record keeps its client snapshot");
+  assert.equal(prov.provisionFresh(prov.provisionChoice("A", "nas"), "install"), true, "no client then, no client now -> fresh");
+  assert.equal(prov.provisionFresh(prov.provisionChoice("A", "nas"), "join"), false, "a client appeared -> stale, the dialog asks again");
+  // made as a join (client present) -> stale when it goes missing
+  prov.rememberProvision("A", "nas", "direct", true);
+  assert.equal(prov.provisionFresh(prov.provisionChoice("A", "nas"), "join"), true, "client then, client now -> fresh");
+  assert.equal(prov.provisionFresh(prov.provisionChoice("A", "nas"), "install"), false, "the client went missing -> stale");
+  prov.rememberProvision("A", "nas", "provision", true);
+  assert.deepEqual(prov.provisionChoice("A", "nas"), { choice: "provision", client: true }, "provision records carry the snapshot too");
+  prov.rememberProvision("A", "nas", null);
+  assert.equal(prov.provisionChoice("A", "nas"), null, "null still clears (the chip's write)");
+  assert.equal(prov.autoProvision("A"), true, "the master switch is untouched by the shape");
+  // panel wiring: the skip consults freshness, the dialog records snapshots
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  assert(panel.includes("provisionFresh(mem, state.action)"), "the skip condition asks whether the record is still true of the machine as probed now");
+  assert(panel.includes('rememberProvision(this.pvMachine, poolId, "provision", this.pvAction === "join")'), "the provision leg records its client snapshot");
+  assert(panel.includes('rememberProvision(this.pvMachine, poolId, "direct", this.pvAction === "join")'), "the direct leg records its client snapshot");
+  assert(panel.includes('.choice === "direct"'), "the chip reads the wrapped shape");
+  const menu = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/main.js"), "utf8");
+  assert(!menu.includes("provisionChoice") && !menu.includes("provisionFresh") && !menu.includes("MAGPIE_OK") && !menu.includes("provider-menu.magpie.ok"), "agent-menu never reads the provision memory, by any of its names (its targets are already connected)");
+  ok("provision memory is context-bound: client snapshot recorded, a flip re-asks, legacy strings grandfathered");
+  herdr.setShared(prov.MAGPIE_OK, {});
 }
