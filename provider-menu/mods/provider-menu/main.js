@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, run, shared, setShared, window, checking, props, openOverlay, closeOverlay, knownAgents, layout, agents, panes, hc, exec } from "herdr";
-import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
+import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
 
 /// A degraded synthesis still launches — this names WHY, so the panel note
 /// reads as information, not as a failure (Pi review: probe-miss and
@@ -23,10 +23,6 @@ const OPEN = "provider-menu.sections.open";
 /// The last agents each machine reported — the same cache the agent-menu
 /// clone keeps ("new-menu.agents"); the panel reads icons/tints from it.
 const KNOWN = "new-menu.agents";
-
-/// shared() key for acknowledged cross-machine launch pairs ("src>dst": true;
-/// the panel asks once per pair before transporting a credential).
-const BORROW = "provider-menu.borrowOk";
 
 /// OSC 7501 app names → our harness keys (the focused-agent check).
 const APP_OF = { "claude-code": "claude", codex: "codex" };
@@ -433,7 +429,7 @@ export default class ProviderMenu extends View {
         cx.notify();
         return;
       }
-      if (src !== null && src !== dst && !((shared(BORROW) ?? {})[src + ">" + dst])
+      if (src !== null && src !== dst && !((shared(BORROW_OK) ?? {})[src + ">" + dst])
         && !(await handoffAvailable(dst === "" ? null : dst))) {
         // Cross-source carry (D7): onto a machine whose manager is the pool,
         // a manager-anchored payload refuses (it would hit the wrong
@@ -441,8 +437,7 @@ export default class ProviderMenu extends View {
         let cross = false;
         try { cross = await panelSource(dst === "" ? null : dst) === "magpie"; } catch { cross = false; }
         if (cross && crossSourceClass(p, app) === "manager") {
-          this.launchNote = "this card points at a manager on " + (src === "" ? "this machine" : src)
-            + " (a local gateway or the cc-switch router) — carried to a gateway machine it would hit the wrong endpoint. Launch it from that machine's own view instead.";
+          this.launchNote = managerRefusalNote(src);
           cx.notify();
           return;
         }
@@ -473,8 +468,7 @@ export default class ProviderMenu extends View {
           if (cross) {
             const klass = crossSourceClass(p, app);
             if (klass === "manager") {
-              this.launchNote = "this card points at a manager on " + (src === "" ? "this machine" : src)
-                + " (a local gateway or the cc-switch router) — carried to a gateway machine it would hit the wrong endpoint. Launch it from that machine's own view instead.";
+              this.launchNote = managerRefusalNote(src);
               cx.notify();
               return;
             }
@@ -538,8 +532,13 @@ export default class ProviderMenu extends View {
         const w = info.pool ?? {};
         const pinned = info.model ? " on " + info.model
           : " — no model pinned: /model <provider>/<model> inside the session (the gateway turns away unknown ids)";
-        this.notice = (w.mode === "loopback" ? p.name + ": launched on this machine's own magpie gateway"
+        const poolNote = (w.mode === "loopback" ? p.name + ": launched on this machine's own magpie gateway"
           : p.name + ": launched direct against " + (w.endpoint ?? "the gateway") + (w.note ? " — " + w.note : "")) + pinned;
+        // the pool exit's audit rides the same notice line (the (b) ruling's
+        // surface): auditNote names only what will not resolve, so a pool
+        // launch (no path slots) adds nothing — the line exists for honesty
+        const an = auditNote(info.audit, space?.machine ?? "");
+        this.notice = an ? poolNote + " — " + an : poolNote;
       } catch (e) {
         this.launchNote = String(e?.message ?? e);
       }
@@ -549,9 +548,10 @@ export default class ProviderMenu extends View {
 
   /// One honest hint per failure mode; never a silently empty list (DESIGN.md §4.5).
   hint() {
-    if (/sqlite3|not found|no such file|cannot start/i.test(this.note))
+    const kind = readFailureKind(this.note);
+    if (kind === "sqlite3")
       return "sqlite3 is missing — macOS has it built in; Linux: sudo apt install sqlite3; Windows: winget install SQLite.SQLite. Then ↻";
-    if (/cc-switch\.db|unable to open/i.test(this.note))
+    if (kind === "nodb")
       return "cc-switch's database was not found (~/.cc-switch/cc-switch.db). Add a provider in cc-switch first, then ↻";
     return "Could not read providers: " + this.note;
   }
@@ -862,16 +862,16 @@ export default class ProviderMenu extends View {
   /// write-only — a pair agreed to years ago kept planting credentials with
   /// no way back. Listed here with a per-pair forget.
   borrowPairsBlock(t, p) {
-    const pairs = Object.keys(shared(BORROW) ?? {});
+    const pairs = Object.keys(shared(BORROW_OK) ?? {});
     if (!pairs.length) return div();
     const rows = pairs.map(key => h_flex().pt(4).gap(6).items_center()
       .child(div().flex_1().text_size(11).text_color(t.dim).child(key.split(">").map(m => m === "" ? "this machine" : m).join(" → ")))
       .child(h_flex().id("bp-forget-" + key.replace(/[^a-zA-Z0-9]/g, "-")).h(22).px(8).items_center().rounded(6)
         .border_1().border_color(t.input).cursor_pointer().hover(s => s.bg(t.raised))
         .on_click((_e, cx2) => {
-          const all = shared(BORROW) ?? {};
+          const all = shared(BORROW_OK) ?? {};
           delete all[key];
-          setShared(BORROW, all);
+          setShared(BORROW_OK, all);
           cx2.notify();
         })
         .child(div().text_size(10.5).text_color(t.dim).child("forget"))));
@@ -1487,9 +1487,9 @@ export default class ProviderMenu extends View {
       });
     };
     const always = cx => {
-      const all = shared(BORROW) ?? {};
+      const all = shared(BORROW_OK) ?? {};
       all[this.bSrc + ">" + this.bDst] = true;
-      setShared(BORROW, all);
+      setShared(BORROW_OK, all);
       go(cx);
     };
     const btn = (id, label, solid, act) => h_flex().id(id).h(28).px(12).items_center().rounded(8)
@@ -1544,7 +1544,7 @@ export default class ProviderMenu extends View {
           // the terminal ends by starting the agent when the join lands —
           // compose the launch leg FIRST: this closure rides the dialog's
           // own context, which dies at closeOverlay (the W3 discipline)
-          const launchArgv = await launchPool(this.pvProvider, [], space?.machine ?? null, this.pvApp);
+          const launchArgv = await launchPool(this.pvProvider, [], space?.machine ?? null, this.pvApp, {});
           const argv = await poolProvisionArgv(this.pvMachine === "" ? null : this.pvMachine, poolId, this.pvAction === "install", launchArgv, HARNESS[this.pvApp].title);
           rememberProvision(this.pvMachine, poolId, "provision");
           closeOverlay(p.overlay);

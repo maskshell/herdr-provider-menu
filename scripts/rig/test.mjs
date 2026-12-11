@@ -717,7 +717,7 @@ ok("targetPlatform on this machine");
   const ROWPTR = { current: false, key: "sk-t",
     toml: { model: "'m'", model_catalog_json: "'/home/a/.codex/cat.json'" },
     table: { name: "'p'", base_url: "'https://x'" } };
-  await assert.rejects(() => prov.launchArgv(ROWPTR, [], "B", "codex", "A"), /dangle|悬空|cross-machine/);
+  await assert.rejects(() => prov.launchArgv(ROWPTR, [], "B", "codex", "A", {}), /dangle|悬空|cross-machine/);
   ok("launch: row-carried catalog pointer refuses a cross-machine launch");
 }
 
@@ -1459,6 +1459,11 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert(lp.options.every(o => o.behavesAs === undefined), "no behavesAs rewriting: the gateway id's window comes from the valve, not a mapped model's profile");
   assert(!JSON.stringify(argv1).includes("gk-1"), "the launch key stays inside the RAM blob, off the argv");
   assert(!JSON.stringify(argv1).includes("mk-rig"), "the admin key never appears anywhere in the launch");
+  // (c) round: the pool exit's audit is real — the credential's source is the
+  // panel host (its profile), so a launch onto another machine is labeled
+  // cross, never same-machine, and the synthesized blob is what gets walked
+  assert.equal(info1.audit.hooks, "absent", "the pool audit labels the panel-host→machine hop honestly (never same-machine)");
+  assert.deepEqual(info1.audit.findings, [], "a pool blob carries no path slots — the walk is real and empty");
   // the group card: its catalog ref (a found group's auto/<model>) is the pin
   const groupCard = { id: "nas/group/office", name: "Office", kind: "pool-group", payload: { id: "office", ref: "auto/daily" }, pool_prefix: "nas" };
   const infoG = {};
@@ -1529,6 +1534,8 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert.ok(m4, "the key rides the RAM file");
   assert.equal(await herdr.readTextFile(m4[1]), "gk-1", "the handoff file holds exactly the launch key");
   fs.rmSync(m4[1], { force: true });
+  assert.equal(info4.audit.hooks, undefined, "the codex pool leg emits an audit too — hooks-free, per the codex convention");
+  assert.deepEqual(info4.audit.findings, [], "the codex pool leg's walk is real: overrides carry no path slots");
   ok("launchPool codex: provider-entry overrides, reference-only key, model pass-through");
 
   herdr.setShared(prov.POOLS, {});
@@ -2352,4 +2359,48 @@ async function withDeadShm(tmpdir, run) {
 
   for (const h of ["sheet", "tabs", "migrate", "keep", "rerun"])
     fs.rmSync(`${ROOT}/homeInst-${h}`, { recursive: true, force: true });
+}
+
+// --- (c) round (optimization recommendations 2+3): consent gate
+// single-sourcing, info-mandatory launchArgv, shared read-failure kinds ------
+{
+  const prov = await import("./providers.js");
+  // launchArgv's info is required (the (b) ruling): the carry audit rides it,
+  // and a caller-side bypass was exactly the agent-menu gap (B9) — a missing
+  // info is now a loud programmer error, never a silent audit skip
+  await assert.rejects(() => prov.launchArgv({ name: "x", settings: {} }, [], "A", "claude", "A"),
+    /info/, "launchArgv without info throws — the audit out-param is mandatory");
+  const infoReq = {};
+  await prov.launchArgv({ name: "x", settings: {} }, [], "A", "claude", "A", infoReq);
+  assert(infoReq.audit, "an empty info object still receives the audit");
+  // one consent memory across both entries: the key is spelled once, in the
+  // shared twin, keeping the shipped string (existing user memories stay valid)
+  assert.equal(prov.BORROW_OK, "provider-menu.borrowOk", "the borrow memory key keeps its shipped spelling");
+  // 建议 3: the read-failure classification is single-sourced — the two
+  // presentation faces map kinds, never their own regexes
+  assert.equal(prov.readFailureKind("command not found: sqlite3"), "sqlite3", "kind: sqlite3 missing");
+  assert.equal(prov.readFailureKind("Unable to open the database file: /h/.cc-switch/cc-switch.db"), "nodb", "kind: database not found");
+  assert.equal(prov.readFailureKind("no such table: providers"), "other", "kind: anything else");
+  assert.equal(prov.readFailureKind(""), "other", "an empty note classifies as other");
+  // the menu's gate is built from the shared pieces — source pins (the
+  // dialog flow itself is UI; the panel's borrowDialog construction is the
+  // battle-tested precedent it mirrors)
+  const menu = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/main.js"), "utf8");
+  assert(menu.includes("BORROW_OK"), "the menu reads the shared pair memory");
+  assert(menu.includes("handoffAvailable"), "the menu asks only when the target has no RAM channel");
+  assert(menu.includes("crossSourceClass"), "the menu refuses manager-anchored payloads like the panel");
+  assert(/launchArgv\([^()]*?,\s*info\s*\)/.test(menu), "the menu passes info to launchArgv — the audit rides");
+  assert(menu.includes('mode: "borrow"'), "the menu opens its own borrow dialog (U2 = survives, so 4.1)");
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  assert(panel.includes("readFailureKind"), "the panel's hint takes the shared classification");
+  assert(panel.includes("BORROW_OK"), "the panel reads the shared pair-memory constant");
+  assert(!panel.includes('"provider-menu.borrowOk"'), "the key string is spelled once (providers.js exports it)");
+  // no dangling local spelling: after stripping the shared name, a bare
+  // BORROW token is a runtime ReferenceError node --check cannot see (the
+  // outer review's B1) — pin it on both mains
+  for (const [label, text] of [["panel", panel], ["menu", menu]])
+    assert(!/\bBORROW\b/.test(text.replace(/BORROW_OK/g, "")), "no bare BORROW token left in the " + label + " (dangling local spelling)");
+  assert(!/\/sqlite3\|/.test(panel), "the panel writes no read-failure regex of its own");
+  assert(!/\/sqlite3\|/.test(menu), "the menu writes no read-failure regex of its own");
+  ok("consent gate single-sourcing: info mandatory, one pair memory, shared hint kinds, menu gate pins");
 }

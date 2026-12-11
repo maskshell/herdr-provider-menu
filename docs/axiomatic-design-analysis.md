@@ -536,7 +536,7 @@ with weak counted -> coupled: DP8.2_layout, DP8.3_keys, DP8.4_select, DP8.5_chec
 | # | 事项 | 为什么没核实 | 影响 |
 |---|---|---|---|
 | U1 | app 侧 tab.new 对 argv 词的序列化 | 旧 U1 沿留；B1 修复后 rig 有 argv 断言，组合层闭合 | FR6 codex 段置信度（confidence）止于组合层 |
-| U2 | + 菜单弹窗能否跨 space 存活 | 未起沙盒（本轮只读） | B9 的触发前提；A1 的承接方案选择 |
+| U2 | + 菜单弹窗能否跨 space 存活 | **已核实（2026-12-11 沙盒实测，REVIEW Pass 90）：跨 space（两跳）与跨 tab 均存活、Esc 仍可关** | 触发前提成立，B9 维持原定级；A1 承接按 4.1（弹窗）走 |
 | U3 | Windows 目标机迁移门行为 | 无 Windows 环境 | C9 判定只覆盖启动面 |
 | U5 | 双跳通道吞吐 | 需真双机 | FR6 量级边界 |
 | U6 | --resume 对 claude 各 tail 态容忍面 | 需真 claude 多形态实验 | ADR 3 行「未评估」留表 |

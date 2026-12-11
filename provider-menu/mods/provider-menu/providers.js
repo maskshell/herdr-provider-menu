@@ -1318,6 +1318,34 @@ export async function carryPreview(src, dst, app) {
   return { cards: cards.length, withHooks, mcpCount: Object.keys(mcpSet).length, mcpFindings: finds.length - setFinds, findings, counts };
 }
 
+/// The cross-machine consent memory key ("src>dst": true): asks once per
+/// source→target pair before transporting a credential. One memory across
+/// both entries — the panel's borrow dialog and the + menu's own consent
+/// dialog read and write the same pairs. Spelled here (in the twin) so the
+/// two packages cannot drift; the string is the shipped spelling, so the
+/// pairs a user already accepted stay accepted.
+export const BORROW_OK = "provider-menu.borrowOk";
+
+/// The manager-anchored cross-source refusal (D7), one sentence for every
+/// site that refuses (the panel's gate, the panel's handoff path, the +
+/// menu's gate): why it refuses and the way out.
+export function managerRefusalNote(src) {
+  return "this card points at a manager on " + (src === "" ? "this machine" : src)
+    + " (a local gateway or the cc-switch router) — carried to a gateway machine it would hit the wrong endpoint. Launch it from that machine's own view instead.";
+}
+
+/// The read-failure classification both presentation faces share (建议 3's
+/// single source): "sqlite3" (the CLI is missing), "nodb" (the cc-switch
+/// database is not there or unreadable), "other" (anything else). The faces
+/// render their own sentence per kind — the regex pair each face used to
+/// keep was the drift this closes.
+export function readFailureKind(note) {
+  const s = String(note ?? "");
+  if (/sqlite3|not found|no such file|cannot start/i.test(s)) return "sqlite3";
+  if (/cc-switch\.db|unable to open/i.test(s)) return "nodb";
+  return "other";
+}
+
 /// The mcp clause of the Carry-over preview's summary line (D8): definite
 /// counts with the target's mcp switch on, the conditional form with it
 /// off (the preview data itself is the same would-carry picture either
@@ -1852,7 +1880,14 @@ export async function launchPool(card, extra = [], machine = null, app = "claude
   const model = (picker && picker.pinned) || null;
   if (info) info.model = model;
   const rc = await rcMode(machine);
-  if (app === "codex") return poolCodexArgv(machine, where.endpoint, profile.launchKey, model, extra, rc);
+  if (app === "codex") {
+    // the codex pool leg's own audit (the (b) ruling — no exit skips it):
+    // the key's source is the panel host's profile, so the honest spelling
+    // is src="" — a launch onto another machine audits as cross (the codex
+    // convention: no hooks field), the overrides carry no path slots
+    if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
+    return poolCodexArgv(machine, where.endpoint, profile.launchKey, model, extra, rc);
+  }
   // the unknown-id valves: CLAUDE_CODE_MAX_CONTEXT_TOKENS is the client's
   // own remedy for a model id it does not know (the launch ⚠ + a hard-coded
   // 1m assumption) — with it set, the unknown id stays
@@ -1875,9 +1910,12 @@ export async function launchPool(card, extra = [], machine = null, app = "claude
   const settings = { env };
   if (model) settings.model = String(model);
   if (picker) settings.modelPicker = { options: picker.options, replaceBuiltInOptions: picker.replaceBuiltInOptions };
-  // src spells same-machine on purpose: a pool card carries no hooks and no
-  // MCP set, so the carry policy has nothing to decide
-  return claudeHarness.launch({ name: card.name, settings }, machine, extra, rc, null, machine, info);
+  // src spells the panel host ("") — a pool card's credential comes from the
+  // panel's own gateway profile, so the audit labels the panel
+  // host→machine hop honestly (never "same-machine" for a cross hop). The
+  // carry policy still has nothing to decide: a pool blob has no hooks and
+  // no MCP set, so stripping never fires and the walk finds no path slots.
+  return claudeHarness.launch({ name: card.name, settings }, machine, extra, rc, null, "", info);
 }
 
 // ---------------------------------------------------------------------------
@@ -2160,10 +2198,17 @@ export async function readProviders(machine, app = "claude") {
 /// set for this harness carries along (mcpContext). Dynamic env
 /// conventions live in the rc mode (RC key): the profile is the general
 /// mechanism, the mod hardcodes none.
-/// info (optional out-param): on return info.degraded is false, or the
+/// info (required out-param): on return info.degraded is false, or the
 /// reason the launch ran on the neutral preamble — "model" (the probe ran,
-/// the pinned name missed) or "probe" (codex could not be probed at all).
-export async function launchArgv(provider, extra = [], machine = null, app = "claude", src, info = null) {
+/// the pinned name missed) or "probe" (codex could not be probed at all);
+/// and info.audit carries the launch's carry audit. Required since the
+/// consent-gate round ((b) 的 audit 支): the audit is what a cross launch
+/// discloses, so a caller that skips it is a programmer error, not a
+/// silent gap (the agent-menu bypass was exactly that — B9).
+const INFO_REQUIRED = Symbol("launchArgv info");
+export async function launchArgv(provider, extra = [], machine = null, app = "claude", src, info = INFO_REQUIRED) {
+  if (info === INFO_REQUIRED)
+    throw new Error("launchArgv requires info — the carry audit rides it; pass an object ({} when you discard it)");
   if (await machinePlatform(machine) === "windows")
     throw new Error("this machine runs Windows — provider launches need the Windows recipes (not built yet). Plain agent rows still work.");
   const harness = HARNESS[app] ?? claudeHarness;

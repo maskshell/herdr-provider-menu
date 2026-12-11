@@ -8,7 +8,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
-import { panelRows, panelSource, poolProfiles, launchArgv, launchPool, provisionState, HARNESS, cardNote } from "./providers.js";
+import { panelRows, panelSource, poolProfiles, launchArgv, launchPool, provisionState, handoffAvailable, crossSourceClass, BORROW_OK, readFailureKind, managerRefusalNote, launchAudit, auditNote, HARNESS, cardNote } from "./providers.js";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
@@ -32,6 +32,29 @@ function shortcut(name) {
 
 export default class AgentMenu extends View {
   init(_props, cx) {
+    // The consent dialog (the (b) ruling, 4.1): the same mod serves the
+    // popup and its own borrow dialog — a cross-machine card click from the
+    // popup closes the popup and opens this, mirroring the panel's
+    // borrowDialog construction (pair ask, live audit line, "Always for
+    // this pair" writing the shared BORROW_OK memory).
+    if ((_props ?? {}).mode === "borrow") {
+      const p = _props ?? {};
+      this.dialog = true;
+      this.bProvider = p.provider;
+      this.bApp = p.app;
+      this.bSrc = typeof p.src === "string" ? p.src : "";
+      this.bDst = typeof p.dst === "string" ? p.dst : "";
+      this.bCross = p.cross === true;
+      this.handle = cx.focus_handle();
+      this.handle.focus();
+      this.bAudit = { loading: true };
+      cx.spawn(async cx => {
+        try { this.bAudit = { note: auditNote(await launchAudit(p.provider, this.bDst, this.bSrc, this.bApp), this.bDst) }; }
+        catch (e) { this.bAudit = { error: "carry audit unavailable: " + String(e?.message ?? e) }; }
+        cx.notify();
+      });
+      return;
+    }
     const machine = spaces().find(s => s.active)?.machine;
     const where = machine ?? "";
     this.agents = shared(KNOWN)?.[where] ?? [];
@@ -136,7 +159,30 @@ export default class AgentMenu extends View {
         // expand), not a launch-time re-read — same-machine submenu launches
         // stay same-machine, and a space switch mid-menu degrades to the
         // honest cross-machine checks instead of a wrong plain branch.
-        const argv = await launchArgv(p, [], space?.machine ?? null, app, this.readMachine ?? space?.machine ?? "");
+        const src = this.readMachine ?? space?.machine ?? "";
+        const dst = space?.machine ?? "";
+        // The same consent gate as the panel's click (the (b) ruling, 4.1 —
+        // U2 measured the popup survives the switch, so the ask lives here):
+        // a cross launch with no RAM channel asks once per source→target
+        // pair (the same BORROW_OK memory the panel writes), and a
+        // manager-anchored payload refuses outright (D7). The audit rides
+        // info — required now; the skip here was exactly the B9 gap.
+        if (src !== null && src !== dst && !((shared(BORROW_OK) ?? {})[src + ">" + dst])
+          && !(await handoffAvailable(dst === "" ? null : dst))) {
+          let cross = false;
+          try { cross = await panelSource(dst === "" ? null : dst) === "magpie"; } catch { cross = false; }
+          if (cross && crossSourceClass(p, app) === "manager") {
+            this.launchNote = managerRefusalNote(src);
+            cx.notify();
+            return;
+          }
+          closeOverlay(props().overlay);
+          openOverlay({ mod: "agent-menu", kind: "dialog", width: 560, height: 330,
+            props: { mode: "borrow", provider: p, app, src, dst, cross } });
+          return;
+        }
+        const info = {};
+        const argv = await launchArgv(p, [], space?.machine ?? null, app, src, info);
         closeOverlay(props().overlay);
         run("tab.new", { name: HARNESS[app].title + " (" + p.name + ")", space: space?.id, argv });
       }
@@ -188,11 +234,10 @@ export default class AgentMenu extends View {
     const t = theme();
     const rows = [];
     if (this.note) {
-      const hint = /sqlite3|not found|no such file|cannot start/i.test(this.note)
-        ? "sqlite3 is missing on this machine"
-        : /cc-switch\.db|unable to open/i.test(this.note)
-          ? "no cc-switch.db here (add a provider in cc-switch first)"
-          : "could not read cc-switch";
+      const kind = readFailureKind(this.note);
+      const hint = kind === "sqlite3" ? "sqlite3 is missing on this machine"
+        : kind === "nodb" ? "no cc-switch.db here (add a provider in cc-switch first)"
+        : "could not read cc-switch";
       rows.push(h_flex().id("sub-error").h(27).pl(33).pr(9).items_center().flex_none()
         .text_size(12.3).text_color(t.dim).child(hint));
     }
@@ -225,7 +270,71 @@ export default class AgentMenu extends View {
     return v_flex().id("sub").children(rows);
   }
 
+  /// The cross-machine launch confirmation — the panel's borrowDialog
+  /// construction mirrored (Pass 35/36 wording, the live audit line, the
+  /// shared pair memory). The launch happens BEFORE this overlay closes:
+  /// spawning on a closed overlay's context would be torn down with it
+  /// (first await never resumes — Pass 42).
+  borrowDialog() {
+    const t = theme();
+    const p = props() ?? {};
+    const name = m => m === "" ? "this machine" : m;
+    const go = cx => {
+      this.bNote = "";
+      cx.spawn(async cx => {
+        const space = spaces().find(s => s.active);
+        try {
+          const info = {};
+          const argv = await launchArgv(this.bProvider, [], space?.machine ?? null, this.bApp, this.bSrc, info);
+          closeOverlay(p.overlay);
+          run("tab.new", { name: HARNESS[this.bApp].title + " (" + this.bProvider.name + ")", space: space?.id, argv });
+          // No note write after the close (the panel's D8-amended decision):
+          // the dialog's own audit line disclosed the carry before the
+          // confirm, which is the better point anyway.
+        } catch (e) {
+          this.bNote = String(e?.message ?? e);
+          cx.notify();
+        }
+      });
+    };
+    const always = cx => {
+      const all = shared(BORROW_OK) ?? {};
+      all[this.bSrc + ">" + this.bDst] = true;
+      setShared(BORROW_OK, all);
+      go(cx);
+    };
+    const btn = (id, label, solid, act) => h_flex().id(id).h(28).px(12).items_center().rounded(8)
+      .border_1().border_color(solid ? t.solid : t.input)
+      .when(solid, el => el.bg(t.solid).text_color(t.solid_foreground))
+      .cursor_pointer().hover(s => s.bg(solid ? t.solid : t.raised))
+      .on_click((_e, cx) => act(cx)).child(div().text_size(11.5).child(label));
+    return v_flex().id("menu-borrow-dialog").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
+      .w_full().min_h(0).p(18).gap(2).bg(t.popover).text_color(t.foreground)
+      .child(h_flex().items_center()
+        .child(div().flex_1().text_size(15).font_semibold().child("Cross-machine launch"))
+        .child(div().text_size(11).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.raised))
+          .on_click(() => closeOverlay(p.overlay)).child("Esc")))
+      .child(div().pt(8).text_size(12.3)
+        .child((this.bProvider?.name ?? "This provider") + " comes from " + name(this.bSrc) + "'s database. The launch runs on " + name(this.bDst) + "."))
+      .child(div().pt(8).text_size(12.3)
+        .child("The target machine has no RAM channel, so the credential (and any carried MCP definitions) travels via a transient per-user file on " + name(this.bDst) + ": the file is 0600 and is removed as soon as the terminal reads it. The recorded command keeps only the file's path — but until the read, the credential briefly sits in that machine's temp directory."))
+      .child(div().pt(8).text_size(11.5).text_color(t.dim)
+        .child("To keep a credential off a machine, launch from that machine's own database instead."))
+      .when(this.bCross, el => el.child(div().pt(8).text_size(12.3).text_color(t.foreground)
+        .child("That machine's sessions run on a magpie gateway. The carried vendor identity pins this session to it — the gateway's routing and usage do not apply to this launch.")))
+      .when(this.bAudit?.loading, el => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child("Reading the carry audit…")))
+      .when(this.bAudit?.note, el => el.child(div().pt(6).text_size(11.5).text_color(t.foreground).child(this.bAudit.note)))
+      .when(this.bAudit?.error, el => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child(this.bAudit.error)))
+      .when(this.bNote, el => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.bNote)))
+      .child(h_flex().pt(16).gap(8).justify_end()
+        .child(btn("mbd-cancel", "Cancel", false, cx => closeOverlay(p.overlay)))
+        .child(btn("mbd-always", "Always for this pair", false, always))
+        .child(btn("mbd-proceed", "Proceed", true, go)));
+  }
+
   render() {
+    if (this.dialog) return this.borrowDialog();
     const t = theme();
     const space = spaces().find(s => s.active);
     const installed = this.agents.filter(a => a.installed);

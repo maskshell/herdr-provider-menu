@@ -79,6 +79,7 @@ agent-menu 包：providers.js twin 同步（自动获得导出），其 main.js 
 - borrow 弹窗加一行 `auditNote` 句（该 provider 的投影审计）。
 - doLaunch / 迁移流之后 notice 渲染 `auditNote(info.audit)`；与 `degradedNote` 并存时拼接（「 — 」相连，两者都低频）。无 findings 时 notice 不动。
   - **修订（2026-12-06，T4 外环评审 W3/N1 落地）**：borrow-go 不写面板 notice——`go` 闭包跑在随 `closeOverlay` 死亡的 overlay 实例上，写入不可达（旧 degraded 写入同命，皆死代码）；borrow 的披露在对话框内 audit 行，先于用户确认，是更好的时点。notice 汇入为两处（doLaunch、迁移流）。拼接符按实现定为「 — 」而非分号（面板既有句式）。
+  - **修订（2026-12-11，同意收拢轮）**：`info` 改 launchArgv 必传（缺省=响亮 programmer error，不再可能静默跳过审计——agent-menu 不传 info 正是 B9 的缺口形态）；launchPool 双腿的 audit 改真——claude 腿 src 如实拼面板宿主（跨机 hop 不再标 same-machine；池 blob 无 hooks 无 MCP，剥离不触发、走查零路径槽，行为零漂移），codex 腿补 carryAudit（codex 惯例无 hooks 字段）；池出口的 audit 面板 notice 同位呈现（auditNote 零 findings 时自然为空句）。panel+menu 的读失败正则对收进共享 `readFailureKind`（建议 3），拒绝句收进共享 `managerRefusalNote`，成对记忆键收进共享 `BORROW_OK` 常量（字符串=出厂拼写，既有记忆有效）。
 - 预览计算成本：对话框打开时 `readProviders(src, app)` + `readMcps(src, app)`（既有查询）+ 批检；远端一次 RTT 量级，可接受；失败 → 诚实一句「could not compute (原因)」，不阻塞对话框其余文本。
 
 **D9 — 命名与截断**。findings 的 `where` 用数据直寻路径（`hooks.PreToolUse[0].hooks[1].command`、`mcpServers.foo.args[1]`、`env.FOO`、`statusLine.command`、`apiKeyHelper`）；UI 里 token 显示截 40 字符加 `…`（机器名 12 字符截断是既有惯例，token 放宽到 40）。`auditNote` 单句、无 findings 返回空串。
@@ -181,7 +182,7 @@ files_touched（单包内串行为主；providers.js 是唯一双包文件）：
 | odp-entity-carry | 实体携带（脚本随 handoff、目标落地改写，对齐 ADR 13 预植模式） | deferred——未来特性，需自己的 consent 行；触发条件：用户实测痛点或hooks/脚本携带需求成规模 |
 | odp-policy-scope | 剥离政策是否扩展到 statusLine.command/apiKeyHelper | deferred——本轮只审不剥；触发条件：实测中它们成为主要破面 |
 | odp-windows-audit | Windows 腿（T3 recipes）落地时体检形态（路径分类的 Win 语义、批检通道） | deferred——随 T3 设计 |
-| odp-agentmenu-surface | agent-menu 跨机窗口（展开→点击异机）剥离的 inline 提示面 | deferred——该窗口罕见且 agent-menu 无 notice/对话框基建；先以发布说明 + RECIPE 注记点名，inline 面等真实痛点 |
+| odp-agentmenu-surface | agent-menu 跨机窗口（展开→点击异机）剥离的 inline 提示面 | **resolved（2026-12-11，同意收拢轮）**——agent-menu 有了自己的同意对话框（kind: dialog 的自身 overlay，镜像面板 borrowDialog 构造）：跨机无 RAM 通道先逐机对询问（共享 BORROW_OK 记忆）、对话框内 audit 行先于确认、manager 锚定载荷拒绝句同面板；U2 实测（REVIEW Pass 90）证实弹窗跨 space 存活，4.1 分支落地 |
 
 已决（记录于 §4，不另立 ODP）：默认值（用户裁定）、剥离点（D2）、审计通道（D3）、槽位清单（D4）、分类器规则（D5）、UI 归属与形态（D8）、预览语义与显示 cap=8（D8）、env 纪律（D5）。
 
