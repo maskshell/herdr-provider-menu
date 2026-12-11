@@ -1,0 +1,32 @@
+{
+  "plan_model_version": "v0",
+  "artifact_type": "arch-design",
+  "authority_chain": ["docs/guide-harness.md", "docs/guide-harness.research.json", "DESIGN.md", "provider-menu/RECIPE.md", "provider-menu/mods/provider-menu/providers.js"],
+  "conflict_rule": "docs/guide-harness.md wins on harness-plane extension contracts; DESIGN.md (its §12 ADRs) wins on repo-level convention and decision records; providers.js is ground truth for line-cited facts at spec-version 1; docs/guide-harness.research.json is the fact base for external (vendor) claims — a research claim contradicted by newer vendor docs is re-researched, not argued",
+  "anchors": {
+    "positioning": {"present": true, "ref": "Positioning", "confidence": "high"},
+    "what-it-does-not-do": {"present": true, "ref": "What it does not do", "confidence": "high"},
+    "layering": {"present": true, "ref": "Layering", "confidence": "high"},
+    "key-decisions-rationale": {"present": true, "ref": "Key decisions and why — the launch invariants a leg inherits", "confidence": "high"},
+    "cross-boundary-contracts": {"present": true, "ref": "Cross-boundary contracts", "confidence": "high"},
+    "parallel-boundaries": {"present": true, "ref": "Parallel boundaries", "confidence": "high"},
+    "failure-modes": {"present": true, "ref": "Failure modes — what must never happen", "confidence": "high"},
+    "version-strategy": {"present": true, "ref": "Version strategy", "confidence": "high"}
+  },
+  "anchors_meta": {"source": "author-supplied"},
+  "items": [
+    {"item_id": "H1", "seq": 1, "depends_on": [], "dod_ref": "docs/guide-harness.md#the-fit-gate-run-before-writing-code", "title": "grok leg fit-gate spike: the experiment-open items on a real machine", "scope": "loopback http scheme acceptance; pool/model id grammar through -m; TUI-with-API-key-only behavior; subscription-vs-API-key gating at runtime; whether the unified 2.0 CLI proxies custom providers the way the Cursor-era backend did (the real criterion 2); sub-agent inheritance of custom providers on the unified 2.0 CLI; GROK_HOME scratch-home identity channel (world-axis caveat written down)", "complexity": "M", "parallel_group": "A"},
+    {"item_id": "H2", "seq": 2, "depends_on": ["H1"], "dod_ref": "docs/guide-harness.md#the-strategy-contract", "title": "grok harness leg (gated on H1's measured answers)", "scope": "HARNESS entry + classify/launch per the invariants (env identity, handoff secrets, no argv key, UNSET list, extras discipline), cardNote reasons including the auth-precedence dim rule, command-name detection accepting grok and cursor-agent, RECIPE/README/DESIGN ADR in the same commit, rig pins per the guide", "complexity": "M", "parallel_group": "A"}
+  ],
+  "odps": [
+    {"id": "odp-grok-loopback-scheme", "resolve_now": false, "resolution": "deferred — device experiment: does http://127.0.0.1:3425 drive the agent loop (H1)"},
+    {"id": "odp-grok-backend-proxy", "resolve_now": false, "resolution": "deferred — device experiment: does the unified 2.0 CLI send custom-provider traffic direct, or proxy it vendor-side like the Cursor-era backend ('even if you use your API key, your requests will still go through our backend')? A proxying harness cannot carry third-party identities regardless of any base-URL surface — the real criterion 2 (H1)"},
+    {"id": "odp-grok-id-grammar", "resolve_now": false, "resolution": "deferred — device experiment: do namespaced ids pass -m/GROK_DEFAULT_MODEL (H1)"},
+    {"id": "odp-grok-tui-key", "resolve_now": false, "resolution": "deferred — device experiment: API-key-only interactive TUI behavior (H1)"},
+    {"id": "odp-grok-gating", "resolve_now": false, "resolution": "deferred — device experiment: subscription gate vs docs' 'or an API key' at runtime (H1)"},
+    {"id": "odp-grok-subagents", "resolve_now": false, "resolution": "deferred — device experiment: sub-agent inheritance of custom providers on unified 2.0 (H1; Cursor-era staff reply says broken, 2.0 unstated)"},
+    {"id": "odp-grok-home-world", "resolve_now": false, "resolution": "deferred — device experiment + design note: GROK_HOME scratch-home BYOK channel; moves sessions/auth (world axis) so it interacts with invariant 1 (H1)"},
+    {"id": "odp-ccswitch-grok-cardshape", "resolve_now": false, "resolution": "deferred — DB inspection: what card shape cc-switch stores for its grokbuild AppType (DESIGN.md §11 buttons list says the AppType exists)"},
+    {"id": "odp-app-recognition-grok-names", "resolve_now": false, "resolution": "deferred — herdr-app ask (Can's repo): add grok/cursor-agent to the app's known-agents recognition; until it lands a launched terminal reports a generic program name (guide-harness.md, the two-command-names trap)"}
+  ]
+}

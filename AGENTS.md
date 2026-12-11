@@ -1,0 +1,1 @@
+.claude/skills/extending-provider-menu/SKILL.md

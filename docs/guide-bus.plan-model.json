@@ -1,0 +1,23 @@
+{
+  "plan_model_version": "v0",
+  "artifact_type": "arch-design",
+  "authority_chain": ["docs/guide-bus.md", "DESIGN.md", "provider-menu/RECIPE.md", "provider-menu/mods/provider-menu/providers.js"],
+  "conflict_rule": "docs/guide-bus.md wins on bus-plane extension contracts; DESIGN.md (its §12 ADRs) wins on repo-level convention and decision records; providers.js is ground truth for line-cited facts at spec-version 1; cc-switch/magpie behavior facts cited from DESIGN.md inherit that doc's own evidence chain",
+  "anchors": {
+    "positioning": {"present": true, "ref": "Positioning", "confidence": "high"},
+    "what-it-does-not-do": {"present": true, "ref": "What it does not do", "confidence": "high"},
+    "layering": {"present": true, "ref": "Layering", "confidence": "high"},
+    "key-decisions-rationale": {"present": true, "ref": "Key decisions and why — the obligations a bus inherits", "confidence": "high"},
+    "cross-boundary-contracts": {"present": true, "ref": "Cross-boundary contracts", "confidence": "high"},
+    "parallel-boundaries": {"present": true, "ref": "Parallel boundaries", "confidence": "high"},
+    "failure-modes": {"present": true, "ref": "Failure modes — what must never happen", "confidence": "high"},
+    "version-strategy": {"present": true, "ref": "Version strategy", "confidence": "high"}
+  },
+  "anchors_meta": {"source": "author-supplied"},
+  "items": [
+    {"item_id": "B1", "seq": 1, "depends_on": [], "dod_ref": "docs/guide-bus.md#the-card-contract-the-seam-normative-here-consumed-by-the-harness-guide", "title": "citation drift duty: keep both guides' line-cites accurate across refactors", "scope": "the guides pin providers.js line numbers at spec-version 1; any refactor that moves a cited function updates the cites in the same commit (both guides, both packages' twin included)", "complexity": "S", "parallel_group": "A"}
+  ],
+  "odps": [
+    {"id": "odp-bus-third-kind", "resolve_now": false, "resolution": "deferred — a new bus adds a card kind only when its payloads are not expressible as an existing kind's payload; no third kind is proposed this round"}
+  ]
+}
