@@ -8,11 +8,11 @@
 
 在 [Herdr](https://github.com/herdrdev/herdr-app) 里启动 Claude Code 与 Codex。每次启动使用 [cc-switch](https://github.com/farion1231/cc-switch) 里的一个供应商身份。终端并行运行，互不影响。全局配置保持不变。一个终端跑 DeepSeek，旁边的终端跑 Kimi，都可以。会话也可以连同工作区移到另一台机器，以另一个供应商身份恢复。面板也可以从 magpie 网关取供应商。点一张网关卡，会话即对网关启动，使用网关自己的模型目录。尚未接入网关的机器从同一次点击接入。
 
-Claude Code 与 Codex 已在 sandbox 与真机（macOS、Linux）验证，跨机启动一并验证。网关源已在真机双 harness 验证。会话复制已在真机端到端验证（Claude Code）。codex 侧经 rig 验证，真机回合待做。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态。[REVIEW.md](REVIEW.md) 记录验证过程。
+Claude Code 与 Codex 已在 sandbox 与真机（macOS、Linux）验证，跨机启动一并验证。网关源已在真机双 harness 验证。会话复制已在真机端到端验证。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态。[REVIEW.md](REVIEW.md) 记录验证过程。
 
-<p><img src="agent-menu/preview.png" width="258" alt="带网关分节的 + 菜单"></p>
+<p><img src="agent-menu/preview.png" width="640" alt="带网关分节的 + 菜单"></p>
 
-<p><img src="provider-menu/preview.png" width="403" alt="magpie 网关上的停靠供应商面板"></p>
+<p><img src="provider-menu/preview.png" width="640" alt="magpie 网关上的停靠供应商面板"></p>
 
 仓库含两个包，各自以独立条目（附配方与预览图）列于 herdr.dev/mods：`agent-menu/`（+ 弹窗，两个 mod）与 `provider-menu/`（停靠面板）。
 
@@ -42,7 +42,7 @@ sh scripts/p1-install.sh    # 装入 mod、生成以你命名的 main 克隆、�
 
 - 各 harness 的供应商列表，按堆叠区块分组。同时只展开一个区块。点击某 harness 的区块头，它展开，其余收起。
 - 头部的关闭 ✕ 与 tab 栏的 “Providers” 重开钮。面板可收起、可复原，状态重启后保留。键位同样可开合（`alt-p`；macOS 为 `cmd-shift-b`——那里的 alt 是 option 键，⌥P 会打出 π）。
-- 每机一个 `args` 行：持久附加启动参数，例如 `--allow-dangerously-skip-permissions`。本 mod 自身不添加任何参数。
+- 每机一个 `args` 行：持久附加启动参数，例如 `--allow-dangerously-skip-permissions`。本 mod 不自加权限旗标；用户旗标只经这一行进入。
 - 每机一个 `rc profile` 行：启动经 shell profile 运行，shell 的 alias 与 function 因此生效。默认关闭。
 - 每机一个 `mcp` 行：跨机启动时把本机为该 agent 勾选的 cc-switch MCP 一并带去。Claude 与 Codex 各自一个集合。`only mine` 让该会话只用携带集。同机启动不带。
 - `hooks` 行：默认，跨机启动会把卡片自带的 hooks 从 settings blob 里剥掉。打开则照带。
@@ -117,7 +117,7 @@ herdr-app do layout.switch '{"name":"main"}'
 
 - Windows 暂不支持作为 GUI 机或启动目标。启动命令使用 `env`、`bash` 与 `/dev/shm`。从 Windows space 启动会显示解释弹窗。Windows 机器可以作为数据库源，读取它的 cc-switch.db 只需要 sqlite3。
 - 某些供应商只能经 cc-switch 本身运行：官方 OAuth 账号，以及需要本地路由的格式。它们灰显并注明原因。本 mod 不启动它们。
-- 本 mod 绝不自行添加 `--dangerously-skip-permissions` 或任何其他参数。参数只能经用户记录的 `args` 行进入启动。
+- 本 mod 不自加 `--dangerously-skip-permissions` 等权限旗标；用户旗标只经记录的 `args` 行进入启动。mod 自建的 argv 词有：迁移恢复 argv、网关 codex 目录覆写、codex 卡 config.toml 覆写。
 - 凭据经交接文件送达 CLI，绝不走命令行。文件为 0600。有 `/dev/shm` 的机器在 `/dev/shm` 下；没有的（macOS）用按用户的临时目录，终端一读即删。被记录的启动命令只含文件路径。向无 RAM 通道机器的跨机首次启动会按机器对弹窗确认。细节见 DESIGN.md §6。
 - 仅存在于 live 设置文件（`~/.claude/settings.json`）里的环境变量键会被逐次启动挡掉。`CLAUDE_CODE_*` 等调优键应配在各供应商上（cc-switch 里），而不是只写在 live 文件里。
 - 携带的 MCP 定义 env 里可含 token。它们与凭据走同一交接。定义在启动进程存活期间停留在其命令行上。在目标机上，携带集与该机自有定义合并；同名时携带的定义在该会话胜出。

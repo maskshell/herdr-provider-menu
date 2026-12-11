@@ -2,58 +2,27 @@
 
 | 项 | 内容 |
 |---|---|
-| 对象与版本 | `~/dev/ws-ai/herdr-provider-menu`，分支 `t12`，HEAD `0bf00f0`（fix: count drift in byte-bounded batches and say so when it cannot be counted） |
-| 分析层级 | 整个系统：provider-menu 面板包、agent-menu 菜单包（含 my-tabs）、迁移引擎 migrate.js、两包共享的 providers.js、安装脚本 p1-install.sh |
+| 对象与版本 | herdr-provider-menu，master `bca5b46`（2026-12-10） |
+| 分析层级 | 整个系统：provider-menu 与 agent-menu 两包、六个 mod、安装脚本 |
 | 模式 | 现状分析（as-is analysis） |
-| 日期 | 2026-12-04 |
+| 日期 | 2026-12-10 |
 | 口径声明 | 本报告只负责过程轴：证据是否充分、推理是否自洽、引用是否准确。设计取舍是否正确由维护者判断。 |
 
-本报告用公理设计（Axiomatic Design）的四个域看这个系统：用户域（customer domain）里是顾客需求（customer attributes），功能域（functional domain）里是功能需求（functional requirements）与约束（constraints），物理域（physical domain）里是设计参数（design parameters），过程域（process domain）里是过程变量（process variables）；Z 字形分解（zigzagging）在每层先定设计参数、再回到功能域切子功能，逐层建设计矩阵（design matrix），用独立公理（Independence Axiom）查功能耦合（coupling），用信息公理（Information Axiom）查每条功能满足的把握。
+前一版分析（对象 `0bf00f0`，2026-12-04）保全于 `docs/axiomatic-design-analysis-20261204-0bf00f0.md`；本报告在其框架上更新：沿用仍成立的顶层 FR 编号与矩阵骨架，新增 magpie gateway 源、供给链、手风琴与通道统一的分解与矩阵，对旧 16 条发现逐条重验现状，并把 2026-12-04 之后的决策（ADR 14–22）纳入复核。
 
 ## 0 范围、模式与证据基础
 
-边界是本仓库整体：`provider-menu/mods/provider-menu`（面板）、`agent-menu/mods/agent-menu` 与 `agent-menu/mods/my-tabs`（+ 菜单与接线）、`provider-menu/mods/provider-menu/migrate.js`（迁移引擎）、两包字节一致的 `providers.js`（读与启动）、`scripts/p1-install.sh`（安装）。herdr-app 宿主、cc-switch、外部 CLI（claude、codex）是外部系统：只作为约束与静态假设的对象，不在分析边界内。选整个系统作层级（hierarchy），是因为三个 mod 共享一份 providers.js 与一组 shared 键，读、启动、迁移、安装互相咬合，切子系统会丢掉跨包的依赖。
-
-### 本报告遵循的 skill 版本
-
-分析开始时记录的八个 skill 文件 sha256（`sha256sum` 运行于 `~/.claude/skills/mit-axiomatic-design`）：
-
-| 文件 | sha256 |
-|---|---|
-| SKILL.md | 4baf970de2b734d922a579d0fda67b9917f50f9a70e57b1d7801b4af9c73fb44 |
-| references/theory.md | f2cf7336653c6a5d9af19f32da28b8adc8b30944d9ae9118d4aa8686930afbb2 |
-| references/glossary.md | 780ce26c30a4beefd6185e5a3a3ee21f57255c994ac6e72fd9e092e847dd220e |
-| references/software-mapping.md | f53f2165a29946ed051de8874be3a0be700acb9f968fbd9dc5ba842a36ebc750 |
-| references/report-template.md | e9b5274e23fa395a723d62722311d92354d7377cc40cc4d7b91d9d589306f90f |
-| references/worked-example.md | 1476a2acdd74fc9723044366950e5028cab2ef70da804c08ff2f742438d29046 |
-| scripts/design_matrix.py | 018d360047e8d98fad1755dce7b1f6e2cb53a66c0cd0684d505e819ec5ed6c65 |
-| scripts/first_use_check.py | 90b9b7edc58ecb992cd3af12bec0a05179df33aced76fd1ada9c2efb175081ce |
-
-### 写成后的核对（2026-12-04）
-
-报告由一个独立上下文的分析代理按上面的 skill 版本写成。写成之后，发起它的代理（下称核对者）逐项核对，改了下面这些地方；对系统的判断没有改：
-
-- 五个矩阵贴出的输出与脚本重跑的输出逐字相同。每个矩阵里 `X`、`x` 的格数与证据表的行数一一对应；3.4 节原缺 `FR6.3_xfer × DP7.5_cancel` 一行，按 main.js:746-751 补上。
-- 第 4 节三个「计入弱耦合」的耦合行原来只写了来历，按 SKILL.md 第 9 步的自检补上成因一栏该写的那一条（theory.md 第 4 节的第 8 条，转述）。
-- 两处证据的第二段行号落错了文件：3.4 节 `X` 表 `FR6.3_xfer × DP7.2` 一行的 737-739 在 main.js，3.6 节 C3 一行的 560-563 在 migrate.js。
-- 第 8 节 B8 一行的单元格里写着的竖线会拆开表格，改成文字。供应商的叫法统一为「供应商」，原文有几处沿 RECIPE.md 写作「卡」。有两处术语在正文第一次出现的地方补了英文。
-- 「沿自上一次分析」小节与收录测量脚本的那一个附录是核对者加的：前者保住上一次分析里这一次没有重新得出的八条问题，后者收了三段测量脚本与它们的输出，并在一个新目录里按附录写的做法重跑过一遍。
-
-### 证据基础
+边界：本仓库两个包的全部 mod 代码、共享的 providers.js/migrate.js、安装脚本与其交付的布局/键位产物。herdr-app 宿主、cc-switch、magpie server、claude/codex CLI 是外部系统，只作为接口对面分析；宿主实现（gpui-kit 渲染原语、exec 通道实现）不在仓库内，相关结论只到接口语义为止。
 
 | 证据类别 | 来源 | 读了什么 | 缺口 |
 |---|---|---|---|
-| 用户面文档 | README.md、README.zh-CN.md、provider-menu/RECIPE.md、agent-menu/RECIPE.md | 全文 | |
-| 设计与决策记录 | DESIGN.md（ADR 1–13，含 ADR 12 会话迁移）、docs/arch-codex-catalog-synthesis.md（v4）、plan-model.json（CS1–CS6 与上游研究档案） | 全文 | |
-| 接口契约 | DESIGN.md §11（herdr-app 与 cc-switch 的源码事实清单）、plan-model.json research.sources（S1–S12）、docs/arch-codex-catalog-synthesis.md cross-boundary-contracts（AC1–AC7） | 全文 | herdr.d.ts（820 KB 的宿主 API 声明）只按 DESIGN.md §11 的行号引用，未全文读 |
-| 代码 | providers.js（1084 行，两包字节一致已验证）、migrate.js（624 行）、provider-menu/main.js（1248 行）、agent-menu/main.js（228 行）、my-tabs/main.js（相关段）、scripts/p1-install.sh（418 行） | 全文（my-tabs 只读 + 按钮一段与其余骨架） | gpui-kit 渲染原语（div/flex 一族）按用法理解，未读其实现 |
-| 评审与验证日志 | REVIEW.md（Pass 1–49 及 Pass 50–54 含增补一至二十八，按标题逐条读；Pass 4/5/6/7/8/33/35/36/37/42/49/51/54 及全部增补读全文） | 全文按节 | |
-| 版本历史 | git log（t12 分支全部 28 个提交主题逐条读）；三个 2026-12-04 修复提交（86e808b、f164912、0bf00f0）的 diff 全读 | HEAD 0bf00f0 | 更早的 master 历史只读主题 |
-| 实测 | 项目 rig（`node scripts/rig/test.mjs`）：65 条 ok、0 失败、尾行「23 assertions groups passed」；本次自建探针（probe）三组（见第 8 节各行的运行验证栏）；design_matrix.py 分类全部矩阵并 `--selftest` 通过 | | |
-
-三个 2026-12-04 修复按任务要求当作现状证据核对过：`86e808b`（安装器不再改写 herdr 读不了的 keys.json——`scripts/p1-install.sh:248-261` 的守卫与 rig 第 64 条）成立；`f164912`（文本块按引号后字节切——`migrate.js:274-296` 的 splitText 与 rig 第 59–63 条）成立；`0bf00f0`（countDrift 按字节分批、数不出时报 null——`migrate.js:585-624` 与 rig 第 37 条及 40,000 文件批量断言）成立。本仓库根目录存在 `.env.solidforge` 与 `.llm-provider.opendesign-deepseek.json`，`git check-ignore` 确认两者被 git 忽略；按本次分析的禁令，其内容未读。
-
-仓库根的未跟踪文件 `docs/axiomatic-design-analysis.md` 是本报告按指示覆盖写入的落点，写入前未读其旧内容。
+| 用户面文档 | README.md、README.zh-CN.md、两份 RECIPE.md | 全文（2026-12-10 按 STE100 重写并逐项对代码核对） | 无 |
+| 设计与决策记录 | DESIGN.md（ADR 1–22）、docs/arch-magpie-source.md、arch-carry-path-audit.md、arch-sheet-compat.md、arch-codex-catalog-synthesis.md | §1–§12 全部；五份 arch 设计的裁决节 | ADR 1–10 沿旧报告引用 |
+| 接口契约 | api/（herdr.d.ts、gpui-kit.d.ts 为宿主生成物）、magpie 本地仓（~/dev/ws-ai/magpie） | mod API 语义沿 DESIGN.md §11 行号；magpie 侧沿 ADR 16/18 的核对记录 | 本轮未重新取宿主源码 |
+| 代码 | providers.js（2172 行，双包字节相同）、provider-menu main.js（1838 行）、migrate.js（678 行）、agent-menu main.js（279 行）、p1-install.sh（680 行） | 关键缝逐行（两路只读取证子代理 + 主代理复核）；其余按上一版骨架抽查 | agent-menu my-tabs/provider-menu-tabs 分叉源码未逐行 |
+| 评审与验证日志 | REVIEW.md（Pass 1–89） | 摘要级（各轮结论与 rig 条数）；旧报告的探针（probe）记录 | 未逐条重读 |
+| 版本历史 | git log（v0.5.0→v0.7.2 两次 squash 重写史） | 轮次级；事故与返工以 REVIEW/ADR 条目为准 | squash 前的逐提交史已重写，仅按轮追 |
+| 实测 | design_matrix.py --selftest；七个矩阵分类；旧发现现状逐条 grep 复核（B1/B2/B3/B8 修复、B6/B7/旧B12 现状、Esc 一层后退、resume 穿线） | 本次运行 | 本轮未起沙盒、未跑 rig（改动为文档与脚本只读） |
 
 ## 1 用户域到顶层功能需求
 
@@ -61,502 +30,341 @@
 
 | CA | 用户原话或出处 | 归入 |
 |---|---|---|
-| CA1 | 「Start Claude Code and Codex in Herdr with a provider identity from cc-switch」（README.md:5） | FR1、FR2 |
-| CA2 | 「Each terminal uses one provider. Terminals running side by side do not affect each other.」（README.md:5） | FR2 |
-| CA3 | 「The global configuration stays untouched.」（README.md:5） | C2（约束） |
-| CA4 | 「A session can also be copied to another machine with its workspace (regenerables stay behind) and resumed there under any provider of that harness the mod can launch.」（README.md:5） | FR6 |
-| CA5 | 远程/无头机同样可用：「A headless machine runs only core and the CLIs. Install nothing on it.」（README.md:75-79） | FR4、FR5 |
-| CA6 | 「The mod itself adds no parameter. The recorded row is the only way one enters a launch.」（README.md:41） | FR3；「唯一途径」的字面与迁移恢复启动的关系见 C3 与 B7 |
-| CA7 | 凭据姿态：「Credentials reach the CLI through a RAM-only handoff where the machine allows it…Machines without /dev/shm (macOS) fall back…a first cross-machine launch asks for confirmation per machine pair.」（README.md:104） | FR5 |
-| CA8 | 失败诚实可见：「Failures are honest sentences with a way out」（provider-menu/RECIPE.md:29）；「Failures are honest rows, never silence」（agent-menu/RECIPE.md:19） | FR7、FR8 |
-| CA9 | 一键安装、更新、卸载（README.md:22-34、81-97） | FR9、FR10 |
-| CA10 | 「Windows is not supported yet.」（README.md:7） | C9（约束） |
+| CA1 | 「一个终端一个身份、并行互不影响、全局配置不动」（README.md:9） | FR1、FR2 |
+| CA2 | 「能列出任意机器（含无头机）的供应商并按之启动」（README.md:85） | FR4 |
+| CA3 | 「凭据经交接文件送达 CLI，绝不走命令行」（README.md:115） | FR5 |
+| CA4 | 「跨机 MCP 与 hooks 携带可控、默认不带走机器本地之物」（README.md:47–48；ADR 14 用户裁定） | FR3、FR5 |
+| CA5 | 「会话连同工作区复制到远程机器继续」（README.md:7） | FR6 |
+| CA6 | 「不能交付时诚实说明、不静默换身份」（README.md:113；DESIGN.md §4.5） | FR7、FR8 |
+| CA7 | 「一条命令安装、幂等、不破坏我的布局」（README.md:28–35、95） | FR9 |
+| CA8 | 「面板停靠、可收起可复原」（README.md:44） | FR10 |
+| CA9 | 「连接 magpie gateway，以网关自己的目录启动」（README.md:108；ADR 16 用户裁定） | FR11 |
+| CA10 | 「未接入的机器从同一次点击接入，先征得同意」（README.md:108；ADR 16 P4→P1→P3→P2） | FR12 |
+| CA11 | 「harness 区块单开手风琴：同时只有一份供应商列表」（2026-12-10 用户裁定，会话记录；ADR 22） | FR10 |
+| CA12 | 「mod 不配置网络；绝不自行添加参数」（README.md:22、114） | C2、C3（范围限定） |
+| CA13 | 「不改 herdr-app 核心，mod 只用公开 API」（仓库 AGENTS.md；DESIGN.md §1） | C1（input constraints） |
+| CA14 | 「Windows 暂不支持作为 GUI 机或启动目标」（README.md:112） | C9 |
+| CA15 | 「已连接多个 gateway 时 agent 菜单按 gateway 分节」（README.md:108；ADR 16） | FR11（呈现段，落 FR8/DP5） |
+| CA16 | 「网关读取的管理面（admin key）与启动面（launch key）分职，绝不用 admin 发 agent」（ADR 16 密钥纪律；README.md:108） | FR11（范围限定，见 C12 说明）；执行面归 FR7 拒绝与 FR5 通道 |
 
 ### 1.2 顶层功能需求
 
 | FR | 陈述 | 设计范围 | 证据锚点 |
 |---|---|---|---|
-| FR1 | 以选定供应商的身份在激活 space 所在机器上启动一次指定 harness（Claude Code 或 Codex）的被跟踪终端会话；目标机 live 配置留有另一家的目录指针时（codex），启动仍能建成 | 两个 harness；目标机非 Windows；供应商为 env 形 API 供应商（当前设计能 per-launch 重建的供应商）；指针机情形限 codex responses 路由且钉死模型的供应商 | README.md:5；providers.js:1078-1084、864-884 |
-| FR2 | 该次启动只带选定供应商的身份设置：启动目标机 live 配置里属于其他身份的残留不进入该会话 | 两个 harness；live 文件可读时挡/中和，不可读时按外部 CLI 的 warn-and-proceed 语义放行（claude 侧，上游同款） | providers.js:288-305、749-810；DESIGN.md §4.1 |
-| FR3 | 用户显式记录的每机启动修饰——附加参数（args）、rc profile 模式、MCP 携带开关——按记录作用于启动，记录跨重启保留 | 每机一条记录（空键=本机）；rc 默认关；mod 自身不添参数（见 C3） | providers.js:18-60、200-202；main.js:447-524 |
-| FR4 | 面板与菜单能列出任意机器（含无头机）的 cc-switch 供应商并按之启动；列表的来源机器对用户可见；读失败按类提示、不静默空列表 | 该机装有 sqlite3（-json 需 ≥3.33）；数据库缺失或读坏各有出路句 | providers.js:153-167、1048-1065；main.js:354-360；agent-menu/main.js:144-159；README.md:75-79 |
-| FR5 | 跨机启动把会话所需的启动材料——选定供应商的凭据与（按记录开启时的）来源机 MCP 集——送达目标机：目标机有 /dev/shm 时凭据经内存交接（0600 文件、读后即删、不进被记录命令），无 /dev/shm 时随启动命令传递且首次按机器对征得同意 | 跨机启动（src≠dst）；同机启动从不携带 MCP 集（live 已有投影） | providers.js:80-133、929-989；main.js:322-327；DESIGN.md §6；ADR 11 |
-| FR6 | 把聚焦的 Claude Code/Codex 会话连同其工作区作为一份快照复制到另一台机器的目录（首迁全量、再迁按标记增量且含删除），并在目标机以选定供应商身份恢复该会话；复制可取消，临时打包产物两端清扫 | 项目级工作区（排除表之外的常规文件全部随行，含 .env 与凭据）；两端 Unix；首迁目标为空目录，再迁目标含血统匹配的标记 | migrate.js:1-18；DESIGN.md ADR 12；README.md:64-73 |
-| FR7 | 身份不能按选定方式交付、目标不合法或目标平台不能承载时，可见地拒绝并说明原因；不静默换成别的身份，不落到 cc-switch 的全局切换 | 全部启动入口与迁移门；两处呈现面（面板、+ 菜单）与全部弹窗 | providers.js:436-475、1000-1013、1079-1080；migrate.js:191-210；main.js:269-327 |
-| FR8 | 每次读取、启动与迁移的结果对用户可见：读失败按类给出出路句，启动失败、拒绝与降级（degraded）合成各有说明，迁移有阶段进度、取消与结果句 | 面板与 + 菜单两处常驻呈现面，加弹窗面 | main.js:353-360、744-771、12-14；providers.js:12-14；agent-menu/main.js:144-159、221 |
-| FR9 | 一个脚本把两个包的三个 mod 装入 herdr home，停靠面板、一次性生成以用户命名的布局克隆、绑定开合键；重跑幂等，不覆盖用户既有绑定，不触碰出厂布局与 herdr 读不了的 keys.json | GUI 机（Linux/macOS）；Windows 不在范围（C9） | scripts/p1-install.sh:1-12、248-291；README.md:22-34、81-97 |
-| FR10 | 面板可由用户收起并可复原，开合状态跨重启保留 | 面板所停靠的个人布局；无 toggle 块的布局不画关闭钮（防呆） | README.md:40；main.js:44-80、1166-1188；RECIPE.md:30 |
+| FR1 | 以选定供应商的身份在一次启动里运行指定 harness（Claude Code 或 Codex）的被跟踪终端；目标机 live 配置留有另一家目录指针时（codex）启动仍能建成；gateway 卡启动以 gateway 自己的模型目录钉模型、按声明窗口与回复上限压缩 | 双 harness；非 Windows；env 形 API 供应商与 gateway 卡；目录合成限 codex responses 路由且钉死模型 | providers.js:2166、1841；README.md:9；ADR 13/16 |
+| FR2 | 该次启动只带选定供应商的身份设置，目标机 live 配置里其他身份的残留不进入该会话 | live 可读时挡/中和；不可读时按类提示继续（claude 侧上游同款） | providers.js:288–305、749–810 |
+| FR3 | 用户显式记录的每机启动修饰（args、rc profile、MCP 携带、hooks 携带开关）按记录作用于启动，记录跨重启保留 | 每机一条记录；rc/mcp/hooks 默认关；mod 自身不添参数（C3） | providers.js EXTRA/RC/MCP/MCPONLY/HOOKS；main.js argsRow/rcRow/mcpRow/hooksRow |
+| FR4 | 面板与菜单能列出任意机器（含无头机）的 cc-switch 供应商卡并按之启动；来源机器可见；读失败按类提示、不静默空列表 | 该机装有 sqlite3（-json 需 ≥3.33） | providers.js:153–167、1048–1065 |
+| FR5 | 跨机启动把凭据与（按记录开启时的）来源机 MCP 集送达目标机：凭据走 RAM 交接（0600、读后即删）或按用户临时文件（0600、用后即删），绝不进命令行与被记录命令；机器两通道皆无时诚实拒绝；跨机默认剥离卡自带 hooks，开关打开才照带 | src≠dst；同机从不携带；内联 argv 回退（fallback）已移除（ADR 20） | providers.js:154–201、407–409、428；ADR 14/19/20 |
+| FR6 | 把聚焦会话连同工作区作为快照复制到另一台机器目录（首迁全量、再迁增量含删除），目标机以选定供应商身份恢复；可取消、两端清扫临时产物 | 项目级工作区（含 .env 与凭据）；两端 Unix；首迁空目录/再迁含血统标记 | migrate.js 全文；main.js:1103–1173；ADR 12 |
+| FR7 | 身份不能交付、目标不合法或平台不能承载时可见拒绝并说明原因；不静默换身份、不落 cc-switch 全局切换 | 全部启动入口与迁移门；两处呈现面与全部弹窗 | providers.js:436–475、1000–1013、1841–1745；migrate.js:191–210；main.js:431–443 |
+| FR8 | 每次读取、启动与迁移的结果对用户可见：读失败按类出路句、失败/拒绝/降级（degraded）各有说明、迁移有进度/取消/结果句 | 面板与 + 菜单两处常驻面加弹窗面 | main.js 提示区；agent-menu/main.js:144–159 |
+| FR9 | 一个脚本把两包六个 mod 装入 herdr home、按机器形态装对应 tab 栏分叉、停靠面板、一次性生成用户命名布局克隆、绑定开合键；重跑幂等、不覆盖既有绑定、不碰出厂布局与读不了的 keys.json、出厂漂移点名 | GUI 机（Linux/macOS）；0.1.18/0.1.20 双出厂形态 | scripts/p1-install.sh 全文；ADR 15/17 |
+| FR10 | 面板可收起可复原，开合状态跨重启保留；harness 区块单开手风琴：恰一个区块展开、跨重启与跨源保留、暂存迁移自动开对应区块 | 停靠的个人布局；无 toggle 面不画 ✕（防呆） | main.js:597–620、22–24、242–243、1001；ADR 22 |
+| FR11 | 面板与菜单能从已连接的 magpie gateway 读取供应商与路由组作为启动卡，并按 gateway 自己的模型目录启动（pin、/model 清单、声明上下文窗口与回复上限）；读失败按四态点名；来源选择按机器记录、记录即视图 | 已连接 profile（endpoint+两 key）；Management API 可达；admin `any` key 读取、launch key 启动 | providers.js:1430–1562、1616–1631、1694–1880；ADR 16/18 |
+| FR12 | 未接入 gateway 的机器可经同意面接入（官方安装器+join，或本次直连），接入终端先 y/N、收尾即启动 agent；选择按机器×gateway 记忆、可清除；重复 join 读作成功 | magpie client 官方安装器；两端 Unix；加入命令 `magpie provider add remote-magpie … id=<pool>` | providers.js:1909–2023；main.js:1528–1612；ADR 16 |
 
-FR 措辞自检（替换实现检验）：FR1–FR10 均不出现模块或数据结构名（「标记」「内存交接」是被分析系统对机制的命名，出现在陈述里的是其功能角色；换一种实现这些陈述仍然成立——例如内存交接换成上游的 0600 临时文件配方，FR5 的「不落盘、不进被记录命令」仍可满足）。「设计范围（design range）」按输入条件写（平台、输入、状态），不按结果写。
+措辞自检：十二条均通过替换实现检验——把「RAM 交接」「目录合成」「手风琴」换为任何等效机制，陈述仍然成立；「gateway」「harness」是被分析系统的命名（功能角色），不是实现模块名。FR11 含读取与目录为准启动两件事，但二者由同一缝（source seam）交付且不可独立成立（没有目录就没有目录为准的启动），按推论（corollary）2 并为一条；其内部分解见 2.11。
 
 ### 1.3 约束
 
 | C | 陈述 | 类别 | 来源 |
 |---|---|---|---|
-| C1 | 不改 herdr-app 核心；mod 只用公开 mod API（exec/readTextFile/writeTextFile/run/shared 等） | input constraints | 维护者裁决（DESIGN.md §1、ADR 1；herdr-app AGENTS.md 三问全否） |
-| C2 | cc-switch 是配置唯一真身：mod 只读其数据库，不做配置管理、编辑或同步 | input constraints | 维护者裁决（DESIGN.md §1、ADR 2） |
-| C3 | mod 自身绝不添加任何行为性参数（如 --dangerously-skip-permissions）；用户面文档写明「参数进入启动的唯一途径是被记录的 args 行」 | input constraints | 维护者裁决（README.md:41、103；DESIGN.md §4.1、ADR 5）；迁移恢复旗标与该字面的关系记为 B7 |
-| C4 | herdr 给 mod 的启动通道只有 tab.new 的 argv，没有 env 通道；herdr-core 把该 argv 持久化进 terminals.json 且无自动清理 | system constraints | 宿主事实（DESIGN.md §6 实测；plan-model.json research S10） |
-| C5 | exec argv 受内核限制：单串上限 MAX_ARG_STRLEN（131072 字节，4KB 页，实测），整表上限约 2MB | system constraints | 内核；131072 为项目实测（REVIEW.md Pass 54 增补二十八） |
-| C6 | 外部 CLI 的读取语义是既定契约：claude 的 --settings 与 live 配置逐键合并、空串当未设；codex 的 -c 逐键覆盖不删键，model_catalog_json 启动期单次无锁读取、文件缺失即硬错误 | system constraints | 上游源码与实测（DESIGN.md §4.1；docs/arch-codex-catalog-synthesis.md failure-modes，openai/codex#38934、cc-switch#6661） |
-| C7 | writeTextFile 仅本机可用（无 {on} 参数）；远端写必须借 exec | system constraints | 宿主 API（DESIGN.md §11 引 herdr.d.ts:34-37） |
-| C8 | 机器间无直连、无 ssh 假设：全部跨机流量经 herdr 的 A→GUI→B 双跳 exec | system constraints | ADR 12（DESIGN.md） |
-| C9 | Windows 目标不在 v1 支持范围：启动命令依赖 env、bash 与 /dev/shm | input constraints | 维护者裁决（README.md:101；DESIGN.md §1 非目标） |
-| C10 | 应用的 Overlay Esc 绑定先于 mod 的键盘处理关闭对话框：「必须二选一」的模态在 mod 层做不到 | system constraints | 实测（REVIEW.md Pass 54 增补：沙箱计数探针坐实；main.js:1014-1019 注释） |
-| C11 | 两包的 providers.js 保持字节一致（AC7） | input constraints | 维护者裁决（docs/arch-codex-catalog-synthesis.md what-it-does-not-do；rig 第 1 条断言） |
+| C1 | 不改 herdr-app 核心，mod 只用公开 mod API（exec/readTextFile/writeTextFile/run/shared 等） | input constraints | 仓库 AGENTS.md「Before you grow the app's core」 |
+| C2 | cc-switch 是配置唯一真身，mod 只读其数据库 | input constraints | DESIGN.md §3；README.md:22 |
+| C3 | mod 自身绝不添加行为性参数；参数进入启动的唯一途径是被记录的 args 行（迁移恢复 argv 例外见 B7） | input constraints | README.md:114；DESIGN.md §4.1 |
+| C4 | 启动通道只有 tab.new 的 argv、无 env 通道；argv 持久化进 terminals.json 无自动清理 | system constraints | 宿主行为；REVIEW Pass 4/7 |
+| C5 | exec argv 受内核限制：单串 MAX_ARG_STRLEN 131072 字节（4KB 页实测） | system constraints | 内核；旧报告探针二 |
+| C6 | 外部 CLI 读取语义既定：claude --settings 逐键合并空串当未设；codex -c 逐键覆盖不删键、model_catalog_json 单次无锁读取缺失即硬错误 | system constraints | 上游源码对照（DESIGN.md §4.6） |
+| C7 | writeTextFile 仅本机可用，远端写借 exec | system constraints | herdr.d.ts（DESIGN.md §11） |
+| C8 | 机器间无直连无 ssh，全部跨机流量经 A→GUI→B 双跳 exec | system constraints | DESIGN.md §6 |
+| C9 | Windows 目标不在 v1 范围（启动命令依赖 env、bash 与 /dev/shm） | input constraints | README.md:112 |
+| C10 | 应用 Overlay Esc 绑定先于 mod 键处理器，「必须二选一」模态 mod 层做不到 | system constraints | ADR 12 实测；上游 ask 在册 |
+| C11 | 两包 providers.js 保持字节一致 | input constraints | rig 首条断言；两份 RECIPE「kept byte-identical」 |
+| C12 | magpie Management API 的列表形状（providers/routing-groups/limit/models）与 admin=any 语义由 server 版本决定，mod 只验证不断言永远兼容 | system constraints | providers.js:1515（unwrapList 双形兼容）；ADR 16/18 核对记录 |
+
 ## 2 Z 字形分解
 
-每一支先定设计参数，再写该设计参数必须做到的子功能。物理集成的说明：providers.js 把 claude 与 codex 两个策略装在一个文件里、main.js 把面板与暂存卡装在一个类里，按推论（corollary）3 不必然是耦合；判据是改一个子设计参数的取值时另一个子功能是否仍然独立满足，逐支在覆盖核对里写。
+沿用旧报告骨架的支（2.1–2.10）此处只记现状增改；新增支（2.11、2.12）全文写出。子 FR 编号沿用旧报告（保持可对照），新增支从 FR11.1 起。
 
-### 2.1 FR1 启动一支
+### 2.1 FR1 支（DP3 启动分派与 argv 构造）
 
-**DP3**：启动分派与 argv 构造——HARNESS 策略注册表、launchArgv 统一入口（平台门、extras、rc 探测、MCP 上下文、degraded 出参）、claudeArgv/codexArgv 两个构造器，及各入口（面板行、+ 菜单行、迁移恢复）对 run("tab.new") 的调用（providers.js:734-741、988-994、1066-1084；main.js:265-351；agent-menu/main.js:84-102）。DP3 内部物理集成了 codex 指针机的目录合成子机制，单列为 DP3.2（见 2.2 支）。
-
-| 子 FR | 陈述 | 设计范围 | 证据锚点 |
-|---|---|---|---|
-| FR1.1 | 启动 argv 按所选供应商的策略与模式（词向量或 rc 的 bash -[l]ic 命令串）建成，并经 tab.new 在激活 space 打开 | 两 harness；plain/rc 两形态 | providers.js:238-246、734-741；main.js:343；agent-menu/main.js:95 |
-| FR1.2 | codex 指针机（live config.toml 留有外来 model_catalog_json 指针）上，responses 路由且钉死模型的供应商仍能启动 | 仅指针机；由 DP3.2 接住（2.2 支） | providers.js:864-884 |
-
-覆盖核对：FR1 的范围按供应商与机器状态分段——非指针机的两 harness 由 FR1.1 接住；指针机的 codex 段由 FR1.2 接住。范围之外的段（Windows 目标、非 env 形供应商）不归本支：前者由 C9 划出、由 FR7 的平台门可见拒绝；后者是 FR7 的分类拒绝。
-
-### 2.2 FR1 的合成支（DP3.2）
-
-**DP3.2**：目录合成器——探针 bundledModels（codex debug models --bundled，按机与解析形态缓存）、条目构造 catalogEntry（官方命中加改写清单，未命中共性中性模板）、预植 stageCatalog（mktemp 半成品文件加原子换名到确定性 $TMPDIR 路径）、门穿线（codexOverrides 的 staged 参数把指针写进 -c）（providers.js:494-725、749-810、861-884）。
+**DP3**：providers.js 的分派与各 harness launch（`launchArgv`:2166 → `claudeHarness.launch`:400 / `codexHarness.launch`:924）；gateway 卡走 `launchPool`:1841（见 2.11 落点）。
 
 | 子 FR | 陈述 | 设计范围 | 证据锚点 |
 |---|---|---|---|
-| FR1.2_probe | 在启动目标机取回该机将被启动的那个 codex 二进制自带的模型目录，解析失败时如实返回不可用 | 目标机；探针失败返回 null 不抛 | providers.js:539-570、645-667 |
-| FR1.3a_entry | 为钉死模型构造单条目目录：官方名命中时镜像探针条目加第三方改写清单，未命中时中性模板配对窗口并记降级原因 | responses 路由且钉死模型的供应商 | providers.js:603-637 |
-| FR1.3b_plant | 在终端拉起前把目录字节预植到目标机 $TMPDIR 的确定性路径：写半成品后原子换名；失败在 spawn 前拒绝并清除半成品 | 单条目 ≤ 约 90KB 的真实量级；块按字节切（90000） | providers.js:669-725 |
-| FR1.4_thread | 把预植路径以 -c model_catalog_json=<路径> 穿进 argv（JSON 双引号字面量，目录 JSON 不进命令行），并让 context_window 类残留从条目取值；越界情形照拒（选中 profile、auto_compact、跨机行内指针） | 三种 argv 形态（plain/rc/handoff）都只携带路径 | providers.js:789-794、864-884；DESIGN.md ADR 13 |
+| FR1.1 | argv 按供应商策略与模式建成、经 tab.new 打开 | 双 harness、env 形供应商 | providers.js:2166–2170 |
+| FR1.2 | codex 指针机上 responses 路由且钉死模型的供应商仍能启动 | 指针机限 codex | providers.js:924–934 |
 
-覆盖核对：父段（FR1.2 的指针机段）按交付链切四步，每步一个可验收结果；官方名与私有名两段由 FR1.3a 的命中/未命中两分支接住。rig 第 43–58 条覆盖这些子功能（测试套件（test suite）的桩（stub）探针与字节断言）。
+合成支（DP3.2 目录合成器）沿用旧报告 2.2 的四步分解（FR1.2_probe / FR1.3a_entry / FR1.3b_plant / FR1.4_thread），代码未变（ADR 13 退出条件未触发），锚点同旧报告：providers.js:539–570、603–637、669–725、789–794、864–884。覆盖核对同旧报告：探针、条目、预植、穿线四段合成父 FR1.2 的设计范围（design range）。
 
-### 2.3 FR2 隔离一支
+### 2.2 FR2 支（DP2 残留中和与合并）
 
-**DP2**：残留中和与合并——claude 的 launchSettings（live diff 挡键：env 键置空串、TOP_DROPS 白名单（allowlist/whitelist）置同形空值、必写 modelPicker）与 codex 的 codexOverrides（-c 重建、floor/exclusive 键集、残留中和表、plain 豁免、无中性值的拒绝），加两 harness 的公共配置合并 mergeCommon（providers.js:139-148、248-305、749-810、821-833）。
+沿用旧报告 2.3：FR2.1_claude（launchSettings 白名单（allowlist）挡键+modelPicker）与 FR2.2_codex（codexOverrides 重建/中和/拒绝，current 同机 plain 豁免）。锚点 providers.js:288–305、749–810、846–858。本轮无结构变化；ADR 21 F3 加入 endpoint 裸 host http 警告（connect 面，不涉本支）。覆盖核对同旧报告。
 
-| 子 FR | 陈述 | 设计范围 | 证据锚点 |
-|---|---|---|---|
-| FR2.1_claude | claude 启动的最终 settings 只缺 live 里会改身份的键，且 modelPicker 只列本供应商显式配置的档位 | live 文件可读时；不可读时无挡键照启（warn-and-proceed） | providers.js:288-305 |
-| FR2.2_codex | codex 启动的 -c 覆盖集把路由表、floor/exclusive 键按本供应商重建，live 残留要么被中和到无效果值、要么可见拒绝；current 供应商同机启动豁免全部 live 检查 | cc-switch 写出的 config.toml 键集（floor.rs 镜像） | providers.js:749-810、846-858 |
+### 2.3 FR3 支（DP9 持久状态键族）
 
-覆盖核对：FR2 按两 harness 分两半，FR2.1/FR2.2 各接一半；公共配置合并（commonConfigEnabled 语义）落在 readProviders（DP1）里、作用于两半共同的输入（providers.js:1056-1065），不单独成子功能。
+沿用旧报告 2.4，键族更新：EXTRA/RC/MCP/MCPONLY/HOOKS 之外，视图选择 SOURCE、开区块 `provider-menu.sections.open`（FR10 落点）、池 profile POOLS、供给记忆 MAGPIE_OK/MAGPIE_AUTO 亦驻 shared()（providers.js:1893–1898；main.js:22–29）。FR3 的子 FR 划分不变（记录存取/启动应用/编辑面），后两者是跨支落点（DP3、DP6）。覆盖核对同旧报告。
 
-### 2.4 FR3 记录一支
+### 2.4 FR4 支（DP1 机器感知读路径）
 
-**DP9**：持久状态键族——shared() 键 EXTRA/RC/SRC/MCP/MCPONLY/MOVE/BORROW/FOLD 与每 harness 读缓存，及模块内机器级缓存（shmAvailable/homeCache/bundledCache/tmpdirCache/platformCache/B64D/TMPD/PLAT）（providers.js:12-60、80-81、183-191、645、674、1026-1044；migrate.js:232-243、328-333、512-524；main.js:18-28）。
+沿用旧报告 2.5：FR4.1（按激活 space 机器查询）、FR4.2（按 harness 分类，不可重建带原因）、FR4.3（读失败按类报）。锚点 providers.js:153–167、218–227、436–475、1048–1065；agent-menu/main.js:66–110。本轮新增：读路径上游加了 source seam（2.11 的 DP11），cc-switch 分支经 `readCards`:1461 逐字包装，读行为零变化。覆盖核对同旧报告。
 
-| 子 FR | 陈述 | 设计范围 | 证据锚点 |
-|---|---|---|---|
-| FR3.1 | 每机记录按「空键=本机」的键形持久存取，重启后仍在 | 六个记录键加各缓存 | providers.js:18-60 |
-| FR3.2 | 记录值在每次启动时被应用：extras 追加、rc 探测后换形态、MCP 开关门控携带 | 落点在 DP3（launchArgv）；跨支依赖，对应顶层矩阵 FR3 × DP3 的弱项 | providers.js:199-202、172-177、978-989 |
-| FR3.3 | args 记录可经面板的行与弹窗编辑 | 落点在 DP6；弹窗即关的编辑面 | main.js:447-461、1033-1052 |
+### 2.5 FR5 支（DP4 凭据与携带通道）
 
-覆盖核对：FR3 的三段——存取、应用、编辑——分别由 FR3.1（本支）、FR3.2（落点 DP3）、FR3.3（落点 DP6）接住；FR3.2/FR3.3 是跨支依赖，不占单支分解矩阵的列，其落点写在 3.1 节的矩阵旁边。
-
-### 2.5 FR4 跨机列表一支
-
-**DP1**：机器感知读路径——query（sqlite3 -readonly -json，按机 exec）、dbPath（远端相对路径按该机 home 解析）、machineHome/machinePlatform 探测与缓存、readProviders（查询、公共配置合并、分类）、readMcps（providers.js:153-206、1026-1065、929-942）。
+**DP4**：plantVia/plantSecret/handoffScript/handoffSourced 通道族（providers.js:154–201）+ hooks 咽喉（claudeHarness.launch:407–409）+ MCP 投影（readMcps/投影于 launch settings）。
 
 | 子 FR | 陈述 | 设计范围 | 证据锚点 |
 |---|---|---|---|
-| FR4.1 | 按激活 space 的机器查询 providers 与 settings 表，行序按 cc-switch 语义（current 优先、sort_index、name） | 有 sqlite3 的机器；零行时 -json 输出空串按 [] 处理 | providers.js:153-167、1048-1055 |
-| FR4.2 | 每个供应商按 harness 分类（claude：env 形判据；codex：路由分类与可启白名单），不可重建的供应商带原因返回 | 两 harness 的供应商形来自 cc-switch 的存储形 | providers.js:218-227、436-475、1056-1065 |
-| FR4.3 | 读失败按类报：sqlite3 缺失、库缺失、读错误，各有出路句，不静默空列表 | 两处呈现面的提示映射 | providers.js:158-159；main.js:354-360；agent-menu/main.js:144-149 |
+| FR5.1 | RAM 通道（/dev/shm）：0600 文件读后即删，MCP 同走赋值表形（$PMS/$PMM，缺变量卫语句（guard clause）拒绝） | 有 /dev/shm 的机器 | providers.js:154–167、177–201 |
+| FR5.2 | 无 RAM 通道：按用户临时目录 0600 临时文件（macOS TMPDIR per-user 0700），用后即删；两通道皆无时诚实拒绝（NO_CHANNEL） | macOS 等；ADR 19/20 | providers.js:168–176、142 |
+| FR5.3 | MCP 按启用子集投影、跨机携带同名胜出、only-mine 严格清空 | ADR 11 实测语义 | providers.js:414–428、975–996 |
+| FR5.4 | 跨机默认剥离卡自带 hooks；开关打开照带；同机不剥 | ADR 14 用户裁定 | providers.js:407–409 |
 
-覆盖核对：FR4 的三段（取到、分对、报错）分别由 FR4.1/FR4.2/FR4.3 接住；无头机借库（README.md:79）不新增子功能——它就是 FR4.1 在空 machine 的 space 上的自然结果加 FR5 的送达。
+覆盖核对：FR5.1–FR5.3 接住「送达且不进命令行/记录」，FR5.4 接住 CA4 的剥离语义；通道统一后旧报告 FR5.2（随 argv 传递）退役。通道探测（handoffAvailable:122–132）与建件（plantSecret:168）之间的空档是结果不稳定条件，记 5.1/R11，不设子 FR。
 
-### 2.6 FR5 送达一支
+### 2.6 FR6 支（DP7 迁移引擎）
 
-**DP4**：凭据与携带通道——handoffFile/handoffScript/handoffSourced（RAM 交接单值形与赋值表形）、argv 回退（fallback）形、readMcps/mcpOverrides/mcpContext（MCP 投影与 only-mine 严格形）（providers.js:80-133、918-989）。
+沿用旧报告 2.7 五步分解（find/gate/xfer/place/cancel），本轮增改：B1 修复（findCodexSession 返回 {uuid,dir,side}，migrate.js:62–75）、B2/B3 修复（分块按字节预算 migrate.js:283–311；哈希命令前置 `--`:124–126）、B8 修复（AppleDouble 前缀切除改参数展开 migrate.js:391–412）、ADR 21 F4（tar/pack/writeB64 全 `umask 077`）、F5（mktemp 路径 shellQuote）。锚点与覆盖核对同旧报告，取消旗标唯一写点与运行前重验不变（main.js:1123–1165）。
 
-| 子 FR | 陈述 | 设计范围 | 证据锚点 |
-|---|---|---|---|
-| FR5.1 | 有 /dev/shm 时凭据写入 0600 RAM 文件，终端脚本读后即删、文件丢失时响亮拒启；MCP 定义与凭据同走赋值表形（被记录命令只留 $PMS/$PMM 引用） | Linux 全部；macOS 无此形 | providers.js:80-133 |
-| FR5.2 | 无 /dev/shm 时凭据与 MCP JSON 随 argv 传递（文档化的回落姿态） | 两 harness 的回退构造形 | providers.js:238-246、334-343、734-741 |
-| FR5.3 | MCP 集按「面板刷新源机器的该 harness 启用子集」投影，跨机携带、同名携带定义在该会话胜出，only-mine 以严格形清空目标集 | claude 一个 --mcp-config 字符串；codex 每服务器一条 -c 内联表 | providers.js:918-989；ADR 11 |
+### 2.7 FR7（横切，不并成单一 DP）
 
-覆盖核对：FR5 的两半——凭据姿态与 MCP 携带——由 FR5.1/FR5.2（凭据两形态）与 FR5.3（MCP）接住；同意弹窗不归本支，它是 FR7 的守护（落点 DP6）。
+守护检查散布于各入口，按 software-mapping §3.4 第 3 行的记法，每个有检查的入口列上记 X，不把散落的检查并成一个 DP。本轮入口清单更新：平台门现为双层（面板预门 main.js:431–435、:511 + 两分派器 providers.js:2167、:1842）；供应商级拒绝在两分派器内（providers.js:752–799、855–871、1079–1080）；分类拒绝在 DP1（readProviders:436–475）；迁移门双查（main.js:1073–1086 pickTarget、:1127–1128 runCopy 权威重验）；跨机同意弹窗在面板 launch()（main.js:436–443）；gateway 卡拒绝在 DP12（poolLaunchEndpoint 死端点三句式 :1734–1745、provisionState blocked :1909–1934）。入口核对见 4.2。
 
-### 2.7 FR6 迁移一支
+### 2.8 FR8 支（DP5 面板与菜单呈现）
 
-**DP7**：迁移引擎——会话发现（findClaudeSession/findCodexSession）、目标门与漂移计数（targetGate/countDrift/readMarker/writeMarker）、清单与传输（buildManifest/hashRels/transferPlan/runTransfer/verifyCopied，逐文件与单 tar 包两路）、放置与恢复（placeClaudeSession/placeCodexSession/recodeCodexMeta/resumeArgs）、取消与清扫（cancel 旗标、packPath/cleanupPacks 确定性路径）（migrate.js 全文件）。
+沿用旧报告 2.9（面板/菜单/弹窗三呈现面），锚点更新：面板读失败提示 hint():551–556（映射正则 :552–553）、launchNote/notice 渲染区 :1826–1831（写点散布 :370–544 等）；agent-menu 读失败映射 :190–196（同一正则 :191–192 又写一份）、launchNote 写点 :45/:124/:144/:217/:251；弹窗八态（2.10 的 DP6 清单）。本轮新增：gateway 四态句经 poolError 逐字进面板提示（providers.js:1562）；agent-menu 按 gateway 分节的节头与 unavailable 行（agent-menu/main.js:87–102）。结果种类无单一事实来源（single source of truth，R10 沿用）——读失败正则即一例：面板 :552–553 与 agent-menu :191–192 各写一份。
 
-| 子 FR | 陈述 | 设计范围 | 证据锚点 |
-|---|---|---|---|
-| FR6.1_find | 找到聚焦会话：claude 取工作区 slug 目录下最新 jsonl；codex 取首行 session_meta 的 cwd 匹配的最新 rollout | 两 harness；cwd 来自 pane 活值，hc ls 为回退 | migrate.js:60-93；main.js:583-607 |
-| FR6.2_gate | 三分支门：空目录=首迁；含血统匹配标记=增量（含删除）；其余拒绝并说明；并按标记基线数出目标漂移（数不出时如实报不可数） | 两端 Unix 目录 | migrate.js:187-222、585-624 |
-| FR6.3_xfer | 按清单差分传输：计划超阈值走单 tar 包（COPYFILE_DISABLE、AppleDouble 清扫），否则逐文件 base64 块；目标端全量复哈希并要求一致 | 项目级（约 ≤ 数百文件）；每 argv 串按字节预算 | migrate.js:107-176、224-461 |
-| FR6.4_place | 会话落到目标机 CLI 会找到的位置：claude 的 jsonl 与 checkpoint 侧目录进 slug 目录；codex 重写 rollout 首行 cwd 后落同相对路径 | 两 harness 的放置形 | migrate.js:463-507 |
-| FR6.5_cancel | 复制可取消（步骤间与进度回调检查），两端确定性打包路径被清扫；重启杀掉的运行转写为说明句 | 运行全程；面板持有运行（进程级单飞） | migrate.js:339-354；main.js:37-41、185-188、713-779 |
+### 2.9 FR9 支（DP8 安装器，过程侧 {DP}=[B]{PV}）
 
-覆盖核对：FR6 的范围按流程序列分五段，各由一个子功能接住；「以选定供应商身份恢复」的启动段落在 DP3（runCopy 调 launchArgv，main.js:762）——是跨支依赖，落点见 3.4 节表后。
+本轮安装器重写（ADR 15/17），子 DP 更新：DP8.1_mods（三 mod + 双代分叉 my-tabs/provider-menu-tabs 落位，place:none 惰性）、DP8.2_layout（传感器裁决出厂形态 :261–276、sheet 分叉原位 :281–297、tabs 分叉+pill :298–314、walk 按块映射 :382–394、stamp_boundary :150–160、margin 隐藏 :467–484、一次性克隆+出身 :315–323、出厂漂移点名 :325–356）、DP8.3_keys（keys.json 只增、读不了原样保留并点名 :499–552、写后校验 :629–639）、DP8.4_select（仅坐于出厂 main 时切换）、DP8.5_check（键检查报告）。过程侧矩阵见 3.6。
 
-### 2.8 FR7 守护一支（横切 FR）
+### 2.10 FR10 支（DP10 停靠开关）
 
-守护类 FR，对应横切关注点（cross-cutting concern）。按第 5 步第 4 点的记法：没有把全部守护收进一个设计参数——它在几个入口各有一份，这一行在那些入口的列上都记强项（见 3.1 节矩阵 FR7 行的四个强项）。各入口的落点：平台门与供应商级拒绝落 DP3（providers.js:1079-1080、752-799、855-871）；分类拒绝落 DP1 的 readProviders 分类（providers.js:436-475、1048-1065）；迁移门自成链且运行前重验（migrate.js:191-210；main.js:737）；跨机同意弹窗落 DP6（main.js:322-327、1069-1117）。入口核对在 4.2 节。
+沿用旧报告 2.11（hidden 标志、pill/栏钮复原、跨重启保留），锚点更新：hasToggle 认双代栏（RECIPE.md Built from）；本轮新增手风琴语义并入 FR10.1：OPEN 单键（main.js:22–24）、单开逻辑（:606–609，开者不关）、暂存迁移对齐（:1001）、跨源延续（OPEN 与源无关）。foldRow 退役。
 
-### 2.9 FR8 反馈一支
+### 2.11 FR11 支（DP11 source seam + DP12 pool 启动）
 
-**DP5**：面板与菜单呈现——面板的提示行/启动失败行/降级行/暂存卡状态行与 + 菜单的子菜单提示/启动失败行，加弹窗内错误行（main.js:353-360、744-771、990-994、1233-1241；agent-menu/main.js:144-159、221）。
+**DP11**：sourceDetect:1430 / activeSource:1445（记录即视图，fallback 链只管无记录）/ readCards:1461（cc-switch 逐字包装、magpie→poolCards）/ poolCards:1476（两 Management API 读、统一卡形、面板机执行）。
+**DP12**：poolLaunchEndpoint:1708（loopback ping :1694 → launch key 命名空间核 :1715–1720 → join ledger :1660–1688（ANSI 剥离+整词匹配）→ 直连 :1734–1745）、gatewayModels:1616（claude-cli/herdr UA；ids/windows/outputs/names）、launchPool:1841（claude 腿 env 阀 :1868–1876、settings.model 钉 :1876、src=机器 :1880）、poolCodexArgv:1761（-c 覆盖+MAGPIE_API_KEY 交接）。
 
 | 子 FR | 陈述 | 设计范围 | 证据锚点 |
 |---|---|---|---|
-| FR8.1 | 面板呈现：读失败出路句、启动失败（错误色）、降级说明、迁移进度/取消/结果 | 面板常驻面 | main.js:12-14、353-360、744-771、1236-1241 |
-| FR8.2 | + 菜单呈现：子菜单读失败三类句、不可启动供应商的点击说明、启动失败行 | 菜单常驻面 | agent-menu/main.js:144-159、164-172、221 |
-| FR8.3 | 弹窗呈现：借用弹窗错误行、迁移弹窗交接前状态行 | 落点在 DP6；跨支依赖 | main.js:990-994、1112 |
+| FR11.1 | 机器的视图源按记录选择；记录即视图（无记录才回退可用性链） | 每机一条记录 | providers.js:1430–1458 |
+| FR11.2 | 已连接 gateway 的 providers 与 routing-groups 读成统一卡形（一 provider 一卡、一组一卡） | admin any key；两读皆 200 | providers.js:1461–1514 |
+| FR11.3 | 读失败按四态点名：不可达（带边界句）/ key 不被接受 / sharing key / Allowed addresses | Management API 语义 | providers.js:1539–1562 |
+| FR11.4 | gateway 卡的启动端点按目标机二象解析：本机 loopback 已 join 本池=loopback 启动；否则直连断言端点（loopback 服务他池时直连并点名两池 id） | 双形态并存（ADR 16 D4） | providers.js:1660–1745 |
+| FR11.5 | 启动以目标腿实际应答的目录为准：claude 钉 settings.model + env 阀（声明窗口/回复上限，缺省 1m）；codex 走 -c 覆盖 + 目录指针 + MAGPIE_API_KEY | 目录读以 claude-cli/herdr UA 出示 | providers.js:1616–1631、1761–1775、1841–1880 |
 
-覆盖核对：FR8 按「全部结果种类」写（反馈类 FR 的输入是别的支产生的结果种类）；FR8.1/FR8.2 接两处常驻面，FR8.3 接弹窗面。结果种类没有单一事实来源（single source of truth）清单——拒绝句在 providers.js 两处、失败句在各 throw 点、提示映射在两个呈现面各写一份正则——这一固有弱依赖记为 5.1 节 FR8 行的条件与 5.5 节 R10。
+覆盖核对：FR11.1–FR11.3 接住「读得到、读得对、读不了说实话」；FR11.4–FR11.5 接住「按 gateway 目录启动」；凭据通道不在本支（跨支落点 DP4，见 3.2 的落点注）。CA15 的分节呈现落 DP5（agent-menu:87–102），不设子 FR。
 
-### 2.10 FR9 安装一支
+### 2.12 FR12 支（DP13 供给链）
 
-**DP8**：安装器——三个 mod 的幂等拷贝与归属检查、出厂 main 的一次性用户命名克隆（PANEL/PILL 块注入）、keys.json 的增量绑定（含不可解析文件的守卫）、布局选择与键检查报告（scripts/p1-install.sh:1-291、293-418）。
-
-| 子 FR（过程侧 {DP} = [B]{PV} 的行） | 陈述 | 设计范围 | 证据锚点 |
-|---|---|---|---|
-| DP8.1_mods | 三个 mod 目录幂等落位；非本仓同名 mod 拒装并提示 | GUI 机 | scripts/p1-install.sh:20-37 |
-| DP8.2_layout | 从出厂 main 生成一次 main-<用户名> 克隆（面板+pill 停靠），旧名迁移；其他个人布局 add-only 停靠；win98 系跳过 | 出厂 main 在场的前提 | scripts/p1-install.sh:39-235 |
-| DP8.3_keys | keys.json 只增开合键位：用户既有绑定保持；herdr 读不了的文件原样保留并点名 | keys.json 在 app home | scripts/p1-install.sh:237-291 |
-| DP8.4_select | 布局选择：只在用户正坐于出厂 main 时切换到克隆；其余布局保留选择 | shared.json 的 layout 键 | scripts/p1-install.sh:293-336 |
-| DP8.5_check | 键检查报告：绑定所在段、keys.error、显示中布局逐项核对并点名 | 报告面 | scripts/p1-install.sh:337-418 |
-
-覆盖核对：FR9 的范围按脚本五段切，每段一个可验收结果；过程侧矩阵见 3.5 节。
-
-### 2.11 FR10 停靠开关一支
-
-**DP10**：停靠开关——布局节点发现（findPanel/panelTarget/hasToggle，按 content.mod 自查）、关闭钮（只在存在 toggle 块时画出）、tab 栏 pill（layout.hide/layout.toggle 打布局节点的 hidden 标志）（main.js:43-80、1166-1188）。
+**DP13**：provisionState:1909（P4→P1→P3→P2 分类 none/join/install/blocked）、provisionChoice/rememberProvision/autoProvision:1939–1960（机器×池记忆、总开关缺省开）、poolProvisionArgv:1961–2023（join key 晚读 :1966、launch 腿形状门 :1980–1984、trap 先行扫两交接件 :1985–1997、join 命令 :2003、"already added" 措辞臂 :2007–2014、y/N 门 :2021–2023）；同意弹窗与直连闭包在面板 main.js:1528–1612。
 
 | 子 FR | 陈述 | 设计范围 | 证据锚点 |
 |---|---|---|---|
-| FR10.1 | 收起即隐藏布局节点、pill 复原；状态就是布局节点自己的 hidden 标志，故跨重启保留 | 布局中同时存在面板块与 toggle 块 | main.js:48-80、1166-1188；RECIPE.md:30、35 |
-| FR10.2 | 同一开合命令绑在键上（alt-p；macOS cmd-shift-b），由安装器绑进每个带面板的个人布局 | 落点在 DP8.3；跨支依赖 | RECIPE.md:36；scripts/p1-install.sh:237-291 |
+| FR12.1 | 点击池卡时按四态分类供给动作（无需/仅 join/需安装/blocked） | 双象端点已解析（DP12 落点） | providers.js:1909–1938 |
+| FR12.2 | install-vs-direct 弹窗征得同意；选择按机器×池记忆、卡片芯片可清除；总开关缺省开 | 无记忆=弹窗 | main.js:1528–1612；providers.js:1939–1960 |
+| FR12.3 | 接入终端运行官方安装器+join：先打印确切命令、y/N 后执行；key 晚读、trap 全失败路径扫两交接件；收尾即启动 agent | 官方 install.sh；POSIX sh | providers.js:1961–2023 |
+| FR12.4 | 重复 join：magpie 答 "already added"（key 匹配）读作成功，终端同样收尾启动 | 措辞臂 keyed on magpie 原文 | providers.js:2007–2014 |
 
-覆盖核对：FR10 的两半（点击开合与键位开合）分别由 FR10.1 与 FR10.2 接住；无 toggle 块的布局不画关闭钮（main.js:74-80）是范围声明，不是缺口。
+覆盖核对：FR12.1 接「何时弹」、FR12.2 接「同意与记忆」、FR12.3 接「装与接」、FR12.4 接「幂等」；blocked 态的呈现（面板指针句）落 DP5。
+
 ## 3 设计矩阵
 
-全部矩阵由 `scripts/design_matrix.py` 分类（`--selftest` 通过）。记号：`X` 强耦合、`x` 弱耦合或条件性耦合、`.` 无影响。
+七个子矩阵（M1–M7）全部经 scripts/design_matrix.py 分类（--selftest 通过为过程前提，不记）。脚本输出按节摘录判定行与排序；完整网格与输出见运行现场（本次全部复跑）。
 
-### 3.1 顶层矩阵（{FRs} = [A]{DPs}）
-
-输入：
-
-```text
-# FR\DP DP1_read DP2_neutral DP3_argv DP4_channel DP5_ui DP6_dialog DP7_move DP8_install DP9_state DP10_toggle
-FR1_launch     .        .           X       .           .       .       .       .        .           .
-FR2_isolate    .        X           .       .           .       .       .       .        .           .
-FR3_records    .        .           x       .           .       x       .       .        X           .
-FR4_anylist    X        .           .       .           .       .       .       .        .           .
-FR5_deliver    .        .           x       X           .       .       .       .        .           .
-FR6_move       .        .           x       .           x       x       X       .        x           .
-FR7_guard      X        .           X       .           .       X       X       .        .           .
-FR8_report     x        x           x       .           X       x       x       .        x           .
-FR9_install    .        .           .       .           .       .       .       X        .           .
-FR10_toggle    .        .           .       .           .       .       .       x        .           X
-```
-
-输出：
-
-```text
-10 FRs x 10 DPs
-Theorem 4: as many DPs as FRs (necessary, not sufficient, for an ideal design)
-
-strong entries:
-          DP1_read  DP2_neutral     DP3_argv  DP4_channel       DP5_ui   DP6_dialog     DP7_move  DP8_install    DP9_state  DP10_toggle
-FR1_launch             .            .            X            .            .            .            .            .            .            .
-FR2_isolate             .            X            .            .            .            .            .            .            .            .
-FR3_records             .            .            .            .            .            .            .            .            X            .
-FR4_anylist             X            .            .            .            .            .            .            .            .            .
-FR5_deliver             .            .            .            X            .            .            .            .            .            .
-FR6_move             .            .            .            .            .            .            X            .            .            .
-FR7_guard             X            .            X            .            .            X            X            .            .            .
-FR8_report             .            .            .            .            X            .            .            .            .            .
-FR9_install             .            .            .            .            .            .            .            X            .            .
-FR10_toggle             .            .            .            .            .            .            .            .            .            X
--> decoupled: triangular in the order below: each FR on its own DP plus the DPs before it
-
-reordered:
-          DP3_argv  DP2_neutral    DP9_state     DP1_read  DP4_channel     DP7_move   DP6_dialog       DP5_ui  DP8_install  DP10_toggle
-FR1_launch             X            .            .            .            .            .            .            .            .            .
-FR2_isolate             .            X            .            .            .            .            .            .            .            .
-FR3_records             .            .            X            .            .            .            .            .            .            .
-FR4_anylist             .            .            .            X            .            .            .            .            .            .
-FR5_deliver             .            .            .            .            X            .            .            .            .            .
-FR6_move             .            .            .            .            .            X            .            .            .            .
-FR7_guard             X            .            .            X            .            X            X            .            .            .
-FR8_report             .            .            .            .            .            .            .            X            .            .
-FR9_install             .            .            .            .            .            .            .            .            X            .
-FR10_toggle             .            .            .            .            .            .            .            .            .            X
-
-reangularity R = 0.229640   semangularity S = 0.353553
-note: decoupled, yet R != S — on a 0/1 grid R and S do not separate decoupled from coupled (theory.md, section 7); go by the structure
-
-with weak (x) entries counted as coupling -> coupled: FR3_records, FR6_move, FR7_guard, FR8_report still share several DPs
-```
-
-| 项 | 位置 | 含义 | 场景或触发条件 | 证据锚点 |
-|---|---|---|---|---|
-| X | FR1 × DP3 | 强耦合 | 把 DP3 换成「切 cc-switch 全局槽位再开终端」，每次启动就不再是选定身份的 per-launch 会话，FR1 不成立 | providers.js:1078-1084 |
-| X | FR2 × DP2 | 强耦合 | 去掉挡键与中和，live 里上一家的 env/顶层键逐键存活进会话；Pass 8 的实机事件正是这一机制第一版写错枚举键所致 | providers.js:288-305、749-810；REVIEW.md Pass 8 |
-| X | FR3 × DP9 | 强耦合 | 把记录键改成内存态，重启后 args/rc/MCP 开关清零，FR3 的「按记录作用于启动」失守 | providers.js:18-60 |
-| X | FR4 × DP1 | 强耦合 | 摘掉 query 的 {on: machine}（恒读本机），远程 space 的菜单列出本机供应商，FR4 不成立 | providers.js:153-167 |
-| X | FR5 × DP4 | 强耦合 | 去掉 RAM 交接（凭据恒内联 argv），「有 /dev/shm 时凭据不进被记录命令」的姿态不再成立 | providers.js:99-133 |
-| X | FR6 × DP7 | 强耦合 | 去掉迁移引擎，会话与工作区无从过境，FR6 不成立 | migrate.js:1-18 |
-| X | FR7 × DP1 | 强耦合 | 分类把不可重建的供应商标为可启动，codex follows-login 供应商会被瞎启动——拒绝即失守 | providers.js:436-475、1048-1065 |
-| X | FR7 × DP3 | 强耦合 | 摘掉 launchArgv 的 Windows 门与 harness 内的拒绝（profile、未覆盖路由、跨机行内指针），这些启动会带错误状态起飞 | providers.js:855-871、1079-1080 |
-| X | FR7 × DP6 | 强耦合 | 去掉跨机同意弹窗，无 /dev/shm 目标机的借道启动不经确认就把凭据持久化进目标机 terminals.json；B4 显示 agent-menu 入口现在就没有这道弹窗 | main.js:322-327；agent-menu/main.js:84-102 |
-| X | FR7 × DP7 | 强耦合 | 三分支门放行非空无标记目录，首迁嫁接到陌生树上——ADR 12 明确否决的语义 | migrate.js:191-210；DESIGN.md ADR 12 |
-| X | FR8 × DP5 | 强耦合 | 呈现面不渲染任何提示/失败/状态，FR8 全失 | main.js:353-360；agent-menu/main.js:144-159 |
-| X | FR9 × DP8 | 强耦合 | 无安装脚本，一键安装不成立 | scripts/p1-install.sh |
-| X | FR10 × DP10 | 强耦合 | 布局节点 hidden 标志与 layout.hide/toggle 去掉，收起后无从复原、状态不保 | main.js:48-80、1166-1188 |
-| x | FR3 × DP3 | 弱耦合 | 弱在哪里：extras/rc/MCP 的应用发生在 launchArgv；DP3 的 argv 形态变了，DP9 的记录值换一种注入即可，不必重设计记录机制 | providers.js:199-202、1078-1084 |
-| x | FR3 × DP6 | 弱耦合 | 弱在哪里：行与弹窗只是记录的编辑面；换一种编辑入口，记录照旧生效 | main.js:447-461、1033-1052 |
-| x | FR5 × DP3 | 弱耦合 | 弱在哪里：回落形态的 argv 由 DP3 的构造器承载；通道语义变了构造器跟着调 | providers.js:238-246、334-343、734-741 |
-| x | FR6 × DP3 | 弱耦合 | 弱在哪里：恢复启动经 launchArgv（落点：DP3 的策略分派）；启动面变了 runCopy 的调用跟着调 | main.js:762 |
-| x | FR6 × DP5 | 弱耦合 | 弱在哪里：暂存卡是迁移的呈现；呈现重排不牵动迁移引擎 | main.js:784-940 |
-| x | FR6 × DP6 | 弱耦合 | 弱在哪里：move/moved 弹窗只做确认与分叉裁决；换一种确认面，引擎不变 | main.js:947-999、1005-1031 |
-| x | FR6 × DP9 | 弱耦合 | 弱在哪里：MOVE 暂存态靠 shared 键跨 space 与重启存活；换一种持久化，引擎不变 | migrate.js:22-24；main.js:174-188 |
-| x | FR8 × DP1 | 弱耦合 | 弱在哪里：读失败的结果种类出自 query 的 throw（反馈类 FR 的固有弱依赖）；新增一种读失败，呈现加一句即可 | providers.js:158-159 |
-| x | FR8 × DP2 | 弱耦合 | 弱在哪里：codex 拒绝句是结果种类；新增一种拒绝，呈现跟着加 | providers.js:752-799 |
-| x | FR8 × DP3 | 弱耦合 | 弱在哪里：启动 throw 与 degraded 出参是结果种类；同上 | providers.js:1075-1077；main.js:12-14、344-345 |
-| x | FR8 × DP6 | 弱耦合 | 弱在哪里：弹窗面承载借用错误与迁移弹窗交接前状态；弹窗面增减一种呈现，呈现族内部调整 | main.js:990-994、1112 |
-| x | FR8 × DP7 | 弱耦合 | 弱在哪里：迁移各步的 throw 与进度是结果种类；新增一种迁移失败，暂存卡加一种红句 | migrate.js:117、134、159、264、307；main.js:744-771 |
-| x | FR8 × DP9 | 弱耦合 | 弱在哪里：重启打断的 busy 残态转写为说明句；状态键形变，这句跟着调 | main.js:185-188 |
-| x | FR10 × DP8 | 弱耦合 | 弱在哪里：键位绑定由安装器落进 keys.json；绑定方式变了，DP10 的节点发现不变 | scripts/p1-install.sh:237-291；RECIPE.md:36 |
-
-3.1 的强读法里 FR7 的四个强项是散落耦合的形状：按 SKILL.md 第 5 步第 4 点，散落的检查不并成一个设计参数，这一行就在每个入口列上记 `X`；入口核对（4.2 节）逐个列出。FR8 的六个弱项是反馈类 FR 的固有弱依赖（它的输入是别的支的结果种类）。
-
-### 3.2 合成支矩阵（FR1 → DP3.2）
+### 3.1 顶层矩阵（{FRs}=[A]{DPs}，12 FR × 13 DP）
 
 输入：
 
 ```text
-# FR\DP DP3.2a_probe DP3.2b_entry DP3.2c_stage DP3.2d_gate
-FR1.2_probe   X           .            .           .
-FR1.3a_entry  x           X            .           .
-FR1.3b_plant  .           x            X           .
-FR1.4_thread  .           .            x           X
+# FR\DP DP1_read DP2_neutral DP3_argv DP4_channel DP5_ui DP6_dialog DP7_move DP8_install DP9_state DP10_toggle DP11_source DP12_pool DP13_prov
+FR1_launch X . X . . . . . . . . x .
+FR2_isolate . X . . . . . . . . . . .
+FR3_records . . x . . x . . X . . . .
+FR4_read X . . . . . . . . . . . .
+FR5_carry . . x X . . . . . . . . .
+FR6_move . . x . x x X . x . . . .
+FR7_guard X . X . . X X . . . . . X
+FR8_report x x x . X x x . x . x x x
+FR9_install . . . . . . . X . . . . .
+FR10_toggle . . . . . . . x X . . . .
+FR11_gateway . . . . . . . . . . X X .
+FR12_provision . . . . . . . . x . . x X
 ```
 
-输出：
+输出（摘录）：
 
 ```text
-4 FRs x 4 DPs
-Theorem 4: as many DPs as FRs (necessary, not sufficient, for an ideal design)
-
-strong entries:
-      DP3.2a_probe DP3.2b_entry DP3.2c_stage  DP3.2d_gate
-FR1.2_probe             X            .            .            .
-FR1.3a_entry             .            X            .            .
-FR1.3b_plant             .            .            X            .
-FR1.4_thread             .            .            .            X
--> uncoupled: every FR on exactly one DP, every DP used
-
-reangularity R = 1.000000   semangularity S = 1.000000
-
-with weak (x) entries counted as coupling -> decoupled: triangular in the order below: each FR on its own DP plus the DPs before it
-
-reordered, weak entries counted:
-      DP3.2a_probe DP3.2b_entry DP3.2c_stage  DP3.2d_gate
-FR1.2_probe             X            .            .            .
-FR1.3a_entry             X            X            .            .
-FR1.3b_plant             .            X            X            .
-FR1.4_thread             .            .            X            X
+12 FRs x 13 DPs
+Theorem 3: more DPs than FRs (redundant or coupled)
+strong entries: （12×13 网格略——对角 12 格 + FR7 行 DP1/DP3/DP6/DP7/DP12 五格）
+-> coupled: 13 DPs for 12 FRs and yet FR10_toggle, FR11_gateway still share several DPs: Theorem 3 (redundant or coupled), coupled here
+（脚本给出重排：DP2,DP9,DP1,DP3,DP4,DP7,DP5,DP8,DP13,DP6,DP10,DP11,DP12；FR7 与 FR10、FR11 追加在末尾——它们没有自己的单一 DP）
+with weak (x) entries counted as coupling -> coupled: 13 DPs for 12 FRs and yet FR1_launch, FR3_records, FR5_carry, FR6_move, FR7_guard, FR8_report, FR11_gateway, FR12_provision still share several DPs
 ```
 
-| 项 | 位置 | 含义 | 场景或触发条件 | 证据锚点 |
+| 记号 | 位置 | 含义 | 场景或触发条件 | 证据锚点 |
 |---|---|---|---|---|
-| X | FR1.2_probe × DP3.2a | 强耦合 | 去掉探针，「该机自带目录条目」这一段无从取得，FR1.2_probe 不成立（中性回退满足的是 FR1.3a，不是取回官方条目这一件） | providers.js:645-667 |
-| X | FR1.3a_entry × DP3.2b | 强耦合 | 换掉条目构造（例如直接 vendor 官方表），改写清单与配对窗口的实现换了，FR1.3a 的「镜像探针条目加改写」不再成立 | providers.js:603-637 |
-| X | FR1.3b_plant × DP3.2c | 强耦合 | 去掉预植（JSON 直接上命令行），spawn 前拒绝与「不进 terminals.json」都失守 | providers.js:684-725 |
-| X | FR1.4_thread × DP3.2d | 强耦合 | 穿线去掉，codex 收不到 -c 指针，启动回被旧门拒绝 | providers.js:789-794、871-883 |
-| x | FR1.3a_entry × DP3.2a | 弱耦合 | 弱在哪里：探针成败只决定条目是官方镜像还是中性模板，两种结果 FR1.3a 都满足（降级有披露） | providers.js:609、636 |
-| x | FR1.3b_plant × DP3.2b | 弱耦合 | 弱在哪里：预植的字节来自条目构造；构造器变了预植的输入跟着调 | providers.js:707-716 |
-| x | FR1.4_thread × DP3.2c | 弱耦合 | 弱在哪里：指针值来自预植返回的实际路径；路径方案变了穿线跟着调 | providers.js:721-722、793 |
+| X | FR1×DP3 | 强耦合 | 分派器把 env 形供应商改成别的通道形态，FR1 的启动即改变 | providers.js:2166–2170 |
+| X | FR2×DP2 | 强耦合 | 中和族改键集，会话隔离范围随之变 | providers.js:288–305 |
+| X | FR3×DP9 | 强耦合 | 键族改名/换存储，记录功能失效（fold→sections.open 即实例） | providers.js EXTRA 族；main.js:22–29 |
+| X | FR4×DP1 | 强耦合 | 读路径机器感知取消，无头机列表失效 | providers.js:153–167 |
+| X | FR5×DP4 | 强耦合 | 通道族撤除且无替代，凭据要么进 argv 要么拒绝 | providers.js:154–201 |
+| X | FR6×DP7 | 强耦合 | 迁移引擎撤除，复制功能消失 | migrate.js |
+| X | FR7×DP1 | 强耦合 | readProviders 不可重建分类删除，该类卡点击即误启 | providers.js:436–475 |
+| X | FR7×DP3 | 强耦合 | 两分派器内平台门/供应商级拒绝删除，Windows 机误启 | providers.js:2167、1842 |
+| X | FR7×DP6 | 强耦合 | 同意/供给弹窗删除，跨机凭据无询问落地 | main.js:436–443、1528–1612 |
+| X | FR7×DP7 | 强耦合 | 迁移门（pickTarget+runCopy 重验）删除，非法目标被复制 | main.js:1073–1086、1127–1128 |
+| X | FR7×DP12 | 强耦合 | poolLaunchEndpoint 死端点拒绝删除，坏端点静默直连 | providers.js:1734–1745 |
+| X | FR8×DP5 | 强耦合 | 呈现面删除，一切结果不可见 | main.js 提示区 |
+| X | FR9×DP8 | 强耦合 | 安装器删除，交付消失 | p1-install.sh |
+| X | FR10×DP10 | 强耦合 | 开合机制删除，面板收起后无路回 | main.js:1166–1188 族 |
+| X | FR11×DP11 | 强耦合 | source seam 删除，gateway 视图与记录选择失效 | providers.js:1430–1514 |
+| X | FR11×DP12 | 强耦合 | pool 启动路径删除，gateway 卡不可启动 | providers.js:1694–1880 |
+| X | FR12×DP13 | 强耦合 | 供给链删除，接入功能消失 | providers.js:1909–2023 |
+| x | FR1×DP11 | 条件性耦合 | 仅当视图为 gateway 时：记录源改变读出的卡集，启动对象随之变 | providers.js:2037–2050 |
+| x | FR3×DP3 | 弱耦合 | 记录值在启动时应用；键形变了启动侧只需跟着改读法，不必重设计 | providers.js EXTRA 应用点 |
+| x | FR3×DP6 | 弱耦合 | args 的编辑面；对话框改版记录语义不变 | main.js argsRow |
+| x | FR5×DP3 | 弱耦合 | 携带集穿 argv 构造；argv 形变携带侧调整拼装 | providers.js:414–434 |
+| x | FR6×DP3 | 弱耦合 | 恢复启动经 launchArgv；同上 | main.js:1154 |
+| x | FR6×DP5 | 弱耦合 | 暂存卡呈现；布局改版迁移流不变 | main.js:1285–1340 |
+| x | FR6×DP6 | 弱耦合 | 迁移确认弹窗；对话框改版流程不变 | main.js:1345–1356 |
+| x | FR6×DP9 | 弱耦合 | 暂存态驻 shared(MOVE)；存储换位迁移流不变 | main.js:246–259 |
+| x | FR8×DP1/DP2/DP3/DP6/DP7/DP9/DP11/DP12/DP13 | 弱耦合（九格） | 反馈的输入是各支的结果种类；各支改了呈现只需补新句（反馈类固有弱耦合） | 各支 throw/返回点与两呈现面 |
+| x | FR10×DP8 | 弱耦合 | 键位绑定由安装器写入；安装器改版绑定语义不变 | p1-install.sh:499–552 |
+| x | FR12×DP9 | 弱耦合 | 供给记忆键驻 shared 键族；键形变了存取侧跟着改 | providers.js:1893–1898 |
+| x | FR12×DP12 | 弱耦合 | 供给分类消费 DP12 的端点探测；探测改版分类跟着调 | providers.js:1909–1934 |
 
-### 3.3 隔离支矩阵（FR2）
+上一层（旧报告顶层矩阵）指向本支 DP 的弱项落点：FR3×DP3/DP6、FR5×DP3、FR6×DP3/DP5/DP6/DP9、FR8×DP1..DP9 各落点不变；新增 FR8×DP11/DP12/DP13 落在 DP11.3、DP12.1、DP13.3；FR12×DP9 落在 DP13.4（其 shared 键形归 DP9 键族）。
 
-输入：
+### 3.2 gateway 支矩阵（FR11 → DP11/DP12，5×5）
 
-```text
-# FR\DP DP2.1_claude DP2.2_codex
-FR2.1_claude   X             .
-FR2.2_codex    .             X
-```
+输入：行 FR11.1_view…FR11.5_catalog，列 DP11.1_view、DP11.2_cards、DP11.3_states、DP12.1_endpoint、DP12.2_catalog；X 对角五格，x：FR11.1×DP11.2（仅当记录视图为 gateway）、FR11.3×DP11.2（弱：读形态变分类器跟着调）、FR11.4×DP12.2（弱：命名空间核消费目录读）、FR11.5×DP12.1（弱：目录读走解析端点）。
 
-输出：
-
-```text
-2 FRs x 2 DPs
-Theorem 4: as many DPs as FRs (necessary, not sufficient, for an ideal design)
-
-strong entries:
-      DP2.1_claude  DP2.2_codex
-FR2.1_claude             X            .
-FR2.2_codex             .            X
--> uncoupled: every FR on exactly one DP, every DP used
-
-reangularity R = 1.000000   semangularity S = 1.000000
-```
-
-| 项 | 位置 | 含义 | 场景或触发条件 | 证据锚点 |
-|---|---|---|---|---|
-| X | FR2.1_claude × DP2.1 | 强耦合 | 去掉 launchSettings 的 live diff，live 的 ANTHROPIC_* 键原样存活，会话带错身份 | providers.js:288-305 |
-| X | FR2.2_codex × DP2.2 | 强耦合 | 去掉 codexOverrides 的重建与中和，live 残留（effort、verbosity、目录指针）原样生效 | providers.js:749-810 |
-
-两策略装在同一文件是物理集成（推论 3）：改 DP2.1 的白名单不动 FR2.2——Pass 8 的白名单修订就只动了 claude 侧。
-
-### 3.4 迁移支矩阵（FR6）
-
-输入：
+输出（摘录）：
 
 ```text
-# FR\DP DP7.1_find DP7.2_gate DP7.3_xfer DP7.4_place DP7.5_cancel
-FR6.1_find     X         .          .          .           .
-FR6.2_gate     .         X          .          .           .
-FR6.3_xfer     .         X          X          .           x
-FR6.4_place    x         .          .          X           .
-FR6.5_cancel   .         .          x          .           X
+5 FRs x 5 DPs — strong entries -> uncoupled (R=1.000000 S=1.000000)
+with weak counted -> coupled: FR11.4_endpoint, FR11.5_catalog still share several DPs
 ```
 
-输出：
+跨支落点：FR11 的凭据通道依赖 DP4（gatewayModels 的 UA、两 key 的 plantSecret——providers.js:1617、1770、1581），在 3.1 的 FR5 行与 FR11 行之间体现为 3.1 无该格、本支不设列（通道是既有机能的复用，落点=DP4 本身）。
+
+### 3.3 供给支矩阵（FR12 → DP13，4×4）
+
+输入：行 FR12.1_state、FR12.2_consent、FR12.3_terminal、FR12.4_rejoin；列 DP13.1_state、DP13.2_dialog、DP13.3_terminal、DP13.4_memory；X：对角 + FR12.2×DP13.4 + FR12.4×DP13.4；x：FR12.1×DP13.4（仅当该机器×池已有记忆时，分类结果被记忆短路——providers.js:1939–1956 + main.js:519）、FR12.2×DP13.1（弱：弹窗预填分类动作）、FR12.3×DP13.2（弱：终端的 install/direct 形由弹窗选择决定）。
+
+输出（摘录）：
 
 ```text
-5 FRs x 5 DPs
-Theorem 4: as many DPs as FRs (necessary, not sufficient, for an ideal design)
-
-strong entries:
-        DP7.1_find   DP7.2_gate   DP7.3_xfer  DP7.4_place DP7.5_cancel
-FR6.1_find             X            .            .            .            .
-FR6.2_gate             .            X            .            .            .
-FR6.3_xfer             .            X            X            .            .
-FR6.4_place             .            .            .            X            .
-FR6.5_cancel             .            .            .            .            X
--> decoupled: triangular in the order below: each FR on its own DP plus the DPs before it
-
-reordered:
-        DP7.1_find   DP7.2_gate   DP7.3_xfer  DP7.4_place DP7.5_cancel
-FR6.1_find             X            .            .            .            .
-FR6.2_gate             .            X            .            .            .
-FR6.3_xfer             .            X            X            .            .
-FR6.4_place             .            .            .            X            .
-FR6.5_cancel             .            .            .            .            X
-
-reangularity R = 0.707107   semangularity S = 0.707107
-
-with weak (x) entries counted as coupling -> coupled: FR6.3_xfer, FR6.5_cancel still share several DPs
+4 FRs x 4 DPs — strong entries -> decoupled: triangular in the order: DP13.1_state, DP13.3_terminal, DP13.4_memory, DP13.2_dialog
+R = 0.707107 S = 0.707107
+with weak counted -> coupled
 ```
 
-| 项 | 位置 | 含义 | 场景或触发条件 | 证据锚点 |
-|---|---|---|---|---|
-| X | FR6.1_find × DP7.1 | 强耦合 | 发现规则换成 hc ls 的 spawn cwd（旧形），cd 过的终端会指向错误项目目录——增补十九正是这一形态的实机事故 | migrate.js:60-93；REVIEW.md Pass 54 增补十九 |
-| X | FR6.2_gate × DP7.2 | 强耦合 | 门放行非空无标记目录，首迁嫁接陌生树；放行 id 不匹配目录，两份血统互相覆盖 | migrate.js:191-210 |
-| X | FR6.3_xfer × DP7.2 | 强耦合 | 把门改成恒报 fresh，差分失去 marker 基线：增量语义塌成对旧副本的全量覆盖且漂移不可见——改 DP7.2 的判定，FR6.3 的正确性随之改变 | migrate.js:214-222；main.js:737-739 |
-| X | FR6.3_xfer × DP7.3 | 强耦合 | 去掉复哈希（verifyCopied），「传输成功」从观测退回假设，坏块静默落盘 | migrate.js:154-160 |
-| X | FR6.4_place × DP7.4 | 强耦合 | 放置形写错（例如 claude 的 slug 少个前导横线），恢复段找不到会话 | migrate.js:463-507 |
-| X | FR6.5_cancel × DP7.5 | 强耦合 | 去掉清扫与确定性路径，取消后打包残留滞留两端、下次复制从脏地起步 | migrate.js:339-354；main.js:713-779 |
-| x | FR6.4_place × DP7.1 | 弱耦合 | 弱在哪里：放置消费发现返回的会话对象；发现规则变了放置的参数跟着调 | migrate.js:469-493 |
-| x | FR6.5_cancel × DP7.3 | 弱耦合 | 弱在哪里：取消旗标穿进传输的进度回调；传输步骤增减，检查点跟着调 | main.js:745-754 |
-| x | FR6.3_xfer × DP7.5_cancel | 弱耦合 | 弱在哪里：传输的进度回调里嵌着取消检查点，取消在传输中途落地靠它；取消机制变了，回调里的检查点跟着调，传输本身不必重新设计 | main.js:746-751 |
+### 3.4 合成支矩阵（FR1 → DP3.2，沿用，4×4）
 
-FR6.3 × DP7.2 在下一层的落点：DP7.2 是叶子——marker 基线就是 readMarker/targetGate 返回的 manifest（migrate.js:203-209）。
-
-### 3.5 过程侧矩阵（{DPs} = [B]{PVs}，安装）
-
-输入：
+输入与旧报告一致：X 对角四格，x 下三角三条（entry×probe、plant×entry、thread×stage）。
 
 ```text
-# DP\PV PV_copy PV_layout PV_keys PV_switch PV_check
-DP8.1_mods     X       .         .       .        .
-DP8.2_layout   .       X         .       x        .
-DP8.3_keys     .       x         X       .        x
-DP8.4_select   .       x         x       X        .
-DP8.5_check    .       x         x       x        X
+4 FRs x 4 DPs — strong entries -> uncoupled (R=S=1.000000)
+with weak counted -> decoupled: triangular in the order DP3.2a_probe, DP3.2b_entry, DP3.2c_stage, DP3.2d_gate
 ```
 
-输出：
+### 3.5 隔离支矩阵（FR2，2×2，沿用）
+
+对角两格，物理集成（推论 3：Pass 8 白名单修订只动 claude 侧，codex 侧不波及）。
 
 ```text
-5 DPs x 5 PVs
-Theorem 4: as many PVs as DPs (necessary, not sufficient, for an ideal design)
-
-strong entries:
-           PV_copy    PV_layout      PV_keys    PV_switch     PV_check
-DP8.1_mods             X            .            .            .            .
-DP8.2_layout             .            X            .            .            .
-DP8.3_keys             .            .            X            .            .
-DP8.4_select             .            .            .            X            .
-DP8.5_check             .            .            .            .            X
--> uncoupled: every DP on exactly one PV, every PV used
-
-reangularity R = 1.000000   semangularity S = 1.000000
-
-with weak (x) entries counted as coupling -> coupled: DP8.2_layout, DP8.3_keys, DP8.4_select, DP8.5_check still share several PVs
+2 FRs x 2 DPs — uncoupled (R=S=1.000000）
 ```
 
-| 项 | 位置 | 含义 | 场景或触发条件 | 证据锚点 |
-|---|---|---|---|---|
-| X | DP8.1_mods × PV_copy | 强耦合 | 拷贝段去掉（或改写非本仓同名 mod），mod 不落位或覆盖他人 mod | scripts/p1-install.sh:20-37 |
-| X | DP8.2_layout × PV_layout | 强耦合 | 布局段改为每次重生成克隆，用户改动被覆盖——create-once 契约失守 | scripts/p1-install.sh:39-235；ADR 10 |
-| X | DP8.3_keys × PV_keys | 强耦合 | keys 段改成全量重写，用户既有绑定与不可解析文件被毁（86e808b 之前的形态） | scripts/p1-install.sh:237-291；REVIEW.md Pass 51 |
-| X | DP8.4_select × PV_switch | 强耦合 | 选择段改成无条件切换，用户自选的布局被绕过 | scripts/p1-install.sh:293-336 |
-| X | DP8.5_check × PV_check | 强耦合 | 检查段去掉，绑定死段（Pass 51 的 layout:main-providers 旧段名）不再被点名 | scripts/p1-install.sh:337-418 |
-| x | DP8.2_layout × PV_switch | 弱耦合 | 弱在哪里：克隆建成后的自动切换只发生在用户坐于出厂 main 时；选择策略变了，克隆逻辑不变 | scripts/p1-install.sh:113、309-318 |
-| x | DP8.3_keys × PV_layout | 弱耦合 | 弱在哪里：键位绑定的目标段名来自布局段算出的 managed 清单；布局策略变了键段跟着调 | scripts/p1-install.sh:206-234、271-282 |
-| x | DP8.3_keys × PV_check | 弱耦合 | 弱在哪里：检查段回读 keys.json 报告绑定；报告面变了绑定逻辑不变 | scripts/p1-install.sh:376-409 |
-| x | DP8.4_select × PV_layout | 弱耦合 | 弱在哪里：选择读取的克隆名由布局段约定（main-<用户名>）；命名变了选择跟着调 | scripts/p1-install.sh:55-58、302-304 |
-| x | DP8.4_select × PV_keys | 弱耦合 | 弱在哪里：选择不碰 keys.json，但共享 shared.json 的 layout 键；键的写法变了选择跟着调 | scripts/p1-install.sh:96-101、328-331 |
-| x | DP8.5_check × PV_layout | 弱耦合 | 弱在哪里：检查段重走布局目录找 provider-menu-panel id；布局形变了检查跟着调 | scripts/p1-install.sh:394-404 |
-| x | DP8.5_check × PV_keys | 弱耦合 | 弱在哪里：检查回读 keys.json 与 keys.error；键文件语义变了报告跟着调 | scripts/p1-install.sh:372-383 |
-| x | DP8.5_check × PV_switch | 弱耦合 | 弱在哪里：检查调用 herdr-app status 看显示中的布局；status 语义变了报告跟着调 | scripts/p1-install.sh:357-366 |
+### 3.6 迁移支矩阵（FR6，5×5，沿用+增改）
 
-### 3.6 约束核对
+输入：X 对角五格 + FR6.3×DP7.2；x：FR6.4×DP7.1、FR6.5×DP7.3、FR6.3×DP7.5。本轮 DP7.3 增字节分块与 `--` 前缀（B2/B3 修复），结构不变。
+
+```text
+5 FRs x 5 DPs — strong entries -> decoupled: triangular（DP7.1_find, DP7.2_gate, DP7.3_xfer, DP7.4_place, DP7.5_cancel）, R=0.707107 S=0.707107
+with weak counted -> coupled: FR6.3_xfer, FR6.5_cancel still share several DPs
+```
+
+### 3.7 过程侧矩阵（{DPs}=[B]{PVs}，安装，5×5）
+
+输入：行 DP8.1_mods…DP8.5_check（2.9 的重定义），列 PV_copy、PV_layout、PV_keys、PV_switch、PV_check；X 对角五格；x 八格：DP8.2×PV_switch、DP8.3×PV_layout/PV_check、DP8.4×PV_layout/PV_keys、DP8.5×PV_layout/PV_keys/PV_switch。
+
+输出（摘录）：
+
+```text
+5 DPs x 5 PVs — strong entries -> uncoupled (R=S=1.000000)
+with weak counted -> coupled: DP8.2_layout, DP8.3_keys, DP8.4_select, DP8.5_check still share several PVs
+```
+
+### 3.8 约束核对
 
 | C | 判定 | 证据锚点 | 说明 |
 |---|---|---|---|
-| C1 不改核心 | 满足 | providers.js:10；main.js:4-6；p1-install.sh 只写 app home | 三个 mod 只 import herdr 与 gpui-kit 的公开原语；安装器只写 `~/.config/herdr-app` 下的文件 |
-| C2 只读 cc-switch | 满足 | providers.js:153-160 | 查询用 -readonly；仓库无任何写 ~/.cc-switch 的路径 |
-| C3 不自行添参数 | 满足（按维护者意图） | providers.js:199-202；migrate.js:560-563；README.md:41、103 | resumeArgs 注入 --resume/resume 旗标不在 args 行——它是用户请求的迁移的一部分，但 README「唯一途径」的字面被它越过；记为 B7（文档措辞），不是能力放大的违反 |
-| C4 只有 argv 通道、terminals.json 持久化 | 满足 | main.js:343、763、1081；agent-menu/main.js:95 | 全部启动走 tab.new 的 argv；内存交接配方正是为绕开这条持久化而设（providers.js:67-78） |
-| C5 argv 上限 | 违反（部分路径） | migrate.js:107-124（hashRels 计数预算）、445-459（del 词表） | countDrift/stageCatalog/splitText/runPacked/writeB64 已按字节预算；hashRels 的 200 路径批内嵌进单条 sh -c 串、按计数不按字节，长路径工作区越界——第 8 节 B2；同文件 0bf00f0 的修复注释「Paths per exec are bounded by bytes, not by count」正是本约束 |
-| C6 外部 CLI 读取语义 | 满足 | providers.js:248-305、749-810；DESIGN.md §4.1 | 挡键/中和/合成按该语义构建；语义本身是静态假设，见 5.5 节 R1/R2 |
-| C7 writeTextFile 仅本机 | 满足 | migrate.js:183-185、300-309 | 远端写全部走 exec 的 printf/base64 |
-| C8 双跳无直连 | 满足 | migrate.js 全文件的 exec {on}；providers.js:165-191 | 无 ssh/rsync 假设；rsync 不可用是 ADR 12 的记录前提 |
-| C9 Windows 不在范围 | 满足（启动面） | providers.js:1026-1044、1079-1080；main.js:317-320 | 平台门拒绝并说明；迁移到 Windows 目标的行为未核实（第 9 节 U3） |
-| C10 Overlay Esc 先于 mod | 满足 | main.js:1014-1019、947-961 | 设计顺应约束：迁移运行移到停靠面板，分叉模态接受 Esc 为保守分支 |
-| C11 双包字节一致 | 满足 | cmp 全等（本次实测）；rig 第 1 条 | rig 每次运行自同步并断言 twin 一致 |
+| C1 | 满足 | providers.js/main.js 全部经 herdr/gpui 公开面 | 沿旧报告 |
+| C2 | 满足 | providers.js:153–167 只读 SQL；mcp_servers 只读 | 沿旧报告 |
+| C3 | 满足（意图） | providers.js EXTRA 仅用户记录；resumeArgs 例外=B7 | 字面全称句见 B7 |
+| C4 | 满足 | launch 全走 tab.new；terminals.json 只留交接件引用（ADR 20 后） |providers.js:424–434 |
+| C5 | 满足 | migrate.js:283–311 按字节预算分块（B2 修复后） | 旧判违反已闭合 |
+| C6 | 满足 | launchSettings/codexOverrides 按 C6 语义设计；R1/R2 登记 | 沿旧报告 |
+| C7 | 满足 | 远端写全走 exec（writeB64） | 沿旧报告 |
+| C8 | 满足 | 全部 exec 带 {on: machine}；HERDR_RIG_NO_REMOTE 钉 | rig |
+| C9 | 满足（启动面） | 双层平台门+两分派器门；迁移面=U3 | 沿旧报告 |
+| C10 | 满足 | 迁移运行移交停靠面板（增补十九/二十）；fork modal Esc=keep | 沿旧报告 |
+| C11 | 满足 | rig 首条断言；本轮 diff -q 复验一致 | rig |
+| C12 | 满足 | unwrapList 双形兼容 :1515；版本不兼容句 :1505 | ADR 16 披露的边界 |
 
-判为违反的约束 C5 是一条发现，在第 8 节记为 B2。
 ## 4 独立公理检验
 
 | 矩阵 | 类型 | 成因 | 历史佐证 | 严重性 | 置信度 | 运行验证 | 解耦方向 |
 |---|---|---|---|---|---|---|---|
-| 3.1 顶层（只计强耦合） | 准耦合（decoupled design） | 来历：各支自成一对角元，FR7 的守护行以四个入口列构成三角的最后一级（theory.md 第 3 节的三角定义） | FR7 的散落有实证：agent-menu 入口缺跨机同意（第 8 节 B4）；Pass 42 的弹窗语境死亡是呈现面分权的另一面 | 中 | 高 | 已验证（rig 65 条全绿覆盖各支内部；B4 为读代码加作者注释佐证） | 把跨机同意收进 launchArgv 层的统一出口（返回「需同意」出参），或至少让两个入口共用一个同意助手（推论 1） |
-| 3.1 顶层（计入弱耦合） | 耦合（coupled design） | 定理（theorem）8（转述）：计入的全是 `x`，只计强耦合时排得出三角阵；这些非对角项能不能忽略由容差（tolerance）决定。DP 与 FR 数量相等，不是定理 1 或定理 3 的情形。来历：FR8 反馈行对六支结果种类的固有弱依赖与 FR3/FR5/FR6/FR10 的应用点弱依赖计入后不再成三角（SKILL.md 第 4 步的两种读法） | 反馈支的历史事故：增补十六（go() 缺 cx.notify() 致弹窗死）、增补二十（进度行入暂存卡）都是「新增一种结果、呈现面要跟着改」的实例 | 低 | 高 | 已验证（rig 全绿；两处呈现面的重复正则为读代码事实） | 把结果种类收进单一事实来源清单，两处呈现面与测试从清单枚举（software-mapping.md 第 3.1 节） |
-| 3.2 合成支（只计强耦合） | 无耦合（uncoupled design） | 来历：交付链按四步各接一个子功能（theory.md 第 3 节对角定义） | 增补二十六至二十八的三轮评审（normalize 回填、agent-menu 传 src、最长前缀比较、CJK 字节分块）都是本支内部的修正，未产生跨支波及 | 无 | 高 | 已验证（rig 第 43–58 条） | 无需解耦（decoupling） |
-| 3.2 合成支（计入弱耦合） | 准耦合 | 来历：探针→条目→预植→穿线的生产顺序（theory.md 第 3 节三角） | 同上 | 无 | 高 | 已验证（rig） | 无需解耦；调整序列见 4.1 |
-| 3.3 隔离支 | 无耦合 | 来历：两 harness 各一策略，物理集成但改动互不波及（推论 3） | Pass 8：白名单修订只动 claude 侧、codex 侧不受影响，正是这一独立性的实机演示 | 无 | 高 | 已验证（rig 第 40–42 条与 T2/T8 记录） | 无需解耦 |
-| 3.4 迁移支（只计强耦合） | 准耦合 | 来历：门→差分→传输→放置的生产顺序，FR6.3 的差分以门的 marker 为基线（theory.md 第 3 节三角） | FR6.3 × DP7.2 的依赖有历史面：增补六（漂移警示）、0bf00f0（漂移计数）都是门/基线一侧的返工 | 低 | 高 | 已验证（rig 第 5–39 条含双机传输、门三分支、取消清扫） | 无需解耦；调整序列由 runCopy 的 await 链强制 |
-| 3.4 迁移支（计入弱耦合） | 耦合 | 定理 8（转述）：计入的全是 `x`，只计强耦合时排得出三角阵；这些非对角项能不能忽略由容差决定。DP 与 FR 数量相等，不是定理 1 或定理 3 的情形。来历：取消旗标穿进传输回调后，FR6.3 与 FR6.5 共享 DP7.3（SKILL.md 第 4 步读法二） | 增补十八/十九：Esc 搁浅事故与「要可捕获的事件」裁决是该弱依赖的返工记录 | 低 | 高 | 已验证（rig 第 33–39 条） | 保持单飞与取消旗标的唯一写点（面板实例），勿让弹窗侧再写 cancel |
-| 3.5 过程侧（只计强耦合） | 无耦合 | 来历：脚本五段各交付一行（theory.md 第 3 节对角） | Pass 51（键形态从未随脚本安装、模板段名死段）与 86e808b（keys.json 守卫）是 PV_keys 段的两次返工 | 无 | 高 | 已验证（rig 第 64–65 条为安装器 python 段的夹具测试） | 无需解耦 |
-| 3.5 过程侧（计入弱耦合） | 耦合 | 定理 8（转述）：计入的全是 `x`，只计强耦合时是对角阵；这些非对角项能不能忽略由容差决定。PV 与 DP 数量相等，不是定理 1 或定理 3 的情形。来历：四行共享 PV_layout 算出的 managed 清单与 keys 内容（SKILL.md 第 4 步读法二） | 无对应事故；仅由读代码推断 | 低 | 中 | 未验证（弱项为段间数据流，rig 未覆盖） | 把 managed 清单与 keys 解析结果提为段间唯一传递物并加断言（现已是同一 python 进程内变量，风险是重构时拆段） |
+| 3.1 只计强耦合 | 耦合（coupled design） | 定理（theorem）3（DP 13>FR 12，DP11/DP12 为有意的解耦（decoupling）性增设）+ FR7 守护散布五列（software-mapping §3.4 第 3 行）成不了三角 | ADR 21 F1（move 流 armed 分支短路绕过同意门）是该散布的真实事故；B4（agent-menu 入口无门）为其同类 | 中 | 高 | 已验证（rig 121；ADR 21 修复轮沙盒走查；B4 现状为本轮读码+RECIPE/README 文句对照） | 同意收进统一出口（A1）；守护检查随 launchArgv 的 info 参数改为必传（推论 1） |
+| 3.1 计入弱耦合 | 耦合 | FR8 反馈固有弱网（九列）计入后不成三角（theory.md 定理 8 转述的容差（tolerance）判据在此不适用——结果种类无界） | 旧报告同判；R10 | 低 | 高 | 已验证（rig） | 结果种类单一事实来源（A4 沿用） |
+| 3.2 只计强耦合 | 无耦合（uncoupled design） | 五步各接一子功能（gateway 支） | 无 | 无 | 高 | 已验证（rig 双身份/四态/分流钉） | 无需 |
+| 3.2 计入弱耦合 | 耦合 | FR11.4/FR11.5 共享 DP12.2（目录读），且非生产顺序（互为因果：解析需目录核、目录读需解析端点） | 无 | 低 | 高 | 已验证（rig 分流模式钉） | 命名空间核与目录读合一为单次目录读（推论 1 方向） |
+| 3.3 只计强耦合 | 准耦合（decoupled design） | 三角：state→terminal→rejoin→dialog（供给支；弹窗最后收各步结果） | 无 | 低 | 高 | 已验证（rig 供给链钉） | 无需，序列见 4.1 |
+| 3.3 计入弱耦合 | 耦合 | 记忆键被四支共享（通路不足形状：一个通道承载选择语义） | 供给记忆「past decision silences gate」（本轮读码） | 低 | 中 | 未验证 | 记忆改附时间戳/版本，过期重问（A3 方向） |
+| 3.4 只计强耦合 | 无耦合 | 四步各接一子功能（合成支） | 无 | 无 | 高 | 已验证（rig 43–58 沿旧） | 无需 |
+| 3.4 计入弱耦合 | 准耦合 | 生产顺序三角（探针→条目→预植→穿线） | 无 | 无 | 高 | 已验证（await 链强制） | 无需，序列见 4.1 |
+| 3.5 | 无耦合 | 推论 3 物理集成（隔离支） | Pass 8 修订只动 claude 侧 | 无 | 高 | 已验证（rig 40–42） | 无需 |
+| 3.6 只计强耦合 | 准耦合 | FR6.3 差分以门 marker 为基线（迁移支；子 FR 共用上一层 DP，按序调整） | 无 | 低 | 高 | 已验证（rig 5–39） | 无需，序列由 runCopy await 强制 |
+| 3.6 计入弱耦合 | 耦合 | 定理 8：取消旗标穿回调使 FR6.3/FR6.5 共享 DP7.3 | 旧报告同判；rig 33–39 | 低 | 高 | 已验证 | 保持单飞与 cancel 唯一写点 |
+| 3.7 只计强耦合 | 无耦合 | 五段各交付一行（安装过程侧） | 无 | 无 | 高 | 已验证（rig 64–65 沿旧） | 无需 |
+| 3.7 计入弱耦合 | 耦合 | 定理 8：段间弱流八格（managed 清单与 keys 解析共享中间 PV 产物） | 旧报告 3.5 同判（managed→keys 行为 rig 已传递钉住 test.mjs:890–900；段间唯一传递物契约仍无显式断言） | 低 | 中 | 未验证 | managed 清单与 keys 解析提为段间唯一传递物（沿旧 A-建议） |
 
 ### 4.1 准耦合设计的调整序列
 
 | 矩阵 | 调整序列 | 是否被强制 | 靠什么强制 |
 |---|---|---|---|
-| 3.1（只计强耦合） | 先 DP3、DP2、DP9、DP1、DP4、DP7（各支自成），DP6 的守护弹窗与 DP5 的呈现随后收各支结果（脚本的三角排序） | 部分 | 平台门与供应商级拒绝由代码位置强制（launchArgv 内、harness.launch 内，先于 tab.new）；targetGate 在运行前重验（main.js:737）；但同意弹窗只在面板入口——agent-menu 入口未被强制（B4），故为部分 |
-| 3.2（计入弱耦合） | 先探针（DP3.2a），再条目（DP3.2b），再预植（DP3.2c），最后穿线（DP3.2d） | 是 | codexHarness.launch 内的 await 链按此序执行（providers.js:871-883）；预植失败即抛、启动期拒绝 |
-| 3.4（只计强耦合） | 先发现（DP7.1），再门（DP7.2），再传输（DP7.3），再放置（DP7.4）；取消（DP7.5）横切全程 | 是 | runCopy 的 await 序列（main.js:728-759）；门在运行前重验；取消在步骤间与进度回调检查（main.js:735、747-748、751、754） |
-
-潜在耦合检查：3.4 的序列若没有 runCopy 的重验（main.js:737 的 targetGate 重跑），对话框准备阶段的门结果就是过期快照——设计已把重验编进运行链，序列是强制的。3.1 强读法的守护序列只被「代码位置」约定，B4 证明有一个入口未被强制。
+| 3.6（只计强耦合） | find→gate→xfer→place；cancel 横切 | 是 | runCopy await 序列（main.js:1103–1173）、门权威重验（:1127–1128）、取消检查点（:1125/:1137/:1141/:1144） |
+| 3.3（只计强耦合） | state→terminal→rejoin→dialog | 部分 | provision 闭包顺序（main.js:1539–1558）强制 state→terminal；rejoin 臂在脚本内（providers.js:2007–2014）；记忆短路只靠读序，无卫语句（guard clause） |
+| 3.4（计入弱耦合） | probe→entry→plant→thread | 是 | codexHarness.launch await 链（providers.js:871–883），预植失败即抛 |
 
 ### 4.2 横切 FR 的入口核对
 
-| 横切 FR | 应约束的入口 | 实际经过的入口 | 结论 |
-|---|---|---|---|
-| FR7 守护 | 全部对外动作：面板行启动（main.js:265）、+ 菜单行/数字键启动（agent-menu/main.js:84、196-205）、迁移恢复启动（main.js:762）、借用 Proceed/Always（main.js:1073-1094）、迁移目标拾取（main.js:683-696） | 平台门+供应商级拒绝：launchArgv 单一入口（single entry point），四个启动调用点全部经过（providers.js:1078-1084）；分类拒绝：readProviders 单点分类，两处呈现面用同一批供应商（providers.js:1048-1065）；迁移门：pickTarget 与 runCopy 双查（main.js:691、737）；跨机同意：只在面板 launch()（main.js:322-327）——agent-menu launchProvider（agent-menu/main.js:84-102）与迁移恢复启动（main.js:762）不经过 | 单一入口部分存在，有入口绕过：同意检查两处绕过（B4、B5）。探测与使用之间的空档：同意探测（handoffAvailable）结果按机缓存（providers.js:80-94），目标机 shm 状态变化后缓存不失效——变化需重启才会发生，空档记为已知边界 |
-| FR8 反馈 | 全部结果种类的呈现：读失败、启动失败、拒绝、降级、迁移各态 | 面板：hint()/launchNote/notice/暂存卡（main.js:353-360、744-771、1233-1241）；+ 菜单：subList 提示与 launchNote（agent-menu/main.js:144-159、221）；弹窗：bNote/mStat（main.js:990-994、1112）。提示映射正则在面板与菜单各写一份（main.js:354-360 与 agent-menu/main.js:145-149） | 无单一入口（两处常驻面+弹窗）；结果种类清单不存在单一事实来源——拒绝句在 providers.js 两处策略内、失败句在各 throw 点、提示映射两份正则。降级这一种结果只穿到面板（info 出参，providers.js:885、1075-1077），agent-menu 无此通道——RECIPE 已如实不再主张（agent-menu/RECIPE.md 无 degraded 句）；探测与使用之间的空档：无（呈现即使用） |
+**FR7（守护）**。全部对外动作入口（本轮逐一枚举，七个启动出口 + 迁移门）：
+
+| 应约束的入口 | 实际经过的入口 | 结论 |
+|---|---|---|
+| 面板行点击（main.js:582→doLaunch:487） | Windows 预门:431、borrow 门:436–443、manager 拒绝:443、audit（info 必传） | 有检查 |
+| borrow 弹窗 Proceed（:1475） | 同上（复用 doLaunch） | 有检查 |
+| armed move（:380→moveDialog→runCopy:1154） | 池卡拒绝:385、harness 匹配:389、源机拒绝:393；borrow 门被返回序绕开——由 move 弹窗自带通道披露（:1374）替代（ADR 21 F1 修复形态）；audit 有 | 有检查（同意以披露替代，见 B9 说明） |
+| 池卡点击（:377→doPoolLaunch:536） | Windows 门:1842、死端点拒绝:1734–1745；borrow 无（:373–375 注释：池卡凭据来自面板自身 profile，非他机数据库）；manager 拒绝不适用（载荷目标机重合成） | 有检查（豁免有注释与理由） |
+| 供给弹窗两钮（:1547/:1569） | 同意=弹窗本身；y/N 在终端内:2021；join key 经 plantSecret | 有检查 |
+| **agent-menu 点击（agent-menu/main.js:139）** | 无 borrow 门（无 BORROW import）、无 ask（handoffAvailable 不查）、无 manager 拒绝（crossSourceClass 不查）、无 audit（launchArgv 不传 info → carryAudit 跳过 providers.js:410）；hooks 剥离照跑（:407–409 与 info 无关）；Windows 门只剩分派器层 | **无检查（B9）** |
+| **agent-menu 池卡/gateway 卡点击（agent-menu/main.js:130，经 launchPool）** | 经 launchPool：Windows 门:1842、死端点拒绝:1734–1745；provisionState 非 none 时拒绝注记指向面板（agent-menu:124–128）；同意无（launchPool 本体无同意门，池出口的同意在面板弹窗/终端 y/N，agent-menu 均无）；borrow 门不适用（池凭据来自面板自身 profile，同池卡豁免 main.js:373–375）；manager 拒绝不适用（同池卡，载荷目标机重合成）；audit 空跑（info 被传，claude 腿 providers.js:410 以 null payload 空跑同机形状 :1239；codex 腿 poolCodexArgv 无此调用） | **部分检查（同意缺口与池卡族同形，audit 非真跨机审计；本表原漏列此口，补记=XR5）** |
+| 迁移门 pickTarget/runCopy | 双查（:1073–1086、:1127–1128） | 有检查 |
+
+结论：**单一入口（single entry point）不存在**。launchArgv 是 argv 构造的唯一咽喉，但同意/审计面挂在可选的 info 参数与调用侧纪律上；七个出口中 agent-menu 菜单点击口全空，agent-menu 池卡口无同意门（XR5 补记）。矩阵上 FR7 的行在 DP3（分派器层守护）与 DP5（agent-menu 属 DP5 但其守护缺失）的关系按 4.2 规则记：FR7×DP3 的 X 覆盖分派器层；agent-menu 入口的缺失不新增列（它不为自己服务），以 B9 记。探测与使用之间的空档：borrow 门读 handoffAvailable（providers.js:122–132 按机缓存）——缓存与实际通道状态之间是结果不稳定条件（R11）；current 旗标读时定、启动时用（读码 #26），由 readMachine 暂存缓解（agent-menu:68–72）。
+
+**FR8（反馈）**。无单一入口：面板提示区与 agent-menu 提示区各自映射结果句（旧报告已记）；本轮新增 gateway 四态句（poolError）单点、经两处呈现面复用——四个读态本身有了单一来源（providers.js:1562），但其余结果种类（throw 文本）仍无清单。结果种类单一事实来源缺失=R10（静态假设）。
+
+**FR5 的通道纪律（凭据不进 argv）**。入口核对：plantSecret/handoffSourced 调用点七处（providers.js:1581、420、428、982、992、1770、1966——两包各一份）；全部经同一通道族（单一入口=通道族本身），NO_CHANNEL 拒绝句六处一致（:142、:429、:993、:1583、:1772、:1968）。内联回退已删（ADR 20）后无绕过形态。结论：单一入口存在且全部经过。
 
 ## 5 信息公理分析
 
@@ -564,412 +372,236 @@ with weak (x) entries counted as coupling -> coupled: DP8.2_layout, DP8.3_keys, 
 
 | FR | 条件 | 类别 | 依据 | 未满足时 |
 |---|---|---|---|---|
-| FR1 | 激活的供应商分类正确（env 形判据把住） | 内部逻辑 | 读代码 launchableCard/classifyCodex；rig 第 40–42 条覆盖 codex 分类段，claude 判据 rig 未单测 | 静默失败（silent failure）：错的供应商被启动，实际身份与所选不同 |
-| FR1 | 目标机非 Windows 且平台门放行 | 运行时探测 | machinePlatform：本机读 window().platform，远端 uname 一次（providers.js:1028-1044） | 可见失败：windows 弹窗或拒绝句 |
-| FR1 | argv 不越 C5 上限、home/TMPDIR 探测成功 | 运行时探测 | machineHome/stageCatalog/machineTmpdir 的 exec 探测与字节分块（providers.js:184-191、674-725） | 可见失败：throw 进 launchNote |
-| FR1 | 宿主接受该 argv 形态并拉起终端 | 内部逻辑 | sandbox stub 实测记录（REVIEW.md Pass 4/7，当时版本）；本次未复跑 | 可见失败：herdr 的 launch_failure toast（DESIGN.md §4.5） |
-| FR1 | 指针机上：探针成功或中性回退其一成立，且降级如实披露 | 运行时探测 | bundledModels 只缓存成功解析（providers.js:645-667）；degraded 经 info 出参到面板（providers.js:885；main.js:344-345） | 可见失败（拒绝）或可见降级说明 |
-| FR1 | 被投递的 settings 确实以选定身份应答（R1：claude 读档语义；R2：codex 覆盖语义） | 静态假设 | 外部 CLI 行为，实测押版本（见 5.5 R1/R2） | 静默失败：可能以默认身份启动 |
-| FR2 | claude：live 文件可读（不可读→无挡键照启，warn-and-proceed） | 运行时探测 | readText 失败返回 null，挡键跳过（providers.js:195-197、288-305） | 静默失败：残留按 R1 语义存活 |
-| FR2 | claude 空串=未设、settings 逐键压过 live（R1） | 静态假设 | 外部 CLI 行为：实测押版本（T2/T8，claude 2.1.314/2.1.327），见 5.5 R1 | 静默失败：泄漏的身份不报错 |
-| FR2 | codex：-c 逐键覆盖语义成立（R2） | 静态假设 | 上游源码对照（DESIGN.md §4.6） | 静默失败：残留值以错身份数值生效（部分情形触发拒绝句，可见） |
-| FR2 | codex：残留键集（floor/exclusive 镜像，providers.js:374-385）覆盖 cc-switch 实写键集 | 静态假设 | 读代码：键集是 cc-switch floor.rs 的镜像；cc-switch 改键集则漏中和 | 静默失败：漏掉的键既不中和也不拒绝，静默泄漏 |
-| FR4 | 目标机装有 sqlite3（≥3.33） | 运行时探测 | query 的 exec 即探测：缺失/读坏时抛错并按类给出路句（providers.js:153-160；main.js:354-360） | 可见失败：出路句 |
-| FR4 | cc-switch DB schema 稳定（R3） | 静态假设 | 读 providers.js 的 SQL 与 DESIGN.md §3；cc-switch 升级改表则查询失效 | 可见失败：query 抛错、诚实句（DESIGN.md §3 自注「维护职责」） |
-| FR4 | herdr 机器链接可达（exec/readTextFile 按机解析） | 运行时探测 | exec 抛错进 note（main.js:242-244）；API 语义见 R6 | 可见失败 |
-| FR5 | /dev/shm 探测为真（或如实回落） | 运行时探测 | handoffAvailable 按机探测缓存（providers.js:84-94） | 可见失败：回落形态跨机弹窗先问 |
-| FR5 | 目标机 POSIX sh/mktemp/chmod 可用（rig 在 Linux 已验；macOS 历史轮佐证） | 静态假设 | rig 全部条目与本报告探针（Linux）；macOS 行为的佐证是 REVIEW 真机轮记录 | 可见失败：交接失败走回退，回退跨机有弹窗 |
-| FR5 | handoffAvailable 的按机缓存与实际回落选择之间，目标机 /dev/shm 状态保持不变（缓存命中后挂载状态改变，则同一次点击时对时错）（结果不稳定） | 静态假设 | 读代码：shmAvailable 按机缓存、进程内不失效（providers.js:80-94）；状态变化通常需重启，触发面小 | 可见失败：回落形态跨机弹窗先问（若经 B4 入口则静默，见 B4） |
-| FR5 | MCP 集：readMcps 查到启用集（表缺失→空集不阻断，R3） | 静态假设 | providers.js:929-942；依据读代码 | 静默失败：带不出集合（会话少服务器，无报错） |
-| FR6 | 聚焦识别与 cwd 语义正确（R8） | 静态假设 | panes() 活 cwd 为增补十九的实测结论（main.js:583-597 注释）；见 5.5 R8 | 可见失败：暂存错会话（曾被用户抓到并返工） |
-| FR6 | slug 规则不变（R4） | 静态假设 | migrate.js:46-47 自注「Observed, not documented」 | 可见失败：放置位置错、--resume 报错 |
-| FR6 | 目标空或含匹配标记（门）；漂移可数或如实报不可数 | 运行时探测 | targetGate/countDrift（migrate.js:191-229、593-624）；rig 第 37 条与 40,000 文件断言 | 可见失败：拒绝句或「不可数」句 |
-| FR6 | 每文件/每块 exec 读写成功且不越上限（hashRels 批按计数——B2；readB64 单文件整读——R9） | 运行时探测 | exec 返回码逐批检查（migrate.js:117、264-268）；B2/R9 是其中不成立或有界的段 | 可见失败：throw 进暂存卡红句 |
-| FR6 | codex 恢复段：会话 id 存在于发现结果（当前不成立——B1）；resume 形态如 R7 所押 | 静态假设 | 读代码 main.js:762 与 findCodexSession 返回形（migrate.js:81-93）；本次探针复现 | 静默失败：argv 带空 id，恢复段对 codex 无效（B1） |
-| FR7 | 各入口都执行各自的检查（B4 证明 agent-menu 入口的同意检查缺失） | 内部逻辑 | 读代码两处入口对照（main.js:322-327 vs agent-menu/main.js:84-102） | 静默失败：凭据未经同意持久化（B4） |
-| FR7 | 拒绝句对用户可见且两处呈现面一致 | 内部逻辑 | cardNote 单一来源（providers.js:1000-1013）；两处呈现面的提示正则各写一份 | 可见失败（漏一种提示=静默，归 R10） |
-| FR8 | 产生结果的支报出的每种结果都被呈现面接住（R10） | 静态假设 | 读代码：结果种类无单一事实来源清单（4.2 节结论）；测试只管 rig 断言过的种类 | 静默失败：新增一种结果而呈现未跟，报不出来 |
-| FR8 | 迁移阶段进度与取消对用户可见 | 内部逻辑 | rig 全绿；进度/取消由暂存卡承载（main.js:930-937）；本报告未跑 UI | 可见失败 |
-| FR9 | herdr home 文件语义稳定（keys.error、cloned_from 标记、出厂 main 的刷新，R5） | 静态假设 | Pass 51 与 86e808b 的实测记录；herdr 自身行为 | 可见失败：脚本点名 |
-| FR9 | python3 可用、USER 可得（否则 "mine"） | 静态假设 | p1-install.sh:4、55-58 自注 | 可见失败 |
-| FR10 | 布局同时挂面板块与 toggle 块（否则不画关闭钮） | 内部逻辑 | hasToggle 防呆（main.js:74-80）；rig 未覆盖（渲染逻辑） | 可见失败：面板保留常显（设计声明的保守行为） |
-| FR10 | layout.hide/toggle 的命令语义稳定 | 静态假设 | Pass 49 的实测裁决（走 herdr 原生 layout.toggle） | 可见失败：开关失效 |
+| FR1 | 供应商分类正确（claude 判据段 rig 未单测） | 内部逻辑 | rig 40–42 覆盖 codex 段 | 静默失败（silent failure） |
+| FR1 | argv 不越 C5；home/TMPDIR 探测成功 | 运行时探测 | exec 限制探针；migrate.js:283 | 可见失败 |
+| FR1 | 被投递 settings 真以选定身份应答 | 静态假设 | R1/R2（真机双 harness 已验证一轮，仍是外部行为赌注） | 静默失败 |
+| FR1 | gateway 卡：目标腿目录可读、钉值被接受 | 运行时探测 | gatewayModels 软失败 :1620；Pass 80/81 真机验证 | 可见失败 |
+| FR2 | live 文件可读（不可读按类提示继续） | 运行时探测 | 旧 B8 定案「提示后继续」落地情况未核（U12） | 可见失败 |
+| FR2 | claude 空串=未设+逐键压过 live（押 2.1.314/2.1.327） | 静态假设 | R1 | 静默失败 |
+| FR2 | codex -c 逐键覆盖；floor/exclusive 键集镜像 cc-switch 实写键集 | 静态假设 | R2 | 静默失败 |
+| FR4 | 目标机 sqlite3 ≥3.33；机器可达 | 运行时探测 | 出路句 | 可见失败 |
+| FR4 | cc-switch DB schema 稳定 | 静态假设 | R3 | 可见失败（诚实句） |
+| FR5 | handoffAvailable 缓存与建件时实际通道一致（结果不稳定） | 静态假设 | R11 | 可见失败（回落或拒绝） |
+| FR5 | 目标机 POSIX sh/mktemp/chmod 可用 | 静态假设 | Linux 已验、macOS 真机轮佐证 | 可见失败 |
+| FR5 | readMcps 查到启用集 | 静态假设 | 静默少服务器 | 静默失败 |
+| FR6 | 聚焦识别与 cwd 语义 | 静态假设 | R8 | 暂存错会话（可见） |
+| FR6 | slug 规则不变 | 静态假设 | R4 | 可见失败 |
+| FR6 | 门三分支+漂移可数或如实报不可数 | 运行时探测 | rig 第 37 条与 4 万文件断言 | 可见失败 |
+| FR6 | 每块 exec 成功不越上限 | 运行时探测 | 字节预算（B2 修复）+R9 边界 | 可见失败 |
+| FR6 | resume 形态被 codex 接受 | 静态假设 | R7（真机已验） | 可见失败 |
+| FR7 | 各入口都执行各自检查 | 内部逻辑 | **B9 证明 agent-menu 口缺失** | 静默失败 |
+| FR7 | 拒绝句两处一致 | 内部逻辑 | cardNote 单点 :1000–1013 | 可见失败 |
+| FR8 | 每种结果都被呈现面接住 | 静态假设 | R10 | 静默失败 |
+| FR9 | herdr home 文件语义稳定 | 静态假设 | R5 | 可见点名 |
+| FR9 | python3 可用、USER 可得否则 "mine" | 静态假设 | p1-install.sh 自注 | 可见（克隆名） |
+| FR10 | 布局挂面板块+toggle 面（或双代栏） | 内部逻辑 | hasToggle 防呆 | ✕ 不画（防呆可见） |
+| FR11 | Management API 形状与 admin 语义稳定 | 静态假设 | R12 | 可见（四态句） |
+| FR11 | loopback 探测先鉴权后验应答（共享主机抢占面） | 运行时探测 | R13（ADR 21 F7 已文档化接受） | 可见失败 |
+| FR12 | join 脚本形状被 magpie client 接受；"already added" 措辞臂命中 | 静态假设 | R14/R12 | 可见（R12 终端留 magpie 原话；R14 供给弹窗注记行） |
+| FR12 | 官方 install.sh 在目标机可用（网络到达） | 静态假设 | 网络零触碰边界（C 承诺） | 可见（终端输出） |
 
-### 5.2 设计范围与系统范围
-
-关键 FR 判据（software-mapping.md 第 4.4 节）：成功条件里有静态假设或有历史佐证的顶层 FR。FR1、FR2、FR4、FR5、FR6、FR7、FR8、FR9、FR10 入表；FR3 的条件只有内部逻辑与运行时探测、无静态假设与历史佐证，不做对照，在此说明。
+### 5.2 设计范围与系统范围（关键 FR）
 
 | FR | 设计范围 | 系统范围 | 依据 | 置信度 | 不重合处 | 严重性 |
 |---|---|---|---|---|---|---|
-| FR1 | 两 harness、非 Windows、env 形供应商；指针机限 codex responses+钉死模型 | 同左；指针机合成段经沙箱对真 codex 0.172.0 验证过一轮（evidence/t12-codex-synthesis-real-codex.png；REVIEW.md 增补二十八），真机 provider 轮待跑 | 测试（rig 第 43–58 条）+历史佐证（REVIEW.md 增补二十五至二十八） | 高 | 无已知不重合；真机轮未跑的部分记 U4 | 无 |
-| FR2 | 两 harness；live 可读时挡/中和 | 同左，押 R1/R2 语义与 floor 键集镜像；T8/T2 实测押 claude 2.1.314/2.1.327 版本 | 读代码（providers.js:248-305、749-810）+历史佐证（REVIEW.md Pass 5/8） | 高 | 无已知不重合；语义漂移的风险在 R1/R2，不在范围差 | 无 |
-| FR4 | 任意机器（含无头机）、sqlite3 在场 | 同左；借库模式有跨机双向实证（REVIEW.md Pass 33/44） | 历史佐证+读代码 | 高 | 无已知不重合 | 无 |
-| FR5 | 跨机启动的材料送达，内存交接优先 | 同左；RAM 配方四形态实测（REVIEW.md Pass 37）；同意弹窗只在面板入口（B4/B5 两处绕过） | 历史佐证（Pass 37/42）+读代码 | 高 | 第一种不重合：agent-menu 入口与迁移恢复启动的同意检查缺失——实现缺口，见 B4/B5 | 高：无 /dev/shm 目标机上凭据未经确认持久化（B4 的后果） |
-| FR6 | 项目级工作区、两端 Unix、两 harness 的复制与恢复 | claude 侧：真机 mac↔Linux 往返一轮已过（ADR 12）；codex 侧：恢复段的 id 条件当前不成立（B1），真机回合待跑 | 读代码（main.js:762）+实测（本报告探针一） | 高 | 第一种不重合：codex 恢复段——实现缺口，见 B1 | 中：codex 复制可完成、恢复段无效（可见失败、可恢复） |
-| FR7 | 全部启动入口与迁移门 | 平台门、供应商级拒绝、迁移门全覆盖；同意检查两处绕过（B4/B5） | 读代码+作者注释（agent-menu/main.js:66-70 的空间切换前提） | 中 | 第一种不重合：同意缺口——实现缺口，同 FR5 行的 B4/B5 | 高（同 B4） |
-| FR8 | 全部结果种类 | rig 断言过的种类与已见面的呈现；清单无强制机制（R10） | 读代码+测试 | 中 | 无已知范围差；收不全是概率问题，记 R10 不记范围差 | 无 |
-| FR9 | GUI 机（Linux/macOS） | Linux 安装路径经 rig 与实际使用验证；keys.json 守卫经 rig 第 64 条；macOS 分支（Darwin 键名）未经本次运行验证 | 测试（rig 第 64–65 条）+历史佐证（Pass 51） | 高 | 无已知不重合；macOS 侧记 U9 | 无 |
-| FR10 | 面板停靠的个人布局 | 同左；按 content 发现对自动停靠与手改块成立（ADR 9 的论证）；本次未跑 UI | 历史佐证（Pass 49）+读代码 | 中 | 无已知不重合 | 无 |
+| FR1 | 双 harness、env 形+gateway 卡、非 Windows | 同左；真机双 harness 验证一轮（Pass 80/81；用户真机轮）；rig 桩（stub）界内 | 测试+实测（REVIEW Pass 80/81；v0.7.0/0.7.2 真机轮） | 高 | 无已知 | 无 |
+| FR2 | live 可读时全挡/中和 | claude 段全；codex 段受键集镜像覆盖面限 | 读代码+上游对照 | 中 | 无已知不重合；键集漂移为 R2 的静默段 | 无 |
+| FR5 | 跨机送达且不进 argv/记录 | 双通道覆盖 Linux/macOS；缓存窗口内通道翻转时分类可能过期 | 读代码（providers.js:122–132） | 中 | 缓存窗口内通道状态翻转（结果不稳定，非三不重合）→R11 | 无（计入 5.3） |
+| FR6 | 项目级工作区、双端 Unix、codex 恢复段 | rig+真机轮界内；codex 恢复段真机已验 | 测试+历史佐证 | 高 | 无已知（B1 闭合后） | 无 |
+| FR7 | 全部启动入口可见拒绝 | 面板五口有检查；agent-menu 口无同意/审计/拒绝 | 读代码（agent-menu/main.js:139） | 高 | agent-menu 口的跨机启动：无 ask、无 audit、无 manager 拒绝（实现缺口；README.md:48、121 披露了 hooks 剥离与逐机对确认，未披露 audit 与 manager 拒绝的缺席） | 高（无 /dev/shm 目标机上凭据未经确认落盘——沿旧 B4 定级） |
+| FR11 | 已连接 gateway 的读取与目录为准启动 | rig 双身份/四态/分流钉界内+真部署读面 200 | 测试+实测（ADR 18 真部署） | 高 | 无已知 | 无 |
+| FR12 | 同意面+接入终端 | rig 供给链钉界内；真 client join 一轮（T4 桩+真部署面） | 测试+实测 | 中 | 真 client join 的端到端（U13 沿旧 U4 残段） | 低 |
+| FR9 | 双出厂形态幂等安装 | rig 四场景 fixture 真跑界内 | 测试 | 高 | macOS 分支沿 U9 | 低 |
 
-覆盖集读法下的三种不重合中，本系统有两处第一种（实现缺口）：FR5/FR7 行的同意缺口（B4/B5）与 FR6 行的 codex 恢复段（B1）。没有发现第二种（设计范围窄于用户真实需要）的证据；第三种（系统范围（system range）超出设计范围）有一处：DP3.2 的合成器也服务指针机之外的探针成功场景（degraded=false 的官方镜像条目对非指针机无副作用（side effect），因为合成分支只在 live 有外来指针时进入，providers.js:864-871）——确认后不写入 FR。结果不稳定的条件见 5.1 节 FR5 行（缓存与回落之间的时序）与 5.3 节的计数说明；它们不是不重合。
+不做对照的 FR：FR3（条件全为内部逻辑）、FR8（R10 已在册）、FR10（无静态假设）。
 
 ### 5.3 有序尺度评估
 
 | FR | 信息量 | 静态假设数 | 其中静默失败 | 结果不稳定 | 主要来源 |
 |---|---|---|---|---|---|
-| FR1 | 中 | 2 | 2 | 0 | R1、R2（同一条压在 FR1/FR2 上，两处各算） |
-| FR2 | 高 | 3 | 3 | 0 | R1、R2、floor 键集镜像（5.1 FR2 行第二、三条） |
-| FR3 | 低 | 0 | 0 | 0 | 条件全为内部逻辑与探测 |
-| FR4 | 低 | 1 | 0 | 0 | R3（失效可见：诚实句） |
-| FR5 | 低 | 1 | 0 | 1 | POSIX 前提（R 系列，失效可见） |
-| FR6 | 不适用 | — | — | — | 恢复段的 id 条件当前对 codex 根本不成立（B1），不按条数评级；指向 5.2 节 FR6 行 |
-| FR7 | 不适用 | — | — | — | 「各入口都检查」条件当前对 agent-menu 入口不成立（B4），不按条数评级；指向 5.2 节 FR7 行 |
+| FR1 | 低 | 1 | 1 | 0 | R1/R2 |
+| FR2 | 高 | 3 | 3 | 0 | R1、R2 |
+| FR3 | 低 | 0 | 0 | 0 | — |
+| FR4 | 低 | 1 | 0 | 0 | R3 |
+| FR5 | 中 | 2 | 1 | 1 | R11 |
+| FR6 | 高 | 3 | 0 | 0 | R4、R8、R9 |
+| FR7 | 不适用 | — | — | — | 5.2 的 B9 行（实现缺口不按条数评级） |
 | FR8 | 低 | 1 | 1 | 0 | R10 |
-| FR9 | 中 | 2 | 0 | 0 | R5 与安装前提两条（失效均可见） |
-| FR10 | 低 | 1 | 0 | 0 | layout 命令语义（R 系列，Pass 49 实测押注） |
+| FR9 | 中 | 2 | 0 | 0 | R5 |
+| FR10 | 低 | 1 | 0 | 0 | 布局挂载面 |
+| FR11 | 中 | 2 | 1 | 0 | R12、R13 |
+| FR12 | 中 | 2 | 0 | 0 | R14 |
 
-FR1 与 FR2 差一级的理由：FR2 多一条静态假设（floor 键集镜像）。FR9 两条静态假设但失效都可见（静默失败不计级别，可见性不改变信息量（information content）——software-mapping.md 第 4.3 节）。FR5 的结果不稳定一条：同意探测的按机缓存与实际回落之间，同一次点击的结果取决于两个动作的先后（4.2 节的探测与使用空档），按 5.1 节的记法计入本栏。没有实测数据，全部为有序尺度（ordinal scale）评估；无比特值（示意或实测均无——rig 是通过/失败断言，不产生成功概率（probability of success））。
+无比特值：无实测成功概率（probability of success）数据（rig 是通过/失败断言），全为有序尺度评估。
 
 ### 5.4 关键决策复核
 
 | 决策 | 内容 | 与信息公理 | 与独立公理 | 失效可见性的变化 | 说明 |
 |---|---|---|---|---|---|
-| ADR 3（原选择） | P0 选内联 --settings 而非账号目录（DESIGN.md §4.3、ADR 3） | 信息不足 | 一致 | 未评估 | DESIGN.md §4.3 自注「此决策从未正式做过——P0 选 --settings 是沿用机制分类，不是评估后的结论」；记录里没有备选评估，两条公理的复核依据不足。T8 泄漏与 Pass 8 事件是它的后验代价；失效可见性按决策记录不足以判断，填未评估并在第 9 节列 U6 |
-| Pass 8 修订 | 顶层挡键从全枚举改 TOP_DROPS 白名单（REVIEW.md Pass 8；providers.js:250、288-305） | 一致 | 一致 | 改善 | 把「哪些空值安全」从赌注换成实测清单；换来的失败（枚举键写 "" 使整个 settings 被弃、静默回落 live 身份）被白名单消除，覆盖它的正是 FR2/FR7 |
-| ADR 12 | 快照派语义：工作区随行、目标=停车位、manifest 差分、mtime 不用（DESIGN.md ADR 12） | 一致 | 一致 | 改善 | mtime 不可信→清单为真，去掉一条对通道行为的赌注；verifyCopied 做完再验；漂移计数与「数不出来」明说（0bf00f0 后） |
-| ADR 13 | codex 目录合成：探针代替 vendored 官方表、spawn 前预植、降级披露（DESIGN.md ADR 13；arch-codex-catalog-synthesis.md D1–D5） | 一致 | 一致 | 改善 | 探针输出与被启动二进制同版本，比 vendored 表少一类赌注；degraded 原因穿到面板（增补二十七③）；合成保持为条件分支，未让其他 FR 依赖它 |
-| 增补十九/二十 | 迁移运行从弹窗移交停靠面板持有；Cancel 为唯一出口 | 一致 | 一致 | 改善 | Esc 搁浅（弹窗语境死亡）换为可捕获按钮；单飞 XFER 消除双实例竞争 |
-| 增补二十五 | current 供应商同机 plain 直启，豁免 live 检查（providers.js:846-858） | 一致 | 一致 | 不变 | 去掉一类假阳性拒绝；拒绝方向收窄有记录（rig 第 40–42 条守卫 plain 默认 false）；失败可见性不变（拒绝句仍在，触发面缩小） |
-| 86e808b | keys.json 不可解析时原样保留并点名（p1-install.sh:248-261） | 一致 | 一致 | 改善 | 换来的失败（静默丢全部用户绑定）被守卫消除；修复后的失败（键位没绑上）由检查段点名，覆盖它的是 FR9/FR10 |
-| f164912 | 文本块按引号后字节切（migrate.js:274-296） | 一致 | 一致 | 不变 | 消除 CJK transcript 越界这一实现缺口；此前失败可见（write failed），可见性不变 |
-| 0bf00f0 | 漂移计数按字节分批、数不出报 null（migrate.js:585-624；main.js:983） | 一致 | 一致 | 改善 | 「数不出=0」是对用户的谎（读作没有覆盖）；null 加说明句后不可数这一态可见 |
+| ADR 11 | MCP 跨机携带（表形交接、同名胜出、only-mine） | 一致 | 一致 | 不变 | 沿旧报告 |
+| ADR 12 | 快照派迁移语义 | 一致 | 一致 | 改善 | 沿旧报告 |
+| ADR 13 | codex 目录合成（探针代 vendored 表） | 一致 | 一致 | 改善 | 沿旧报告；本轮无结构变化 |
+| ADR 14 | hooks 默认剥离+审计不阻断 | 一致（把「静默搭车」换成「默认剥+开关」） | 一致（剥离收进 claudeHarness.launch 咽喉=单一入口） | 改善（原先静默搭车换静默剥离——剥离失败即 hooks 缺失，覆盖 FR5.4） | 原先会话静默带机器本地 hooks；换来的失败（该带的被剥）有开关与审计句可见 |
+| ADR 15 | sheet 双 id 分叉、形态转换从不发生 | 一致（不做 in-place 换装=少一类赌注） | 一致 | 改善（坏转换不可见→re-base 指引可见） | 旧 B12 的定案机制（只升级未编辑的）未见落地，见 B12 |
+| ADR 16 | magpie 池源（readCards 缝、二象端点、供给链） | 一致（四态点名换掉猜测） | 一致（seam 使 cc-switch 分支逐字不变） | 不变 | 引入 FR7×DP12 新守护列 |
+| ADR 17 | 恒显 TAB+记录即视图+栏内按钮 | 一致 | 一致（记录语义从回退链升为视图选择器，视图与数据解耦） | 改善（陈旧回退视图→诚实空态） | — |
+| ADR 18 | 词汇收敛 gateway（文案层） | 信息不足（纯命名，无备选记录） | 一致 | 不变 | 只限定文案范围 |
+| ADR 19/20 | 通道统一（temp 文件等价、内联回退删除） | 一致（删掉「argv 永久留密」这一最差回退=减少静默赌注） | 一致（七处调用点归一通道族） | 改善（argv 残密不可见→无通道时可见拒绝） | 旧 B3 的探测/建件分裂被回退链+诚实拒绝消解大半；缓存窗口=R11 |
+| ADR 21 | 安全加固 F1–F8 | 一致 | 一致（F1 恢复同意门；F2 reads 钉回面板机） | 改善（F4 权限、F5 引号） | F7 接受并文档化（R13） |
+| ADR 22 | 单开手风琴 | 一致（重复行=信息冗余，折叠即减） | 一致（OPEN 单键替代 FOLD 映射，状态空间缩小） | 不变 | FOLD 旧键残留为死数据（无害，已在 2.3 记） |
+| ADR 3（沿旧） | P0 选内联 --settings | 信息不足 | 一致 | 未评估 | 沿旧报告 U6；ADR 20 后内联仅余 settings blob 形态 |
 
 ### 5.5 风险登记册（risk register）
 
-| # | 静态假设 | 依赖的对象（外部系统，或本项目别处的代码） | 依据 | 失效可见性 | 关联 FR |
+| # | 静态假设 | 依赖的对象 | 依据 | 失效可见性 | 关联 FR |
 |---|---|---|---|---|---|
-| R1 | claude 按约定键名与优先级读 settings，空串=未设（实测押 2.1.314/2.1.327 版本） | 外部：claude CLI | 文档+实测（DESIGN.md §4.1；REVIEW.md Pass 5/6） | 静默：泄漏的身份不报错 | FR1、FR2 |
-| R2 | codex -c 逐键覆盖、目录单次读取语义；floor/exclusive 键集镜像 cc-switch 的实写键集 | 外部：codex CLI 与 cc-switch（键集清单是后者 floor.rs 的镜像） | 上游源码对照（DESIGN.md §4.6）+沙箱真 codex 0.172.0 一轮 | 静默（残留值生效不报错）；键集漂移的那部分静默 | FR1、FR2 |
-| R3 | cc-switch DB schema（providers/meta/settings/mcp_servers 列）稳定 | 外部：cc-switch | 读代码（providers.js 的 SQL）；DESIGN.md §3 自注为维护职责 | 可见：query 抛错、诚实句 | FR4、FR5 |
-| R4 | ~/.claude/projects 的 slug 规则（全 /→-）不变 | 外部：claude CLI | 读代码；migrate.js:46-47 自注「Observed, not documented」 | 可见：放置错位、恢复段报错 | FR6 |
-| R5 | herdr home 的文件语义（keys.error、cloned_from、出厂 main 刷新与 <name>-edited 搬移）稳定 | 外部：herdr-app | 实测（Pass 51；86e808b）+DESIGN.md §11 | 可见：脚本点名 | FR9、FR10 |
-| R6 | herdr mod API 语义：相对路径按目标机 home 解析、{on:""} 拒绝、writeTextFile 仅本机 | 外部：herdr-app | herdr.d.ts 引文（DESIGN.md §11）+事故实测（增补十四的 {on:""}） | 可见：exec 拒绝/异常进提示 | FR4、FR5、FR6 |
-| R7 | codex resume 子命令形态 `resume <id> <prompt>`（0.172.0 --help 文档核对；真机回合未跑） | 外部：codex CLI | 文档（RECIPE.md:54）；另 B1 使 id 当前缺位 | 可见：codex 拒绝恢复 | FR6 |
-| R8 | panes()/agents()/hc ls 的 cwd 语义（pane 活 cwd、spawn cwd 陷阱） | 外部：herdr-app | 实测（增补十九的用户实测与返工） | 可见：暂存错会话（曾被用户抓到） | FR6 |
-| R9 | exec 输出能装下单文件的 base64（readB64 单文件整读；rig shim 上限 64MB） | 本项目别处的代码与外部：herdr exec 的实现上限 | 读代码（migrate.js:249-252）；herdr-app exec 的输出上限本次未核实（U7） | 可见：read failed 进红句 | FR6 |
-| R10 | 产生结果的支报出的每种结果都被呈现面接住（结果种类无强制清单） | 本项目别处的代码（providers.js/migrate.js 的 throw 点与两处呈现面） | 读代码（4.2 节入口核对） | 静默：新增一种结果而呈现未跟，报不出来 | FR8 |
-## 6 reangularity 与 semangularity
+| R1 | claude 按约定键名与优先级读 settings、空串=未设（押 2.1.314/2.1.327） | 外部：claude CLI | 文档+真机二轮（REVIEW T2/T8：真 claude 2.1.327 逐键复验） | 静默 | FR1、FR2 |
+| R2 | codex -c 逐键覆盖、目录单次读取；floor/exclusive 键集镜像 cc-switch 实写键集 | 外部：codex CLI 与 cc-switch | 上游对照+真 codex 0.172.0+用户真机轮 | 静默（键集漂移部分静默） | FR1、FR2 |
+| R3 | cc-switch DB schema 稳定 | 外部：cc-switch | 读代码；DESIGN.md §3 自注 | 可见 | FR4 |
+| R4 | ~/.claude/projects slug 规则不变 | 外部：claude CLI | 读代码（migrate.js:46–47 自注） | 可见 | FR6 |
+| R5 | herdr home 文件语义稳定 | 外部：herdr-app | 实测（Pass 51 等）+DESIGN §11 | 可见点名 | FR9、FR10 |
+| R6 | mod API 语义（相对路径、{on}、writeTextFile 本机） | 外部：herdr-app | herdr.d.ts+事故实测 | 可见 | FR4–FR6 |
+| R7 | codex resume 形态 `resume <id> <prompt>` | 外部：codex CLI | 文档+真机（2026-12-10 用户确认 codex 已过真机验证） | 可见 | FR6 |
+| R8 | panes()/hc ls 的 cwd 语义 | 外部：herdr-app | 实测（增补十九） | 可见 | FR6 |
+| R9 | exec 输出能装下单文件 base64 分块 | 外部：herdr exec 实现 | 读代码；上限未核实（U7） | 可见 | FR6 |
+| R10 | 产生的每种结果都被呈现面接住（结果种类无强制清单） | 本项目别处的代码 | 读代码 | 静默 | FR8 |
+| R11 | handoffAvailable 按机缓存与建件时实际通道一致 | 本项目别处的代码（providers.js:122–132 缓存） | 读代码 | 可见（回落/拒绝）（结果不稳定） | FR5 |
+| R12 | magpie Management API 形状与措辞（"already added" 臂）稳定 | 外部：magpie server | 读代码+真部署一轮（ADR 18） | 可见（四态句/终端原话） | FR11、FR12 |
+| R13 | loopback 127.0.0.1:3425 先鉴权后验应答（共享主机抢占面：配额权泄露） | 外部：部署环境 | 读代码；ADR 21 F7 文档化接受 | 可见（401 拒绝） | FR11 |
+| R14 | provision 脚本对 launch 腿 argv 的正则重解析形状（providers.js:1980–1990、1987） | 本项目别处的代码（两构造器与正则的隐式契约） | 读代码 | 可见（供给弹窗注记行报错 pvNote，main.js:1552–1555） | FR12 |
 
-这两个词没有通行的中文译名，照写英文；R、S 只作辅助读数，结论以矩阵结构为准。
+## 6 reangularity 与 semangularity
 
 | 矩阵 | R | S | 与结构分类是否一致 |
 |---|---|---|---|
-| 3.1 顶层 | 0.229640 | 0.353553 | 不裁决：脚本注明 decoupled 却 R≠S——定性矩阵上 R、S 分不开准耦合与耦合（本 skill 的观察，由脚本的 --selftest 算例验证），以矩阵结构为准 |
-| 3.2 合成支 | 1.000000 | 1.000000 | 一致（强读法无耦合，R=S=1） |
-| 3.3 隔离支 | 1.000000 | 1.000000 | 一致 |
-| 3.4 迁移支 | 0.707107 | 0.707107 | 不裁决（强读法准耦合；R=S 只在二阶被论文断言，本例为五阶，照贴读数） |
-| 3.5 过程侧 | 1.000000 | 1.000000 | 一致（强读法无耦合） |
+| 3.1 | 未计算（非方阵） | 未计算 | 不裁决 |
+| 3.2 | 1.000000 | 1.000000 | 一致（强读法）；计弱后不裁决 |
+| 3.3 | 0.707107 | 0.707107 | 不裁决（定性矩阵上 R、S 分不开准耦合与耦合，以结构为准） |
+| 3.4 | 1.000000 | 1.000000 | 一致（强读法） |
+| 3.5 | 1.000000 | 1.000000 | 一致 |
+| 3.6 | 0.707107 | 0.707107 | 不裁决 |
+| 3.7 | 1.000000 | 1.000000 | 一致（强读法）；计弱后耦合、不裁决 |
 
 ## 7 结论
 
 ### 7.1 独立性
 
-保持独立的设计点（逐条带证据）：顶层十个功能各有一个自有设计参数，强读法排得出三角阵（3.1 节脚本输出）；隔离支两策略物理集成却互不波及，Pass 8 的白名单修订只动了 claude 侧即为演示；合成支四步链各接一个子功能、链序由 await 强制（3.2 节、4.1 节）；迁移支的五段链与取消清扫准耦合且序列由 runCopy 强制，门的运行前重验把快照过期堵死（3.4 节）；过程侧五段无耦合，keys.json 守卫（86e808b 后）补掉了最后一次静默覆盖用户文件的路径。三个 2026-12-04 修复在 HEAD 上核对成立（第 0 节实测行），其中 0bf00f0 与 f164912 正是把 C5 约束（argv 上限）的两个历史越界点改成字节预算。
+保持独立的设计点（逐条带证据）：cc-switch 分支经 source seam 逐字包装、零漂移（providers.js:1461；rig 回归钉）；隔离支双 harness 物理集成互不波及（3.5；Pass 8 先例）；迁移支强读法准耦合且序列由 await 强制（3.6、4.1）；供给支序列大部分强制（4.1）；通道族七处调用点归一、无内联绕过（4.2 FR5 核对）；codex 合成支生产链 await 强制（3.4/4.1）。
 
-残余耦合（按严重性（severity）排序，引用第 4 节的行）：第一，FR7 守护的散落——同意检查只在面板入口，agent-menu 入口与迁移恢复启动绕过（3.1 节 X 表 FR7 × DP6 行、4.2 节入口核对、第 8 节 B4/B5），这是本分析定位到的最重要的独立性缺口；第二，计入弱耦合后顶层为耦合（4 节第二行），来源是反馈行对六支结果种类的固有弱依赖，缓解方向是结果种类清单的单一事实来源（R10）；第三，迁移支计入取消穿线后 FR6.3/FR6.5 共享 DP7.3（4 节第七行），单飞与旗标唯一写点已把后果压住。
+残余耦合，按严重性（severity）排序：①顶层守护散布（FR7 五列 X，agent-menu 口全空）——唯一的「中」级以上结构项，历史佐证 ADR 21 F1 与旧 B4 同族；②反馈弱网（FR8 九列弱，R10 无强制清单）；③gateway 支 FR11.4/FR11.5 的目录读互为因果（计弱耦合）；④供给支记忆键被四支共享（计弱耦合，无过期语义）；⑤安装过程段间弱流（3.7 计弱耦合；managed→keys 行为 rig 已传递钉住 test.mjs:890–900，缺的是段间唯一传递物的显式断言）。
 
 ### 7.2 信息
 
-信息量集中在两处外部 CLI 语义赌注：R1（claude 读取语义，实测押版本）与 R2（codex 读取语义加 floor 键集镜像），它们同时压在 FR1/FR2 上且静默失败；设计已经用「做完再验」（verifyCopied）和「探测而非假设」（bundledModels 探针、handoffAvailable、machinePlatform）把一批赌注换成了观测，但 CLI 语义本身没有探针面——上游 asks 清单里的「API 供应商走账号目录」若被 cc-switch 采纳，整段挡键机制可退役（DESIGN.md §4.3 上游 asks）。设计范围与系统范围的差有两处，都是实现缺口而非语义分歧：同意缺口（B4/B5）与 codex 恢复段（B1）。R10（结果种类无强制清单）是反馈面唯一静默失败类假设，值得换成清单加测试枚举。
+信息量（information content）集中在：FR2 的三条外部行为赌注（R1/R2——已被真机二轮压低但仍是赌注）；FR6 的三条（slug/cwd/exec 上限）；FR7 的实现缺口（B9，不按条数评级）；gateway/供给两支的新赌注（R12/R13/R14）全部有可见失败面（四态句/终端原话/供给弹窗注记行），静默失败集中在 FR1/FR2/FR5（readMcps）/FR8（R10）。值得换成探测的假设：R10（结果种类清单可由测试枚举强制）、R14（正则缝可改结构化传递）、R11（缓存可改为建件前实时探测）。
 
 ### 7.3 建议
 
 | # | 建议 | 针对的发现 | 代价与风险 | 优先级 |
 |---|---|---|---|---|
-| A1 | 把跨机同意收进单一出口：launchArgv 返回「需同意」出参，或两处启动入口共用一个同意助手，agent-menu 的即关弹窗如何承接要想清楚 | B4、B5；3.1 节 FR7 × DP6 | 改动两处入口的调用序；弹窗时机会从「点击前」挪到「argv 算出后」 | 高 |
-| A2 | codex 恢复段补 id 穿线：findCodexSession 或 placeCodexSession 从 rollout 首行 session_meta 提取 session_id，runCopy 消费它 | B1 | 小；顺手补一条 rig 端到端断言 | 高 |
-| A3 | hashRels 批改按字节预算（与 countDrift 同款 ARGV_BYTES），哈希命令前置 `--`；顺带给 runTransfer 的 del 词表加总量断言 | B2、B3；C5 | 小；同文件已有两处同类修复可循 | 中 |
-| A4 | 结果种类清单的单一事实来源：拒绝与失败句登记一处，两处呈现面与测试从清单枚举 | R10；4.2 节 FR8 行 | 中；触及两处呈现面的映射逻辑 | 低 |
-| A5 | sweepAppleDouble 的行前缀切除改不依赖路径内容的实现（awk 或按字符截断） | B8 | 小 | 低 |
-
-建议只写方向，取舍由维护者决定。
+| A1 | 同意/审计收进统一出口：launchArgv 的 info 改必传；agent-menu 入口接 borrow 门与 manager 拒绝（弹窗或降级为即关浮层前的最小询问） | B9、B10、FR7 入口核对 | agent-menu 的交互时点要一次小设计（弹窗能否跨 space 存活=U2，沿旧第二批） | 高 |
+| A2 | 两句文档改口：RECIPE「every shell」句按 slice(0,4) 实情改写；README「only through the recorded args row」加迁移恢复例外 | B6、B7 | 无 | 高 |
+| A3 | 供给记忆加时效语义（过期重问或 forget-all 面板入口） | FR12×DP13.4 弱耦合 | 记忆语义变更需用户裁定 | 低 |
+| A4 | 结果种类单一事实来源（沿用旧 A4）：throw/返回句集中登记一处，两呈现面与测试同源取 | R10、FR8 弱网 | 改动面广，随下一功能轮搭车 | 中 |
+| A5 | provision-launch 正则缝改结构化（join 脚本读环境变量或参数文件而非重解析 argv） | R14、B11 | 触 join 脚本契约，需 rig 重钉 | 低 |
+| A6 | 安装器「只升级未曾编辑的」定案机制落地（旧 B12 定案 2026-12-06 记录在案，未实现） | B12 | 安装逻辑变更，单独一轮 | 中 |
 
 ## 8 顺带发现的实现问题
 
-与设计结论分开。只报告，不在分析中修改。严重性口径：高=撤不回的损害（凭据去了用户没有选择的地方等）；中=功能在特定输入/平台/状态下不成立且可见可恢复；低=呈现、文案或已有他处挡住。置信度（confidence）口径：高=代码直读且有运行验证或历史佐证；中=代码直读未运行；低=由结构推断。运行验证的载体：项目 rig（`node scripts/rig/test.mjs`，2026-12-04 于 HEAD 0bf00f0 跑，65 条 ok、0 失败）与本报告在 `/tmp/mit-ad-followup/pm-analysis/` 的探针（拷贝 migrate.js/providers.js 与 rig 的 herdr 垫片（shim），按 test.mjs 同样方式调用导出函数，垫片的 exec 以真实 shell 运行、HOME 指向伪造机器 home）。三个探针的脚本与输出收在「实测探针」附录。
+旧 16 条发现逐条重验现状（修复轮：第一批 c151e19/5fd51a2/85e46d6 经 v0.6.0/v0.7.0 squash 入 master；本轮 grep+读码复核）：
 
-| # | 问题 | 场景 | 证据锚点 | 严重性 | 置信度 | 运行验证 | 建议 |
+| # | 问题 | 场景 | 证据锚点 | 严重性 | 置信度 | 运行验证 | 现状/建议 |
 |---|---|---|---|---|---|---|---|
-| B1 | codex 会话的恢复段拿不到会话 id：main.js:762 用 m.session.uuid ?? m.session.id 取 id，而 findCodexSession 只返回 {rel}（migrate.js:81-93），两个键都不存在，resumeArgs 得到的 id 是 undefined | 操作序列：聚焦一个 codex 终端点 STAGE ›，切到另一台机器的 space 选目标并 arm，点一个 codex 供应商，确认——迁移与放置全部成功，但最后一步构造的恢复 argv 是 ["resume", undefined, prompt]；被复制的 rollout 里明明有 session_id（rig 第 7 条与 recodeCodexMeta 保留它），没有任何代码把它取出来穿进启动。结果：codex 复制的恢复段无效 | main.js:762；migrate.js:81-93、560-563；rig 第 7/52/216-223 条断言只证明放置与纯函数形 | 中 | 高 | 已验证（探针一：在 rig 垫片上按 main.js:762 的原表达式对真实找到的 codex 会话求值，得 ["resume",null,"continue"]；undefined 在 JSON 序列化下显 null。app 侧 run 对 undefined 词的最终序列化未验证，见 U1） | 从 rollout 首行 session_meta 提取 session_id 并穿线（A2） |
-| B2 | hashRels 的 200 路径批按计数不按字节预算，且引号路径内嵌进单条 sh -c 脚本串：路径偏长的工作区使该串超过 MAX_ARG_STRLEN（131072），整次 buildManifest 失败；同文件 countDrift 在 0bf00f0 已改按字节预算，hashRels（与消费它的 verifyCopied）没有 | 操作序列：一个含 200 个路径、每条约 880 字节的文件的工作区（深嵌套长名目录）上发起复制——buildManifest 抛「could not hash the workspace (exit 1)」，复制失败。同类的 runTransfer del 词表（migrate.js:458-459）按词传递，受的是整表 2MB 上限，约两万删除路径的极端增量才可能触及 | migrate.js:107-124（batch 计数切批、110 内嵌）；对照 migrate.js:585-614（countDrift 的 ARGV_BYTES 修复）；C5 判违反（3.6 节） | 中 | 高 | 已验证（探针二：200 路径批串 174,689 字节 > 131072，buildManifest 在 rig 垫片上抛错；错误句与 B2 描述一致） | 批按字节预算、哈希命令前置 --（A3） |
-| B3 | hashRels 构造的 sha256sum 命令行没有 -- 分隔：工作区根下一个以 - 开头的文件名被哈希器当作选项，buildManifest 失败 | 操作序列：工作区根有一个名为 -weird.txt 的常规文件（合法文件名），发起复制——sha256sum 把 "-weird.txt" 解析成选项，哈希失败，buildManifest 抛「could not hash the workspace」，复制失败 | migrate.js:110-116（batch 无 --） | 中 | 高 | 已验证（探针二第二段：含 -weird.txt 的工作区，buildManifest 在 rig 垫片上抛「unexpected argument ... found」，哈希器给出 use '-- -e' 提示） | 哈希与 rm 命令前置 --（A3；rm 侧已带 --，migrate.js:459） |
-| B4 | 跨机同意检查只在面板入口：main.js 的 launch() 检查 src≠dst、borrowOk 与 handoffAvailable（main.js:322-327），agent-menu 的 launchProvider 直接调 launchArgv（agent-menu/main.js:84-102），没有这两道检查；其 src 取自 expand() 时捕获的 readMachine（agent-menu/main.js:66-71），菜单开着期间激活 space 切换后即成跨机启动 | 操作序列：在机器 X 的 space 展开 + 菜单的供应商子菜单；激活 space 切到无 /dev/shm 的机器 Y 的 space（作者注释把「菜单开着切空间」当作真实前提，agent-menu/main.js:66-70）；点 X 的一个供应商——启动落到 Y，无 /dev/shm 时凭据内联进 argv，Y 的 herdr-core 把含凭据的命令持久化进 terminals.json，全程没有 borrow 弹窗。面板入口做同一件事会先弹窗 | agent-menu/main.js:84-102（无 BORROW/handoff 检查）；main.js:322-327（面板入口的检查）；providers.js:1078-1084（平台门在 launchArgv 内，两处都过；同意门不在其中） | 高 | 中 | 未验证（可达性押在「弹窗跨 space 存活」上，作者注释与增补二十七②的修复都以此为前提；本分析不能运行 app，见 U2） | 同意收进单一出口（A1） |
-| B5 | 迁移的恢复启动不经过跨机同意，确认弹窗也不披露凭据持久化：runCopy 的最后一步 launchArgv(dst, …)（main.js:762）是 src≠dst 的跨机启动，若目标机无 /dev/shm，凭据内联进 argv 并被目标 core 持久化；moveDialog 的说明句只写工作区文件（含 .env）随行（main.js:977），不写「供应商凭据会持久化在目标机 terminals.json」——面板普通启动在同一情形会弹 borrow 弹窗（main.js:322-327） | 操作序列：从 Linux 借 macOS 库的会话迁回 macOS（目标无 /dev/shm），确认迁移——迁移弹窗说明了工作区文件与 .env 随行，未说明所选供应商的凭据将以回落形态持久化进目标机 terminals.json；该次恢复启动也未弹 borrow 弹窗 | main.js:762（无同意）、977（弹窗文案）、322-327（面板同情形的检查）；README.md:104（回落持久化是文档化的姿态） | 中 | 中 | 未验证（依赖 U2 同款运行前提：目标机无 /dev/shm 的真实回落路径本次未跑） | 同意助手覆盖恢复启动，弹窗文案补一句凭据去向（A1） |
-| B6 | RECIPE 与代码不一致：provider-menu/RECIPE.md:19 写目标机 shell 组「under it every shell on that machine, all its spaces, as radio rows」，代码把非当前标签的 shell 截到前 4 行（main.js:869 的 slice(0, 4)） | 操作序列：目标机开 5 个以上 cwd 各异的 shell，点 List shells——只有 4 行可选，其余不出现且无「还有更多」的说明；RECIPE 承诺的是全部 | provider-menu/RECIPE.md:19、31（「adds every shell on that machine」）；main.js:869 | 低 | 高 | 不适用（没有运行面的发现；两处文本均直读） | 改文档为「至多 4 行」或放开截断 |
-| B7 | README 的「the recorded row is the only way one enters a launch」与迁移恢复启动不符：resumeArgs 把 --resume/<id>/<prompt>（codex: resume/<id>/<prompt>）注入启动 argv（migrate.js:560-563；main.js:762），不经 args 行。约束 C3 的安全意图（不添行为性参数）未被违反——resume 旗标是用户请求的迁移的一部分——但 README 的字面是全称断言 | 操作序列：读 README.md:41/103 的读者会推断任何旗标都来自 args 行；一次会话复制后的恢复 tab 却带着 mod 注入的 resume 旗标 | README.md:41、103；migrate.js:560-563；main.js:762 | 低 | 高 | 不适用（没有运行面的发现） | README 加半句例外（「迁移的恢复启动带 resume 旗标」） |
-| B8 | sweepAppleDouble 的 sed 替换表达式由根路径拼出（migrate.js:382）：根路径含 sed 元字符（如竖线）时表达式坏掉，exec 以非零退出、空 stdout 返回，整段在 best-effort 的 catch 里静默吞掉，AppleDouble 残留不被清扫并会污染下一次漂移计数 | 操作序列：目标目录路径含竖线（或路径里出现 sed 特殊字符）的一次 mac→linux 打包复制后，target 上留有 ._X 文件；下一次复制的 countDrift 把它们数进漂移，弹窗报出不存在的「漂移」 | migrate.js:379-395（catch 包裹）；382（sed 行） | 低 | 高 | 已验证（探针三：按 migrate.js:382 的原 exec 行在含竖线的根上运行，sed 报「unknown option to 's'」、stdout 为空——清扫名单为空、无报错上浮；整函数的端到端后果未跑，见 U10） | 行前缀切除改不依赖路径内容的实现（A5） |
-
-### 沿自上一次分析、这一次没有重新得出的问题
-
-下表八条来自上一次分析（2026-11-26，在提交 6a5e1eb 上做，已被本报告取代）。这一次按定稿的 skill 从头重做，没有再把它们列为问题：三条的内容落进了本报告的别处（「本次落在哪」一栏），五条没有出现。对应的代码自 6a5e1eb 起没有改动（`git diff 6a5e1eb..0bf00f0`：main.js 多了一行提示，migrate.js 改了分块写入与漂移计数，安装器改了 keys.json 一节，都没有碰到下面锚点的位置），锚点已按 HEAD 的行号重读核对；问题、场景、严重性、建议照上一次分析的原文。编号沿用上一次分析的编号（写作「旧 B」），与前表的 B1–B8 不是同一套。
-
-| 编号 | 问题 | 场景 | 证据锚点 | 严重性 | 置信度 | 运行验证 | 建议 | 本次落在哪 |
-|---|---|---|---|---|---|---|---|---|
-| 旧 B3 | 交接件的可用性探测与实际建件是两条命令，借用确认信赖的是探测结果 | 探测通过、随后的建件却失败时，启动静默回落到内联参数；来源机与落点不同的话，凭据就这样离开来源机器，而借用确认因为探测通过而没有弹出 | providers.js:84-94、99-107、344-352；main.js:322-323 | 中 | 高 | 未验证（触发条件少见） | 建件失败且来源机与落点不同时，按没有交接件处理 | 5.1 节 FR5 行与 5.3 节把它记成押在时序上的静态假设，没有列为问题 |
-| 旧 B5 | 会话发现取「该目录下最新的记录」 | 同一目录里先后开过两个会话、聚焦的是较早的那个时，暂存的是另一个；面板底部那一栏只显示工作区路径，用户在复制前看不出选错了 | migrate.js:60-93；main.js:603-609、828-835 | 中 | 中 | 未验证（读代码） | 面板底部那一栏显示会话的时间与大小 | 2.7 节 FR6.1 一行照实写了这个取法，没有列为问题；风险登记册（risk register）R8 记的是 cwd 一侧的假设，不是这一条 |
-| 旧 B6 | `tab.new` 的结果在三处没有检查 | 宿主没有活动的 space 时，`tab.new` 记一条 WARN，不抛给 mod：恢复终端没有开出来，界面却按成功显示（REVIEW.md:453 记录的沙箱一例） | main.js:343、763、1081 | 中 | 高 | 未验证 | 已在 REVIEW.md:453 披露为上游事项，记此备查 | 没有出现 |
-| 旧 B7 | 复制成功而恢复被拒时，显示成 `Copy failed: …` | 复制、校验、落章都已完成，所选供应商在目标机被守卫拒绝时，提示是 `Copy failed: <拒绝原因>`，用户以为要重新复制 | main.js:753-771 | 低 | 高 | 未验证（读代码） | 两个阶段分开报告 | 没有出现 |
-| 旧 B8 | live 配置「读不到」与「不存在」不分 | 目标机的 live 配置存在而读取失败时（远端读取瞬时失败，或 core 解析出的 home 与终端 shell 的不一致），不挡键、不中和，也没有提示，会话带着残留启动；注释说上游会告警并继续，本 mod 只是继续 | providers.js:195-197、318-319、326-327、835-836、843 | 中 | 低 | 未验证（触发条件未验证：远端读取瞬时失败，或 core 的 home 与终端的不一致） | 读不到时给出降级说明或拒绝 | 没有出现 |
-| 旧 B9 | 复制后的恢复把会话所在机当作身份来源机传入 | 面板刷新时读的是机器 A 的身份库，被复制的会话在机器 B；复制完成后点恢复，判断 MCP 携带集与目录指针时用的是机器 B，而所选的身份来自机器 A | main.js:239、609、762；providers.js:857、979-989 | 中 | 中 | 未验证（读代码） | 暂存时记下身份的来源机 | 前表 B5 只取了跨机同意的那一半；身份来源机传错的那一半没有出现 |
-| 旧 B11 | 子菜单的配方写 Esc 逐层后退，评审日志两次实测的结论却是一次全关 | 子菜单展开两层后按一次 Esc：app 的 Esc 绑定先于 mod 生效，整个浮层关闭，代码里逐层后退的处理走不到 | agent-menu/RECIPE.md:18、44；agent-menu/main.js:186-193；REVIEW.md:117-119、343、347 | 低 | 高 | 未验证（上一次依据的是日志里的两次实测，这一次也没有复验） | 改配方与验收条目，或删掉不再生效的处理 | 没有出现 |
-| 旧 B12 | 安装器的布局步骤每次运行都把个人布局里的 `tabs` 节点改写成 `my-tabs`，「个人布局只增不改」在这一处不成立 | 用户在自己的布局里放回一个 `tabs` 节点，下次安装或更新时它又被改写成 `my-tabs`，并再次被包进带开关 pill 的 `tabs-row` | scripts/p1-install.sh:158-166（`walk`）、222-230 | 中 | 高 | 上一次已验证（安装器第 2 节的内嵌脚本在临时配置目录上连跑两遍）；这一次没有重跑，依据是这一段代码没有改动 | 只在生成个人克隆时做这一替换，或只在首次停靠时做一次 | 3.5 节把布局段的 create-once 契约记为成立，这一条是它的例外 |
+| 旧B1 | codex 恢复段拿不到会话 id | 复制 codex 会话→恢复 argv 带 undefined | 旧报告锚点 | 中 | 高 | 已验证（旧探针一） | **已闭合**：findCodexSession 返回 {uuid,dir,side}（migrate.js:62–75），resumeArgs 经 resumeId 穿线（main.js:1154）；rig 断言在册 |
+| 旧B2 | hashRels 按计数不按字节预算 | 长路径工作区 buildManifest 整体失败 | 旧报告锚点 | 中 | 高 | 已验证（旧探针二） | **已闭合**：字节预算分块（migrate.js:283–311） |
+| 旧B3 | sha256sum 无 `--`，连字符开头文件名被当选项 | 以 `-` 开头的文件名哈希失败 | 旧报告锚点 | 中 | 高 | 已验证（旧探针二） | **已闭合**：三哈希器全前置 `--`（migrate.js:124–126） |
+| 旧B8' | sweepAppleDouble 的 sed 由路径拼出 | 根路径含元字符→清扫静默失败 | 旧报告锚点 | 低 | 高 | 已验证（旧探针三） | **已闭合**：参数展开+引号模式（migrate.js:396–412，注释在码） |
+| 旧B3（通道） | 探测与建件两条命令，建件失败静默回落 | /dev/shm 探测真、建件败 | providers.js:122–132、168 | 中 | 高 | 未验证 | **部分消解**：ADR 19/20 回退链（RAM→temp）+NO_CHANNEL 诚实拒绝使后果可见；缓存窗口保留为 R11 |
+| 旧B4 | 跨机同意检查只在面板入口 | 菜单开着切 space 后点击=跨机启动无询问 | agent-menu/main.js:139；main.js:436 | 高 | 中 | 未验证（U2 押弹窗跨 space 存活） | **仍在**（见 B9，并入） |
+| 旧B5 | 会话发现取最新而非聚焦的较早会话，底栏看不出选错 | 聚焦较早会话→暂存另一个 | migrate.js:65–75；main.js:947–1004 | 中 | 中 | 未验证 | **仍在**（搭车准许未执行：无时间/大小显示） |
+| 旧B6 | tab.new 三处未检查，宿主无活动 space 只记 WARN | 宿主异常态点击按成功显示 | main.js doLaunch 等 | 中 | 高 | 未验证 | **仍在**（上游事项，REVIEW.md:453 已披露；本轮未复核调用点） |
+| 旧B7 | 复制成功而恢复被拒显示 Copy failed | codex 恢复拒绝时误读为复制失败 | main.js:1154 附近 | 低 | 高 | 未验证 | **仍在**（本轮未复核失败分支措辞） |
+| 旧B8 | live「读不到」与「不存在」不分 | 目标机 live 读取失败时不挡键无提示 | providers.js launchSettings 段 | 中 | 低 | 未验证 | **定案在案、落地未核**（2026-12-06 裁定「提示后继续」；U12） |
+| 旧B9 | 迁移恢复把会话所在机当身份来源机 | MCP 携带集与目录指针判断用错机器 | 旧报告锚点 | 中 | 中 | 未验证 | **已闭合**：main.js:1154 现按 m.src 穿线 |
+| 旧B11 | 子菜单 Esc 逐层后退与实测不符 | Esc 一次全关 | agent-menu/RECIPE.md:18 | 低 | 高 | 上次已验证 | **已闭合（码）**：T4 一层后退+stop_propagation（agent-menu/main.js:239–244）；本轮 RECIPE 改写与码一致，未复跑实测 |
+| 旧B12 | 安装器无条件改写个人布局 tabs 节点 | 「只增不改」在此处不成立 | scripts/p1-install.sh:383–394 | 中 | 高 | 上次已验证 | **部分仍在**：ADR 15 已删形态转换、克隆契约+漂移点名缓解；「只升级未曾编辑的」定案机制未落地（A6/B12） |
+| B6' | RECIPE「every shell on that machine, all its spaces」与 slice(0,4) 不符 | 非当前标签 shell 多于 4 个时第 5 个起不出现；2026-12-10 RECIPE 改写沿用旧句，未查出 | main.js:1263；provider-menu/RECIPE.md「On the target machine」条 | 低 | 高 | 不适用（文本直读+码对照） | 改 RECIPE 句或放开截断（取舍归维护者） |
+| B7' | README「A flag enters a launch only through the recorded args row」与迁移恢复 argv 不符 | 迁移恢复的 --resume/<id>/<prompt> 不经 args 行；2026-12-10 README 重写沿用全称句 | README.md:120；migrate.js:614；main.js:1154 | 低 | 高 | 不适用 | README 句 scope 到「用户旗标只经 args 行」（推荐写法），例外两支点名：迁移恢复 argv（migrate.js:614 经 main.js:1154）与网关 codex 目录覆写（providers.js:1763–1769，--no-daemon 与 -c 覆写）；codex 卡 config.toml 覆写（providers.js:831 起）属同类 |
+| B9 | agent-menu 跨机点击口全空：无 borrow 门、无 ask、无 audit（launchArgv 不传 info→carryAudit 跳过 providers.js:410）、无 manager 拒绝；hooks 剥离照跑而无披露 | 菜单开着切到无 /dev/shm 目标机 space 点卡：凭据 0600 临时文件落目标机盘，无询问、无审计行、无披露 | agent-menu/main.js:139；providers.js:410、407–409；README.md:48、121 | 高 | 高 | 未验证（读码直取；触发前提=弹窗跨 space 存活，沿 U2；README:48、121 披露了 hooks 剥离与逐机对确认，audit 与 manager 拒绝的缺席未披露） | A1 |
+| B10 | crossSourceClass manager 拒绝只挂在面板口（main.js:443、:474）；agent-menu 可把 manager 锚定载荷带上 gateway 机 | 菜单点击 loopback 形 cc-switch 卡、目标机是 gateway 机：载荷照带、对错网关 401，agent 内可见失败 | providers.js:2099；agent-menu/main.js:139 | 中 | 高 | 未验证 | A1 |
+| B11 | provision 脚本以正则重解析 launch 腿 argv（形状契约靠字符串匹配） | launch argv 形态演化时正则失配，供给弹窗注记行报错（catch 落 this.pvNote，main.js:1552–1555；await 在关弹窗/拉终端之前） | providers.js:1980–1990、1987 | 低 | 高 | 不适用（读码） | A5；rig 现钉住此契约 |
+| B12 | 安装器「只升级未曾编辑的」定案（2026-12-06）未落地：walk 仍无条件改写 tabs 节点 | 用户编辑过个人布局 tab 节点后重跑安装器，编辑被覆盖 | scripts/p1-install.sh:383–394；adr 15 缓解=形态转换已删 | 中 | 高 | 未验证（本轮未跑安装器） | A6 |
 
 ## 9 未核实项
 
 | # | 事项 | 为什么没核实 | 影响 |
 |---|---|---|---|
-| U1 | app 侧 run("tab.new") 对 argv 中 undefined 词的最终序列化（B1 的最后一跳） | 本分析不得运行 herdr app 或沙箱 | B1 的置信度停在「组合层已验证」：argv 里确是 undefined，terminal 最终收到什么词未验 |
-| U2 | + 菜单弹窗能否跨 space 切换存活（B4 的触发前提） | 同上；作者代码注释与增补二十七②的修复把该前提当作真实，但本分析未见其被单独实测的记录 | B4 的严重性以该前提成立为条件；前提不成立则 B4 收缩为「入口不对称的潜在缺口」 |
-| U3 | Windows 目标机上的迁移门行为（targetGate 的 sh 探针在 PowerShell 包装下的真实失败形） | 无 Windows 环境；C9 已把 Windows 划出范围 | C9 的判定只覆盖启动面；迁移面的「诚实拒绝」是推断 |
-| U4 | 真 codex 的复制恢复回合（README.md:7 自述 pending；rig 只有桩） | 任务禁令禁止运行 app/沙箱；真机轮在项目自己的待办里 | FR6 的 codex 恢复段系统范围以 rig+探针为界 |
-| U5 | 双跳通道的吞吐（ADR 12 的开放项） | 需要真双机与真实工作区 | 「项目级而非 monorepo」的量级断言只能引 RECIPE 与 ADR |
-| U6 | --resume 对 claude 各 tail 态的容忍面（ADR 12 开放项）；ADR 3 原选择的失效可见性 | 需要真 claude 多形态实验 | 5.4 节首行「失效可见性：未评估」因此留在表里 |
-| U7 | herdr exec 的输出上限与超时语义（readB64 大单文件；rig 垫片自设 64MB） | 未读 herdr-app 源码（不在本仓库，宿主 820KB API 声明只按 DESIGN.md §11 引用行号核对） | R9 停留为读代码级假设；超大单文件的复制失败形是推断 |
-| U8 | ~/.cc-switch 真库、仓库根的 .env.solidforge 与 .llm-provider.opendesign-deepseek.json 内容 | 任务禁令（真库含用户身份与密钥；env 文件含 token）；两者存在性已确认且已确认被 git 忽略 | 涉及真实数据的判断（库行数、token 面）全部依赖文档与 rig 夹具 |
-| U9 | macOS 专属分支的本次运行验证（stat -f %Lp、shasum、base64 -D、bsdtar 的 AppleDouble 面） | 本机是 Linux；rig 在 Linux 跑 | FR9/FR6 的 macOS 结论依据是 REVIEW 真机轮记录（Pass 44、增补二）而非本次运行 |
-| U10 | sweepAppleDouble 整函数的端到端行为（B8 的 catch 吞错后静默不清扫的完整链） | 探针三只验证了 migrate.js:382 的原 exec 行 | B8 的置信度按「exec 行已验证、函数后果读代码」计高，但端到端漂移污染未跑 |
-| U11 | gpui-kit 渲染原语的实现（div/flex/hover 一族） | 不在被分析仓库内；按用法与项目文档理解 | 涉及渲染的结论（FR8/FR10 的呈现行为）只到「代码写出了什么」为止 |
+| U1 | app 侧 tab.new 对 argv 词的序列化 | 旧 U1 沿留；B1 修复后 rig 有 argv 断言，组合层闭合 | FR6 codex 段置信度（confidence）止于组合层 |
+| U2 | + 菜单弹窗能否跨 space 存活 | 未起沙盒（本轮只读） | B9 的触发前提；A1 的承接方案选择 |
+| U3 | Windows 目标机迁移门行为 | 无 Windows 环境 | C9 判定只覆盖启动面 |
+| U5 | 双跳通道吞吐 | 需真双机 | FR6 量级边界 |
+| U6 | --resume 对 claude 各 tail 态容忍面 | 需真 claude 多形态实验 | ADR 3 行「未评估」留表 |
+| U7 | herdr exec 输出上限与超时语义 | 宿主源码未读（820KB d.ts 按行号核对） | R9 停留读码级 |
+| U8 | 真库与凭据文件内容 | 任务禁令（长期有效） | 不变 |
+| U9 | macOS 专属分支本轮运行验证 | 本机 Linux | FR9/FR6 macOS 结论依据历史真机轮 |
+| U11 | gpui-kit 渲染原语实现 | 不在被分析仓库内 | FR8/FR10 呈现结论只到接口 |
+| U12 | 旧 B8 定案（live 读取失败提示后继续）是否落地 | 未对 launchSettings 失败分支逐行复核 | FR2 的「可见失败」一行存疑 |
+| U13 | 真 client join 端到端（真 magpie client 在目标机 join 后 loopback 启动全链） | 单机沙盒造不出第二台真机（T4 桩替代） | FR12 系统范围（system range）以 rig+真部署读面为界 |
+| U14 | 本轮未跑 rig/沙盒（分析为只读+文档产物） | 分析不修改代码 | 各「已验证」均引历史轮次记录 |
 
-## 附录 实测探针（2026-12-04）
+## 附录 实测与复核（2026-12-10）
 
-第 8 节里运行验证一栏写着探针一、二、三的发现，各有一个脚本。做法：把仓库 HEAD（0bf00f0）的 `provider-menu/mods/provider-menu/migrate.js`、`providers.js` 和 rig 的宿主垫片 `scripts/rig/node_modules/herdr/` 拷进一个空目录，放入下面的脚本，在该目录里运行 `node <脚本名>`。垫片的 `exec` 用真实 shell 运行，HOME 指向垫片目录上两级的伪造机器 home（`homeA` 等），与 `scripts/rig/test.mjs` 是同一种调用方式。脚本原样收录。探针一与探针二的 `ROOT` 写死了当时的临时目录，探针一的 claude 对照组还写死了按它算出的项目目录名（`-tmp-mit-ad-followup-pm-analysis-wsProbe`），换地方运行先把这两处改掉（两个脚本会先清掉 `ROOT` 下自己的子目录）。输出是 2026-12-04 重跑一次的实际输出。
-
-
-### 探针一：恢复段拿到的会话 id（B1）
-
-按 main.js:762 的写法组合 codex 的恢复参数：会话由 `findCodexSession` 找到，形状就是暂存时带走的 `{rel}`；对照组是 claude 的会话（带 `uuid`）。
-
-```js
-// Probe 1 — reproduce the resume-argv composition exactly as
-// provider-menu/mods/provider-menu/main.js:762 builds it, for a codex session
-// found by findCodexSession (the shape the staged move carries).
-import { exec, HOMES } from "herdr";
-import fs from "node:fs";
-import { findCodexSession, findClaudeSession, resumeArgs } from "./migrate.js";
-
-const ROOT = "/tmp/mit-ad-followup/pm-analysis";
-const WS = ROOT + "/wsProbe";
-const A = HOMES.A;
-fs.rmSync(WS, { recursive: true, force: true });
-fs.mkdirSync(WS, { recursive: true });
-fs.writeFileSync(WS + "/f.txt", "x");
-
-// a codex rollout whose first line carries session_id cx1, cwd == WS
-fs.mkdirSync(A + "/.codex/sessions/2026/11/24", { recursive: true });
-const meta = JSON.stringify({ timestamp: "t", type: "session_meta", payload: { session_id: "cx1", cwd: WS, runtime_workspace_roots: [WS] } });
-fs.writeFileSync(A + "/.codex/sessions/2026/11/24/rollout-probe.jsonl", meta + "\n{}\n");
-
-const codexSession = await findCodexSession("A", WS);
-console.log("findCodexSession ->", JSON.stringify(codexSession));
-const prompt = "continue";
-const codexResume = resumeArgs("codex", codexSession.uuid ?? codexSession.id, prompt);
-console.log("codex resume argv (main.js:762 composition) ->", JSON.stringify(codexResume));
-
-// contrast: claude session carries uuid
-fs.mkdirSync(A + "/.claude/projects/" + "-tmp-mit-ad-followup-pm-analysis-wsProbe", { recursive: true });
-fs.writeFileSync(A + "/.claude/projects/-tmp-mit-ad-followup-pm-analysis-wsProbe/uu1.jsonl", "{}\n");
-const claudeSession = await findClaudeSession("A", WS);
-console.log("findClaudeSession ->", JSON.stringify(claudeSession));
-console.log("claude resume argv ->", JSON.stringify(resumeArgs("claude", claudeSession.uuid ?? claudeSession.id, prompt)));
-```
-
-输出：
-
-```text
-findCodexSession -> {"rel":"./2026/11/24/rollout-probe.jsonl"}
-codex resume argv (main.js:762 composition) -> ["resume",null,"continue"]
-findClaudeSession -> {"uuid":"uu1","dir":"/tmp/mit-ad-followup/pm-analysis/homeA/.claude/projects/-tmp-mit-ad-followup-pm-analysis-wsProbe","side":false}
-claude resume argv -> ["--resume","uu1","continue"]
-```
-
-
-### 探针二：长路径的清单哈希与以连字符开头的文件名（B2、B3）
-
-在伪造机器 A 上直接调用 `buildManifest`：先是一个 200 个文件、相对路径各约 880 字节的工作区，再是一个根下有 `-weird.txt` 的工作区。
-
-```js
-// Probe 2 — buildManifest's hashRels batches by COUNT (200 paths) and embeds
-// the quoted paths INSIDE the one sh -c script string; the kernel caps each
-// argv string at MAX_ARG_STRLEN (131072 on 4KB pages). Long-path workspaces
-// should make the batch string overflow and the hash fail.
-// Probe 3 — a root file whose name starts with "-" makes sha256sum parse the
-// path as an option (no "--" before the batch).
-import { exec, HOMES } from "herdr";
-import fs from "node:fs";
-import path from "node:path";
-import { buildManifest } from "./migrate.js";
-
-const ROOT = "/tmp/mit-ad-followup/pm-analysis";
-const WS = ROOT + "/wsLong";
-fs.rmSync(WS, { recursive: true, force: true });
-
-// 200 files, each path ~880 bytes: 4 nested dirs of 200 bytes + a 60-byte name.
-const seg = "d".repeat(200);
-let deep = WS;
-for (let i = 0; i < 4; i++) deep = path.join(deep, seg + i);
-fs.mkdirSync(deep, { recursive: true });
-const rels = [];
-for (let i = 0; i < 200; i++) {
-  const name = "f".repeat(60) + i;
-  fs.writeFileSync(path.join(deep, name), "x" + i);
-  rels.push(path.relative(WS, path.join(deep, name)));
-}
-const batch = rels.slice(0, 200).map(w => "'" + w + "'").join(" ");
-console.log("200-path batch string bytes:", Buffer.byteLength(batch), "(MAX_ARG_STRLEN = 131072)");
-try {
-  const m = await buildManifest("A", WS);
-  console.log("buildManifest OK, count =", m.count);
-} catch (e) {
-  console.log("buildManifest THREW:", String(e?.message ?? e).slice(0, 200));
-}
-
-// Probe 3: a file named "-weird.txt" at the root.
-const WS3 = ROOT + "/wsDash";
-fs.rmSync(WS3, { recursive: true, force: true });
-fs.mkdirSync(WS3, { recursive: true });
-fs.writeFileSync(WS3 + "/-weird.txt", "x");
-try {
-  const m = await buildManifest("A", WS3);
-  console.log("dash-file manifest OK, count =", m.count, "entries:", Object.keys(m.files));
-} catch (e) {
-  console.log("dash-file buildManifest THREW:", String(e?.message ?? e).slice(0, 200));
-}
-```
-
-输出：
-
-```text
-200-path batch string bytes: 174689 (MAX_ARG_STRLEN = 131072)
-buildManifest THREW: could not hash the workspace (exit 1)
-dash-file buildManifest THREW: could not hash the workspace (error: unexpected argument '-e' found
-
-  tip: to pass '-e' as a value, use '-- -e'
-
-Usage: sha256sum [OPTIONS] [FILE]...
-
-For more information, try '--help'.
-)
-```
-
-
-### 探针三：根路径含竖线时的 sed 表达式（B8）
-
-按 migrate.js:382 的原样运行那一行 `exec`，根目录名里带一个竖线。
-
-```js
-// Probe — sweepAppleDouble builds `sed "s|^$1/||"` from the root path
-// (migrate.js:382). A root containing a sed metachar breaks the pattern.
-import { exec, HOMES } from "herdr";
-import fs from "node:fs";
-const A = HOMES.A;
-const WS = A + "/ws|pipe";
-fs.rmSync(WS, { recursive: true, force: true });
-fs.mkdirSync(WS + "/d", { recursive: true });
-fs.writeFileSync(WS + "/d/f0", "x");
-fs.writeFileSync(WS + "/d/._f0", "junk"); // an AppleDouble dropping
-const r = await exec("sh", ["-c", 'find "$1" -name "._*" -type f | sed "s|^$1/||"', "sh", WS]);
-console.log("code:", r.code);
-console.log("stdout:", JSON.stringify(r.stdout));
-console.log("stderr:", JSON.stringify(r.stderr.slice(0, 200)));
-fs.rmSync(WS, { recursive: true, force: true });
-```
-
-输出：
-
-```text
-code: 1
-stdout: ""
-stderr: "sed: -e expression #1, char 52: unknown option to `s'\n"
-```
+本轮实测限于只读取证与旧发现复核：两路只读子代理（旧报告摘要、新子系统锚点）；主代理逐条 grep 复核（B1/B2/B3/B8 修复在位、B6 slice(0,4) 现值、B7 README 现句、旧 B11 Esc 处理器、旧 B9 resume 穿线、旧 B12 安装器无定案机制、sha256 前置 `--`）；design_matrix.py --selftest 通过、七矩阵复跑。探针类运行验证引旧报告附录（探针一至三）。
 
 ## 附录 术语对照表
-
-只列本报告用到的词。
 
 ### 公理设计与软件工程术语
 
 | English | 中文 | 说明 |
 |---|---|---|
-| Axiomatic Design | 公理设计 | 通行写法；并存「公理化设计」 |
-| Independence Axiom | 独立公理 | 全国科学技术名词审定委员会公布术语；并存「独立性公理」 |
-| Information Axiom | 信息公理 | 通行写法 |
-| customer domain / functional domain / physical domain / process domain | 用户域 / 功能域 / 物理域 / 过程域 | 通行写法；用户域并存「顾客域、需求域」 |
-| customer attributes（CAs） | 顾客需求 | 通行写法 |
-| functional requirements（FRs） | 功能需求 | 已公布术语；并存「功能要求」 |
-| constraints（Cs） | 约束 | 通行写法 |
-| input constraints、system constraints | 照写英文 | glossary 定为不译（无中文来源；术语在线的「系统约束」是另一个概念） |
-| design parameters（DPs） | 设计参数 | 通行写法 |
-| process variables（PVs） | 过程变量 | 已公布术语（GB/T 32310—2015） |
-| zigzagging | Z 字形分解 | 并存「Z形分解、之字形」，选定 Z 字形 |
-| design matrix | 设计矩阵 | 通行写法 |
-| uncoupled design | 无耦合（设计） | 并存「非耦合设计」 |
-| decoupled design（quasi-coupled） | 准耦合（设计） | 并存「退耦设计」 |
-| coupled design / coupling / decoupling | 耦合 / 解耦 | 已公布术语 |
-| redundant design | 冗余设计 | 已公布术语（GB/T 39035—2020） |
-| information content（I） | 信息量 | 已公布术语 |
-| probability of success | 成功概率 | 通行写法 |
-| design range / system range | 设计范围 / 系统范围 | 通行写法 |
-| reangularity R、semangularity S | 照写英文 | 中文文献不给中文名 |
-| tolerance | 容差 | 并存「公差」，选定容差 |
-| theorem / corollary | 定理 / 推论 | 已公布术语 |
-| cross-cutting concern | 横切关注点 | 已公布术语 |
-| single entry point | 单一入口 | 通行写法；并存「单一入口点」 |
-| single source of truth | 单一事实来源 | 通行写法 |
-| degraded | 降级 | 已公布术语 |
-| allowlist / whitelist | 白名单 | 已公布术语；并存「允许列表」 |
-| probe | 探针 | 通行写法；指动作时作「探测」 |
-| stub | 桩 | 已公布术语 |
-| test rig | rig | glossary 定为不译（软件语境无定译）；本报告指被分析项目自带的测试台 |
-| risk register | 风险登记册 | 通行写法 |
-| architecture decision record（ADR） | 架构决策记录 | 通行写法 |
-| as-is analysis | 现状分析 | 通行写法 |
-| silent failure | 静默失败 | 通行写法（摘要级来源） |
-| acceptance criteria | 验收标准 | 通行写法；并存「验收准则」 |
-| severity | 严重性 | 通行写法；并存「严重度」 |
-| confidence | 置信度 | 通行写法；并存「可信度」 |
-| guard clause | 卫语句 | 通行写法（摘要级来源） |
-| ordinal scale | 有序尺度 | GB/T 3358.2—2009；并存「定序尺度、顺序尺度」 |
+| axiomatic design | 公理设计 | 并存写法「公理化设计」不入正文 |
+| independence axiom | 独立公理 | 并存「独立性公理」不入正文 |
+| information axiom | 信息公理 | — |
+| customer attributes (CAs) | 顾客需求 | 并存「用户需求」不入正文 |
+| functional requirements (FRs) | 功能需求 | 并存「功能要求」不入正文 |
+| constraints | 约束 | input constraints、system constraints 照写英文 |
+| design parameters (DPs) | 设计参数 | — |
+| process variables (PVs) | 过程变量 | 并存「工艺参数」不入正文 |
+| zigzagging | Z 字形分解 | 并存「之字形」不入正文 |
+| uncoupled design | 无耦合设计 | 并存「非耦合设计」不入正文 |
+| decoupled design (quasi-coupled) | 准耦合设计 | 并存「退耦/解耦设计」不入正文（「解耦」作动作用词照用） |
+| coupled design | 耦合设计 | — |
+| redundant design | 冗余设计 | — |
+| information content | 信息量 | 并存「信息含量」不入正文 |
+| design range / system range | 设计范围 / 系统范围 | 系统范围按覆盖集读法（本 skill 的映射，非原文） |
+| reangularity R / semangularity S | 不译 | 照写英文 |
+| cross-cutting concern | 横切关注点 | 审定公布术语 |
+| single entry point | 单一入口 | — |
+| single source of truth | 单一事实来源 | — |
+| graceful degradation | 优雅降级 | GB/T「劣化平滑」系跨域记载，不入正文 |
+| silent failure | 静默失败 | — |
+| severity / confidence | 严重性 / 置信度 | 三级评法是本 skill 的用法 |
+| as-is analysis | 现状分析 | — |
+| guard clause | 卫语句 | — |
+| risk register | 风险登记册 | — |
 
 ### 被分析系统的术语
 
-| 中文 | 对应的英文（项目文档里的写法） | 出处 |
+| 中文 | 对应的英文（项目文档写法） | 出处 |
 |---|---|---|
-| 供应商 | provider（provider-menu/RECIPE.md 里写作 card；本报告一律写供应商） | README.md:5；provider-menu/RECIPE.md:16 |
-| harness | harness | providers.js:4 |
-| 面板 | panel | README.md:35 |
-| 借用（跨机借库） | borrow | REVIEW.md Pass 33；main.js:28（BORROW） |
-| 无头机 | headless machine | README.md:75 |
-| 可再生目录 | regenerables | README.md:70 |
-| 门 | gate | provider-menu/RECIPE.md:19（the gate） |
-| 标记（血统标记） | marker（.herdr-migrated） | migrate.js:28 |
-| 暂存 | stage | provider-menu/RECIPE.md:18（STAGE ›） |
-| 暂存卡 | the card（README.zh-CN.md 写作卡片） | README.md:68；README.zh-CN.md:68 |
-| 回落形态 | fallback（fall back） | README.md:104；README.zh-CN.md:104 |
-| 停车位（目标位语义） | parking spot | README.md:73（a target is a parking spot, by design） |
-| 挡键 | drops | DESIGN.md §4.1（drops 挡键）；providers.js:250（TOP_DROPS） |
-| 目录合成（合成器） | catalog synthesis | docs/arch-codex-catalog-synthesis.md positioning |
-| live 配置 | live config | provider-menu/RECIPE.md:53（live config.toml） |
-| 双跳 | A→GUI→B 两跳 | DESIGN.md ADR 12（「herdr 拓扑 A→GUI→B 双跳」） |
-| 降级合成 | degraded | providers.js:12-14（degradedNote） |
-| 单飞 | single-flight | provider-menu/RECIPE.md:31（process-wide single-flight） |
-| 开合键 | toggle key（alt-p / cmd-shift-b） | README.md:40 |
+| 网关 / 池（内部名） | gateway / pool | README.md:108；ADR 18（用户可见文案说 gateway，pool 只留内部） |
+| 网关钥匙（admin/launch 两职） | gateway key（admin `any` / launch） | RECIPE.md Gateway view 节 |
+| 接入（供给链） | provision / join | ADR 16；RECIPE.md |
+| 交接（RAM/临时文件通道） | handoff（RAM handoff / transient per-user temp file） | README.md:115；ADR 19/20 |
+| 借用询问 | borrow consent | RECIPE.md How it behaves |
+| 携带路径体检 | carry path audit | README.md:49 |
+| 暂存 / 武装（迁移） | stage / arm | RECIPE.md Copying a session 节 |
+| 区块（单开手风琴） | sections（single-open accordion） | ADR 22；RECIPE.md What you see |
+| args 行 / rc profile | args row / rc profile | README.md:45–46 |
 
 ### 本报告的合称与自定义说法
 
 | 说法 | 含义 |
 |---|---|
-| argv 通道 | herdr 给 mod 的唯一启动通道（tab.new 的 argv）：承载启动命令、settings JSON、base64 块与文本块的同一运输面，受 C5 上限约束 |
-| 指针机 | live config.toml 留有 cc-switch 的 model_catalog_json 指针的机器（照 arch-codex-catalog-synthesis.md 的用法） |
-| 合成支 | FR1 在指针机情形下的 DP3.2 四步交付链（探针→条目→预植→穿线） |
-| 恢复段 | 迁移五段链的最后一跳：在目标机以选定供应商身份带 resume 旗标启动（main.js:762） |
-| 同意缺口 | B4/B5 的合称：跨机同意检查只在面板入口存在的状态 |
+| 七个启动出口 | 面板行点击、borrow Proceed、armed move、池卡点击、供给弹窗两钮、agent-menu 菜单点击、agent-menu 池卡口（§4.2 的枚举） |
+| source seam / 通道族 | readCards 统一卡形缝（providers.js:1461）；plantSecret/handoffScript/handoffSourced 通道族（providers.js:154–201） |
+| 强读法 / 计弱读法 | 只计强耦合 / 计入弱耦合两种矩阵读法 |

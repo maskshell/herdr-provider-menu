@@ -8,11 +8,11 @@
 
 Start Claude Code and Codex in [Herdr](https://github.com/herdrdev/herdr-app). Each start uses one provider identity from [cc-switch](https://github.com/farion1231/cc-switch). Terminals run side by side. They do not affect each other. The global configuration stays untouched. One terminal can run DeepSeek. The terminal next to it can run Kimi. A session can also move to another machine with its workspace and resume there under another provider. You can also take providers from a magpie gateway. A click on a gateway card starts the session against the gateway. The session uses the gateway's own model catalog. Machines that are not on the gateway yet can join from the same click.
 
-Claude Code and Codex are verified in the sandbox and on real machines (macOS and Linux). Cross-machine launches are verified too. The gateway source is verified on real machines, for both harnesses. Session copies are verified end to end on real machines for Claude Code. The codex side is rig-verified. A real-codex round is pending. Windows is not supported yet. [DESIGN.md](DESIGN.md) explains how the mod works, its decisions, and its security posture. [REVIEW.md](REVIEW.md) records the verification.
+Claude Code and Codex are verified in the sandbox and on real machines (macOS and Linux). Cross-machine launches are verified too. The gateway source is verified on real machines, for both harnesses. Session copies are verified end to end on real machines. Windows is not supported yet. [DESIGN.md](DESIGN.md) explains how the mod works, its decisions, and its security posture. [REVIEW.md](REVIEW.md) records the verification.
 
-<p><img src="agent-menu/preview.png" width="258" alt="The + menu with gateway sections"></p>
+<p><img src="agent-menu/preview.png" width="640" alt="The + menu with gateway sections"></p>
 
-<p><img src="provider-menu/preview.png" width="403" alt="The docked provider panel on a magpie gateway"></p>
+<p><img src="provider-menu/preview.png" width="640" alt="The docked provider panel on a magpie gateway"></p>
 
 The repo holds two packages. Each is listed on herdr.dev/mods with its own recipe and preview: `agent-menu/` (the `+` popup, two mods) and `provider-menu/` (the docked panel).
 
@@ -42,7 +42,7 @@ The panel docks into personal layouts at 280px. It gives:
 
 - The providers of each harness in stacked sections. One section is open at a time. A click on a harness header opens it and closes the others.
 - A close ✕ in the header and a "Providers" pill in the tab bar. The panel hides and comes back. The state survives restarts. A key does the same (`alt-p`; `cmd-shift-b` on macOS — `alt` is the option key there and ⌥P types π).
-- An `args` row per machine: persistent extra launch parameters, for example `--allow-dangerously-skip-permissions`. The mod itself adds no parameter.
+- An `args` row per machine: persistent extra launch parameters, for example `--allow-dangerously-skip-permissions`. The mod adds no permission flag of its own; user flags enter only through this row.
 - An `rc profile` row per machine: launches run through the shell profile, so shell aliases and functions apply. Off by default.
 - An `mcp` row per machine: cross-machine launches also carry the MCP servers cc-switch has enabled here for that agent. Claude and Codex keep their own sets. `only mine` makes the session use just the carried set. Same-machine launches never carry.
 - A `hooks` row: by default, a cross-machine launch strips the card's own hooks from the settings blob. Turn it on to carry them as-is.
@@ -117,7 +117,7 @@ Full details: [provider-menu/RECIPE.md](provider-menu/RECIPE.md), the gateway vi
 
 - Windows is not supported as the GUI machine or as a launch target yet. The launch commands use `env`, `bash`, and `/dev/shm`. A launch from a Windows space shows an explanation dialog. A Windows machine works as a cc-switch database source. Reading its cc-switch.db only needs sqlite3 there.
 - Some providers work only through cc-switch itself: official OAuth accounts, and formats that need the local router. They appear grey, with the reason. The mod never launches them.
-- The mod never adds `--dangerously-skip-permissions` or any other flag by itself. A flag enters a launch only through the recorded `args` row.
+- The mod never adds a permission flag such as `--dangerously-skip-permissions` by itself; user flags enter a launch only through the recorded `args` row. The argv does carry a few mod-built words: the migration-resume argv, the gateway codex overrides, and the codex card's config.toml overrides.
 - Credentials reach the CLI through a handoff file, never the command line. The file is 0600. It sits under `/dev/shm` where the machine has it, otherwise in a per-user temp directory (macOS). The terminal removes it as soon as it reads it. The recorded command keeps only the file's path. A first cross-machine launch onto a machine without a RAM channel asks for confirmation, per machine pair. DESIGN.md §6 has the details.
 - Environment keys that exist only in the live settings file (`~/.claude/settings.json`) are blocked on each launch. Put tuning keys such as `CLAUDE_CODE_*` on each provider in cc-switch, not only in the live file.
 - Carried MCP definitions can hold tokens in their env. They travel the same handoff as credentials. The definitions stay on the launched process's command line for its lifetime. On the target, the carried set merges with the machine's own set. On the same name, the carried one wins for that session.

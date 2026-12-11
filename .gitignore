@@ -21,4 +21,7 @@ __pycache__/
 
 # pd chain state is local bookkeeping like loop-state
 .claude/parallel-dev/plan-queue-state.json
+
+# csr run dirs (solidforge cross-source-review) are local bookkeeping
+workspace/
 /gpui-kit.d.ts
