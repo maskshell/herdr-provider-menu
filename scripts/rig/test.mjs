@@ -2357,6 +2357,88 @@ async function withDeadShm(tmpdir, run) {
   }
   ok("installer (unreadable factory main): honest sentence, no clone, walk still runs — missing and invalid both");
 
+  // --- (d) round (建议 4+7): the installer re-wires only layouts it last
+  // wrote — a baseline copy per layout, byte-compared; an edited layout keeps
+  // its wiring and the summary says so; no baseline = first-install behavior
+  // and the baseline lands (裁定 5). The managed manifest is the sole handoff
+  // to the key section; exclusivity: a skipped (own-look) layout is neither
+  // managed nor bound.
+  {
+    const homeD = seedHome("base", FACTORY.sheet);
+    fs.writeFileSync(homeD + "/layouts/plain.json", JSON.stringify({ id: "root", type: "row", children: [
+      { id: "bar", type: "block", size: { px: 42 }, content: { mod: "tabs" } },
+      { id: "m", type: "block" } ] }));
+    fs.writeFileSync(homeD + "/shared.json", JSON.stringify({ layout: "main" }));
+    const runD = install(homeD);
+    assert.equal(runD.status, 0, "baseline round exits 0");
+    const plainD = JSON.parse(fs.readFileSync(homeD + "/layouts/plain.json"));
+    assert.equal(plainD.children[0].children[0].content.mod, "my-tabs", "no baseline = walked (first-install case, 裁定 5)");
+    const blPath = homeD + "/layouts/.state/installer/baseline-plain.json";
+    assert(fs.existsSync(blPath), "the baseline copy lands on the first install");
+    assert(fs.readFileSync(blPath).equals(fs.readFileSync(homeD + "/layouts/plain.json")), "the baseline is the installer's own output, byte for byte");
+    const manPath = homeD + "/layouts/.state/installer/managed.json";
+    assert(fs.existsSync(manPath), "the managed manifest lands (建议 7's sole handoff)");
+    const manifest = JSON.parse(fs.readFileSync(manPath));
+    assert(Array.isArray(manifest), "the manifest is a JSON array");
+    assert(manifest.includes("plain") && manifest.includes("main-rigger"), "the manifest names the panel-carrying layouts (walked + clone)");
+
+    // the B12 scenario: the user un-forks the bar — the wiring is NOT
+    // re-applied, the summary names the kept edits, the baseline stays frozen
+    const edited = JSON.parse(fs.readFileSync(homeD + "/layouts/plain.json"));
+    edited.children[0].children[0].content.mod = "tabs";
+    edited.custom = "mine";
+    fs.writeFileSync(homeD + "/layouts/plain.json", JSON.stringify(edited));
+    const runE = install(homeD);
+    assert.equal(runE.status, 0, "edited-layout run exits 0");
+    const afterE = JSON.parse(fs.readFileSync(homeD + "/layouts/plain.json"));
+    assert.equal(afterE.children[0].children[0].content.mod, "tabs", "the user's un-fork survives — the wiring is not re-applied");
+    assert.equal(afterE.custom, "mine", "the user's edit survives verbatim");
+    assert(/your edits/.test(runE.stdout), "the summary names the kept edits");
+    assert(fs.readFileSync(blPath).equals(fs.readFileSync(homeD + "/layouts/.state/installer/baseline-plain.json")), "the baseline stays frozen while the layout is edited");
+
+    // restoring the baseline bytes re-arms the wiring
+    fs.copyFileSync(blPath, homeD + "/layouts/plain.json");
+    const runF = install(homeD);
+    assert.equal(runF.status, 0, "restored-layout run exits 0");
+    assert.equal(JSON.parse(fs.readFileSync(homeD + "/layouts/plain.json")).children[0].children[0].content.mod, "my-tabs", "restoring the baseline bytes re-arms the wiring");
+
+    // the legacy rename (pre-baseline upgrade): a main-providers home
+    // renames cleanly — layout, app click state and baseline carry over,
+    // the walk runs, and the script exits 0 (the outer review's B1: the
+    // state-dir constant used to be referenced before definition here)
+    const homeL = seedHome("legacy", FACTORY.sheet);
+    const legacyClone = { id: "root", type: "row", custom: "legacy-marker",
+      cloned_from: { name: "main", version: "0.6.0", base_fp: "fp-sheet" }, children: [
+        { id: "work", type: "column", children: [
+          { id: "tabs", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
+          { id: "work-body", type: "row", children: [ { id: "sheet", type: "row", children: [ { id: "main", type: "block" } ] } ] } ] } ] };
+    fs.writeFileSync(homeL + "/layouts/main-providers.json", JSON.stringify(legacyClone));
+    fs.mkdirSync(homeL + "/layouts/.state", { recursive: true });
+    fs.writeFileSync(homeL + "/layouts/.state/main-providers.json", JSON.stringify({ clicks: 1 }));
+    fs.writeFileSync(homeL + "/shared.json", JSON.stringify({ layout: "main-providers" }));
+    const runL = install(homeL);
+    assert.equal(runL.status, 0, "the legacy upgrade run exits 0: " + ((runL.stderr || "") + (runL.stdout || "")).slice(-200));
+    assert(fs.existsSync(homeL + "/layouts/main-rigger.json"), "the legacy layout is renamed to the user clone");
+    assert(JSON.parse(fs.readFileSync(homeL + "/layouts/main-rigger.json")).custom === "legacy-marker", "the legacy clone's content carries over");
+    assert(fs.existsSync(homeL + "/layouts/.state/installer/baseline-main-rigger.json"), "the new name lands with its own baseline (carried if one existed, laid fresh here — this fixture seeds none)");
+    assert(fs.existsSync(homeL + "/layouts/.state/main-rigger.json") && !fs.existsSync(homeL + "/layouts/.state/main-providers.json"), "the app's own click state is renamed too, never stranded");
+    assert(fs.readFileSync(homeL + "/layouts/.state/installer/baseline-main-rigger.json").equals(fs.readFileSync(homeL + "/layouts/main-rigger.json")), "the carried baseline is byte-current after the upgrade run re-wires");
+    fs.rmSync(homeL, { recursive: true, force: true });
+
+    // exclusivity (建议 7): a skipped own-look layout is neither managed nor bound
+    fs.writeFileSync(homeD + "/layouts/w98skin.json", JSON.stringify({ id: "root", type: "row",
+      cloned_from: { name: "win98" }, children: [ { id: "x", type: "block" } ] }));
+    const runG = install(homeD);
+    assert.equal(runG.status, 0, "exclusivity run exits 0");
+    const man2 = JSON.parse(fs.readFileSync(manPath));
+    assert(!man2.includes("w98skin"), "a skipped own-look layout is not in the manifest");
+    const keysD = JSON.parse(fs.readFileSync(homeD + "/keys.json"));
+    assert.equal((keysD["layout:w98skin"] ?? {})["alt-p"], undefined, "no binding lands on a skipped layout");
+    assert.equal((keysD["layout:plain"] ?? {})["alt-p"], "layout.toggle:provider-menu-panel", "the managed layout keeps its binding");
+    fs.rmSync(homeD, { recursive: true, force: true });
+    ok("installer (baseline): edited layouts keep their wiring and say so, restored bytes re-arm, no-baseline walks and lays the copy; the manifest handoff is exclusive");
+  }
+
   for (const h of ["sheet", "tabs", "migrate", "keep", "rerun"])
     fs.rmSync(`${ROOT}/homeInst-${h}`, { recursive: true, force: true });
 }

@@ -228,14 +228,22 @@ def unwrap_pill(doc):
 fps = installed_fps()
 created = False
 
+# the app keeps each layout's click state as .state/<layout-name>.json; the
+# installer's own files (baselines + the managed manifest) take a namespaced
+# subdir of their own, so a layout literally named managed or baseline-<x>
+# cannot collide with them
+app_state = os.path.join(d, ".state")
+st = os.path.join(app_state, "installer")
+
 # migrate the legacy name once
 legacy_path = os.path.join(d, LEGACY + ".json")
 name_path = os.path.join(d, NAME + ".json")
 if NAME != LEGACY and os.path.exists(legacy_path) and not os.path.exists(name_path):
     os.rename(legacy_path, name_path)
-    st = os.path.join(d, ".state")
-    if os.path.exists(os.path.join(st, LEGACY + ".json")):
-        os.rename(os.path.join(st, LEGACY + ".json"), os.path.join(st, NAME + ".json"))
+    if os.path.exists(os.path.join(app_state, LEGACY + ".json")):
+        os.rename(os.path.join(app_state, LEGACY + ".json"), os.path.join(app_state, NAME + ".json"))
+    if os.path.exists(os.path.join(st, "baseline-" + LEGACY + ".json")):
+        os.rename(os.path.join(st, "baseline-" + LEGACY + ".json"), os.path.join(st, "baseline-" + NAME + ".json"))
     s = shared()
     if s.get("layout") == LEGACY:
         s["layout"] = NAME
@@ -318,6 +326,11 @@ if cur == "main" and not os.path.exists(name_path):
             doc["cloned_from"] = cf
             json.dump(doc, open(name_path, "w"), indent=2)
             created = True
+            try:
+                os.makedirs(st, exist_ok=True)
+                open(os.path.join(st, "baseline-" + NAME + ".json"), "wb").write(open(name_path, "rb").read())
+            except Exception:
+                pass
             print(f"  built {NAME}.json from the shipped main (created once — now yours)")
 elif os.path.exists(name_path):
     print(f"  {NAME}.json exists — kept as yours (refresh: delete it and re-run)")
@@ -433,7 +446,16 @@ def has_id(n, i):
     if isinstance(n, list):
         return any(has_id(ch, i) for ch in n)
     return False
-patched = docked = pilled = skipped = 0
+# baselines whose layout is gone are stale — sweep them so a future layout
+# of the same name starts clean (first-install case, not a re-arm)
+if os.path.isdir(st):
+    for f in sorted(glob.glob(os.path.join(st, "baseline-*.json"))):
+        nm = os.path.basename(f)[len("baseline-"):-5]
+        if not os.path.exists(os.path.join(d, nm + ".json")):
+            try: os.remove(f)
+            except Exception: pass
+
+patched = docked = pilled = skipped = kept_wiring = 0
 managed = []
 for p in sorted(glob.glob(os.path.join(d, "*.json"))):
     base = os.path.basename(p)[:-5]
@@ -449,9 +471,26 @@ for p in sorted(glob.glob(os.path.join(d, "*.json"))):
     except Exception as e:
         print("  ?", os.path.basename(p), e)
         continue
+    # the B12 ruling (2026-12-06, wired here): the per-block wiring re-runs
+    # only when the file is byte-identical to what this installer last wrote
+    # for it (the baseline). A layout the person edited keeps its wiring —
+    # the add-only steps below still run (they only fill what is missing and
+    # move only this installer's own blocks); the baseline stays frozen so
+    # the skip is re-reported until the layout is deleted or restored.
+    blp = os.path.join(st, "baseline-" + base + ".json")
+    had_bl = os.path.exists(blp)
+    try:
+        unchanged = had_bl and open(p, "rb").read() == open(blp, "rb").read()
+    except Exception:
+        unchanged = False
+    rewire = unchanged or not had_bl
+    if had_bl and not unchanged:
+        kept_wiring += 1
+        print(f"  {base}.json: your edits are kept — the tab-bar wiring is not re-applied (delete the layout or restore it to re-arm the installer)")
     moved = migrate_root_panel(doc)
     unwrapped = unwrap_pill(doc)
-    walk(doc)
+    if rewire:
+        walk(doc)
     if not has(doc, "provider-menu") and isinstance(doc.get("children"), list):
         if dock_into(doc):
             print(f"  docked provider-menu into {os.path.basename(p)}")
@@ -490,11 +529,25 @@ for p in sorted(glob.glob(os.path.join(d, "*.json"))):
         print(f"  added the reopen pill to {os.path.basename(p)}")
         pilled += 1
     json.dump(doc, open(p, "w"), indent=2)
+    if rewire:
+        try:
+            os.makedirs(st, exist_ok=True)
+            open(blp, "wb").write(open(p, "rb").read())
+        except Exception:
+            pass
     if has(doc, "my-tabs"):
         patched += 1
     if has_id(doc, "provider-menu-panel"):
         managed.append(base)
-print(f"  {patched} personal layout(s) use my-tabs, {docked} docked, {pilled} pilled, {skipped} skipped this run")
+print(f"  {patched} personal layout(s) use my-tabs, {docked} docked, {pilled} pilled, {skipped} skipped, {kept_wiring} edited wiring kept this run")
+# the managed manifest (建议 7): the sole handoff from the layout walk to the
+# key section below — the binding lands exactly on what this loop recorded,
+# and the rig reads this file to pin that exclusivity.
+try:
+    os.makedirs(st, exist_ok=True)
+    json.dump(managed, open(os.path.join(st, "managed.json"), "w"))
+except Exception as e:
+    print(f"  ! could not write the managed manifest ({e}) — the key binding is skipped this run")
 
 # --- the same toggle under a key ------------------------------------------------
 # alt-p; cmd-shift-b on macOS, where alt is the option key and option+letter
@@ -530,26 +583,37 @@ else:
             moved = True
         if not leg:
             del keys["layout:" + LEGACY]
-    bound = kept = 0
-    for name in managed:
-        sec = keys.setdefault("layout:" + name, {})
-        if not isinstance(sec, dict):
-            print(f"  ! keys.json 'layout:{name}' is not an object — left alone")
-            continue
-        if key in sec and sec[key] != VAL:
-            kept += 1
-            continue
-        if sec.get(key) != VAL:
-            sec[key] = VAL
-            bound += 1
-    if bound or moved:
-        json.dump(keys, open(kp, "w"), indent=2)
-    msg = f"  key {key} -> {VAL}: bound in {bound} layout section(s)"
-    if moved:
-        msg += ", moved out of the old layout:main-providers section"
-    if kept:
-        msg += f", kept an existing binding of yours in {kept}"
-    print(msg)
+    # the manifest is the only input here (建议 7): a handoff that is not a
+    # clean list of names fails loudly and binds nothing, rather than
+    # guessing at the set of layouts that carry the panel
+    handoff = None
+    try:
+        handoff = json.load(open(os.path.join(st, "managed.json")))
+        if not (isinstance(handoff, list) and all(isinstance(x, str) for x in handoff)):
+            raise ValueError("not a list of layout names")
+    except Exception as e:
+        print(f"  ! the managed manifest is unreadable ({e}) — no key binding this run; re-run the installer — it rewrites the manifest right after the layouts section prints")
+    if handoff is not None:
+        bound = kept = 0
+        for name in handoff:
+            sec = keys.setdefault("layout:" + name, {})
+            if not isinstance(sec, dict):
+                print(f"  ! keys.json 'layout:{name}' is not an object — left alone")
+                continue
+            if key in sec and sec[key] != VAL:
+                kept += 1
+                continue
+            if sec.get(key) != VAL:
+                sec[key] = VAL
+                bound += 1
+        if bound or moved:
+            json.dump(keys, open(kp, "w"), indent=2)
+        msg = f"  key {key} -> {VAL}: bound in {bound} layout section(s)"
+        if moved:
+            msg += ", moved out of the old layout:main-providers section"
+        if kept:
+            msg += f", kept an existing binding of yours in {kept}"
+        print(msg)
 EOF
 
 # --- 3. layout selection ------------------------------------------------------

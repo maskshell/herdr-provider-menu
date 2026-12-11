@@ -26,7 +26,7 @@
 
 providers.js/migrate.js 的 throw/返回句无登记清单，两处呈现面各自映射：同一条读失败正则 `/sqlite3|not found|no such file|cannot start/i` 在面板 main.js:552–553 与 agent-menu/main.js:191–192 各写一份（gateway 四态句已有 poolError 单点，登记清单应从这对 hint 正则与散落的 throw 句起步）。「新增一种结果而呈现未跟」是静默假设（风险登记册 R10）。**方向**：集中登记一处（结果种类清单），两呈现面与 rig 同源取。改动面广但机械；与建议 2 同做仍最划算（A1 碰的是 launchArgv 各出口与其呈现面；池卡路径的 throw 句不在 A1 路径上，随本建议单独清点）。
 
-## 建议 4（中优先，单独一轮）：安装器「只升级未曾编辑的」定案落地 —— 针对 B12（=旧 B12）
+## 建议 4（中优先，单独一轮）：安装器「只升级未曾编辑的」定案落地 —— 针对 B12（=旧 B12）【已实施 2026-12-11，REVIEW Pass 92：基线副本落 layouts/.state/，WIRE 改写仅在本轮输出逐字节一致时重做，编辑布局跳过+摘要写明+基线冻结，还原字节即再武装，无基线按现行为改写并落副本（裁定 5）；两映射（tabs→my-tabs、sheet-tabs→provider-menu-tabs）同闸】
 
 2026-12-06 定案记录在 docs/findings-decision-brief.md「缓项定案」（:59，维护者授权裁定），机制从未实现：walk 仍无条件按块映射改写（scripts/p1-install.sh:383–394），无「上次安装后布局副本」比对。场景：用户编辑过个人布局 tab 节点后重跑安装器，编辑被覆盖。缓解现状：ADR 15 已删形态转换、克隆契约+漂移点名缩小了爆炸半径，但改写本身仍在。**方向**：安装器记录上次安装后副本，布局与该副本逐字节一致才重做 WIRE 改写（tabs→my-tabs 与 sheet-tabs→provider-menu-tabs 两映射；brief :59 原文只写 tabs→my-tabs，扩到两映射随实施定）、不一致跳过改写并在摘要写明。无基线的情形（首次安装、手写布局、无记录副本）按现行为改写并在改写时落副本基线——此默认待维护者确认（decision brief :59 对此未裁定）。代价：安装逻辑一轮 + rig 安装器块重钉（现有钉按新语义过一遍：keys.json 钉 scripts/rig/test.mjs:841–900、克隆钉 :2169、安装器漂移钉 :2310–2324——注意 :391–458 是迁移 delta 复制的 countDrift 块，不属安装器；:2229–2243 手写布局 walk、:2348 无出厂 main 时的首装 walk 兜底、:2197–2202 升级重跑，亦在重钉面内；另加「编辑过的布局不被改写」与「无基线首装落基线」两新场景）。
 
@@ -38,7 +38,7 @@ MAGPIE_OK 记忆无过期/版本语义（provisionChoice providers.js:1939–194
 
 poolProvisionArgv 以正则重解析 launch 腿 argv（providers.js:1980–1990，:1987），构造器与脚本之间是隐式字符串契约；失配时 provision 弹窗的注记行报错（catch 落 this.pvNote，main.js:1552–1555——弹窗关闭与终端拉起都在成功路径之后，可见性成立，但失败面是弹窗注记行而非供给终端）。方向：环境变量或参数文件传递。触 join 脚本契约，需 rig 重钉；除非近期动供给脚本，否则挂起。
 
-## 建议 7（低优先，随建议 4 顺手）：过程侧段间数据流收紧 —— 针对 3.7 计弱耦合
+## 建议 7（低优先，随建议 4 顺手）：过程侧段间数据流收紧 —— 针对 3.7 计弱耦合【已实施 2026-12-11，REVIEW Pass 92：.state/managed.json 为段间唯一传递物（形状断言、坏则响亮拒绑），rig 钉排他性——win98 系跳过布局既不入 manifest 也不落绑定】
 
 managed 清单与 keys 解析提为段间唯一传递物加断言（旧报告同建议；锚点：清单收集 p1-install.sh:437 起、:496 收录，keys.json 解析与只增策略 :502–546）。rig 钉了 managed→keys 的 add-only 行为（scripts/rig/test.mjs:896–899：已有绑定不动、缺 keys.json 只加 toggle 绑定），但夹具只有一块 managed 布局——「绑定只落 managed 收录的布局」的排他性是从 p1-install.sh:534（唯一消费口 `for name in managed`）读出的代码行为，rig 未钉——这恰恰加强「managed 清单提为段间唯一传递物加显式断言」的必要；仅在动安装器（建议 4）时顺手做。
 
