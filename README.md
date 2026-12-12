@@ -6,9 +6,9 @@
 - Or connect a [magpie](https://github.com/yetone/magpie) gateway. Its providers and routing groups become launch cards.
 - Copy a session to a remote machine when it cannot continue locally. The workspace goes with it.
 
-Start Claude Code and Codex in [Herdr](https://github.com/herdrdev/herdr-app). Each start uses one provider identity from [cc-switch](https://github.com/farion1231/cc-switch). Terminals run side by side. They do not affect each other. The global configuration stays untouched. One terminal can run DeepSeek. The terminal next to it can run Kimi. A session can also move to another machine with its workspace and resume there under another provider. You can also take providers from a magpie gateway. A click on a gateway card starts the session against the gateway. The session uses the gateway's own model catalog. Machines that are not on the gateway yet can join from the same click.
+Start Claude Code, Codex, and Grok in [Herdr](https://github.com/herdrdev/herdr-app). Each start uses one provider identity from [cc-switch](https://github.com/farion1231/cc-switch). Terminals run side by side. They do not affect each other. The global configuration stays untouched. One terminal can run DeepSeek. The terminal next to it can run Kimi. A session can also move to another machine with its workspace and resume there under another provider. You can also take providers from a magpie gateway. A click on a gateway card starts the session against the gateway. The session uses the gateway's own model catalog. Machines that are not on the gateway yet can join from the same click.
 
-Claude Code and Codex are verified in the sandbox and on real machines (macOS and Linux). Cross-machine launches are verified too. The gateway source is verified on real machines, for both harnesses. Session copies are verified end to end on real machines. Windows is not supported yet. [DESIGN.md](DESIGN.md) explains how the mod works, its decisions, and its security posture. [REVIEW.md](REVIEW.md) records the verification.
+Claude Code and Codex are verified in the sandbox and on real machines (macOS and Linux). Grok is verified in the sandbox; its first real-machine launches are the next verification round. Cross-machine launches are verified too. The gateway source is verified on real machines, for both harnesses. Session copies are verified end to end on real machines. Windows is not supported yet. [DESIGN.md](DESIGN.md) explains how the mod works, its decisions, and its security posture. [REVIEW.md](REVIEW.md) records the verification.
 
 <p><img src="agent-menu/preview.png" width="640" alt="The + menu with gateway sections"></p>
 
@@ -21,7 +21,7 @@ The repo holds two packages. Each is listed on herdr.dev/mods with its own recip
 - Herdr, the desktop app. This is a Herdr mod, not a standalone app.
 - cc-switch with providers in it, or a magpie gateway as the identity source. The two are alternatives. The panel picks one source per machine. cc-switch stays the only place to edit its providers. You set up the magpie server on your side. The mod verifies the endpoint you give it. It never configures networks.
 - `sqlite3` on each machine that shows a cc-switch menu. `curl` on the machine that runs the panel (gateway views read through it). macOS ships sqlite3. On Linux, run `sudo apt install sqlite3`.
-- The CLIs themselves. Install `claude` and `codex` on the machines where they run.
+- The CLIs themselves. Install `claude`, `codex`, and `grok` on the machines where they run.
 
 ## Install
 

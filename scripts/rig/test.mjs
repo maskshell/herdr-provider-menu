@@ -2530,3 +2530,114 @@ async function withDeadShm(tmpdir, run) {
   ok("provision memory is context-bound: client snapshot recorded, a flip re-asks, legacy strings grandfathered");
   herdr.setShared(prov.MAGPIE_OK, {});
 }
+
+// --- grok harness leg (H2): registry, classify, vendor launch shape, MCP-none,
+// pool launch shape, cardNote, honest empty state. Every shape pins an
+// H1-measured fact (docs/guide-harness.md § The measured launch surface).
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+
+  // AC-1: the registry carries the third leg
+  assert.equal(prov.HARNESS.grok?.title, "Grok", "the HARNESS registry carries grok");
+
+  // AC-2: classify verdicts
+  const cls = s => prov.HARNESS.grok.classify(s, {}, null);
+  assert.deepEqual(cls({ api_key: "k" }), { launchable: true, reason: "" }, "a keyed grok card launches");
+  assert.deepEqual(cls({}), { launchable: false, reason: "no-key" }, "a keyless grok card dims with no-key");
+  assert.deepEqual(cls({ api_key: "   " }), { launchable: false, reason: "no-key" }, "a blank key is no key");
+  assert.equal(prov.crossSourceClass({ kind: "vendor", launchable: true, settings: { api_key: "k", base_url: "http://127.0.0.1:3425" } }, "grok"), "manager", "a loopback-anchored grok row classifies manager (invariant 8, D7)");
+  assert.equal(prov.crossSourceClass({ kind: "vendor", launchable: true, settings: { api_key: "k", base_url: "https://api.example.invalid/v1" } }, "grok"), "vendor", "a public-endpoint grok row stays vendor");
+  assert.equal(prov.crossSourceClass({ kind: "vendor", launchable: true, settings: { api_key: "k" } }, "grok"), "vendor", "no base_url → vendor");
+
+  // AC-3: vendor launch shape
+  const info = {};
+  const card = { name: "Rig Grok", settings: { api_key: "sk-rig-grok", base_url: "http://127.0.0.1:3999", model: "grok-4.7" } };
+  const argv = await prov.launchArgv(card, [], "A", "grok", "A", info);
+  const script = String(argv[argv.length - 1]);
+  assert(script.includes('XAI_API_KEY="$s"'), "the key rides the handoff $s, never a value");
+  assert(!JSON.stringify(argv).includes("sk-rig-grok"), "the key value never appears in the recorded argv");
+  assert(script.includes('h="$(mktemp -d') && script.includes('GROK_HOME="$h"') && script.includes("herdr-grok-home"), "GROK_HOME pins a fresh per-launch scratch home (the measured auth-precedence dissolution)");
+  assert(script.includes("scratch home failed"), "a failed mktemp dies loudly — no empty GROK_HOME ever reaches grok");
+  assert(!script.includes("/.grok"), "the launch never points at the real ~/.grok");
+  assert(script.includes("GROK_XAI_API_BASE_URL='http://127.0.0.1:3999'"), "a card base_url rides the measured env knob");
+  assert(script.includes("'-m' 'grok-4.7'"), "the card's model pins via -m");
+  assert(/ 'grok'/.test(script), "the agent word is grok");
+  assert(script.indexOf("-u 'XAI_API_KEY'") < script.indexOf('XAI_API_KEY="$s"'), "unsets precede the key assignment (env(1) processes its arguments in order)");
+  for (const u of prov.GROK_UNSET) {
+    assert(script.includes("-u '" + u + "'"), "env -u clears " + u + " (the exported guard list, walked in full)");
+  }
+  assert(info.audit, "the vendor launch fills the audit");
+  const laudit = await prov.launchAudit(card, "B", "A", "grok");
+  assert(laudit && Array.isArray(laudit.findings) && laudit.findings.length === 0 && !("hooks" in laudit), "the grok borrow line rides the codex audit shape (no hooks field, no path slots)");
+  // bare card: no endpoint word, no model word
+  const bare = await prov.launchArgv({ name: "Bare Grok", settings: { api_key: "k" } }, [], "A", "grok", "A", {});
+  const bareScript = String(bare[bare.length - 1]);
+  assert(!bareScript.includes("GROK_XAI_API_BASE_URL="), "no base_url → no endpoint assignment (api.x.ai default; the -u guard word is always there)");
+  assert(!bareScript.includes("'-m'"), "no model → no -m word");
+  // rc mode keeps every pin
+  herdr.setShared(prov.RC, { A: true });
+  const rcArgv = await prov.launchArgv(card, [], "A", "grok", "A", {});
+  const rcScript = String(rcArgv[rcArgv.length - 1]);
+  assert(/bash -l?ic /.test(rcScript), "rc mode wraps the words in a login-capable inner bash");
+  assert(rcScript.includes('XAI_API_KEY="$s"'), "the rc handoff still carries the key as $s");
+  assert(rcScript.includes('GROK_HOME="$h"') && rcScript.includes("mktemp -d"), "rc mode keeps the scratch-home pin");
+  assert(rcScript.includes("grok-4.7") && rcScript.includes("-m"), "rc mode keeps the model pin (the words ride the outer quoting, escapes and all)");
+  herdr.setShared(prov.RC, {});
+
+  // AC-4: grok has no per-launch MCP surface (fit gate criterion 6)
+  assert.deepEqual(await prov.readMcps("A", "grok"), {}, "grok never carries MCP");
+
+  // AC-6: cardNote words
+  assert(prov.cardNote({ name: "Nokey", reason: "no-key" }, "grok").includes("no API key"), "the no-key sentence renders for grok");
+  assert(prov.cardNote({ name: "Odd", reason: "mystery" }, "grok").includes("not an env-form API card"), "unknown reasons keep the shared fallback sentence");
+
+  // AC-7: honest empty state
+  assert.deepEqual(await prov.readProviders("A", "grok"), [], "no grok rows read as an honest empty list");
+  ok("grok leg vendor: registry, classify, scratch-home launch shape, unset guard, MCP none, cardNote, honest empty state");
+
+  // AC-5: pool launch (the magpie fixture from the claude pool pins, app="grok")
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
+    adminKey: "mk-rig",
+    plainKeys: ["gk-share"],
+    models: {
+      pool: [{ id: "deepseek/deepseek-chat", context_window: 131072, max_output_tokens: 16384, display_name: "DeepSeek Chat" }, "deepseek/deepseek-reasoner"],
+      client: [{ id: "nas/deepseek/deepseek-chat", context_window: 131072, max_output_tokens: 16384, display_name: "DeepSeek Chat" }, "nas/deepseek/deepseek-reasoner", { id: "nas/auto/daily", display_name: "Daily" }],
+    },
+    routes: {
+      providers: { providers: [{ id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"] }] },
+      "routing-groups": { groups: [{ id: "office", name: "Office", ref: "auto/daily", members: [] }] },
+    },
+  }));
+  process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
+  delete process.env.MAGPIE_RIG_MODE;
+  herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
+  const poolCard = { id: "nas/deepseek", name: "DeepSeek", kind: "pool-provider", payload: { id: "deepseek" }, pool_prefix: "nas" };
+  const infoP = {};
+  process.env.MAGPIE_RIG_MODE = "client-catalog";
+  const poolArgv = await prov.launchPool(poolCard, [], "A", "grok", infoP);
+  const poolScript = String(poolArgv[poolArgv.length - 1]);
+  assert.equal(infoP.pool.mode, "loopback", "the grok pool leg resolves the same P2/P4 duality");
+  assert.equal(infoP.pool.endpoint, "http://127.0.0.1:3425");
+  assert(poolScript.includes('XAI_API_KEY="$s"'), "the launch key rides the handoff $s");
+  assert(poolScript.includes("GROK_XAI_API_BASE_URL='http://127.0.0.1:3425'"), "the endpoint rides the measured env knob");
+  assert(poolScript.includes("'-m' 'nas/deepseek/deepseek-chat'"), "the pin is the catalog-spelled id (admission validates against it)");
+  assert(!poolScript.includes("gk-1"), "the launch key value never appears in the argv");
+  assert(!JSON.stringify(poolArgv).includes("mk-rig"), "the admin key never appears anywhere in the launch");
+  assert(!poolScript.includes("CLAUDE_CODE_MAX_CONTEXT_TOKENS"), "no claude context valve — grok reads the gateway row's window natively");
+  assert(infoP.audit, "the pool leg fills the audit (src=panel host convention)");
+  // the planted file holds the launch key, read-then-rm (the rig never runs the launch)
+  const m = poolScript.match(/cat '([^']+)'/);
+  assert.ok(m, "the key rides a planted file");
+  const plantedKey = await herdr.readTextFile(m[1]);
+  fs.rmSync(m[1], { force: true });
+  assert.equal(plantedKey, "gk-1", "the planted secret is exactly the launch key");
+  // the group card pins its auto/<model> ref
+  const groupCard = { id: "nas/group/office", name: "Office", kind: "pool-group", payload: { id: "office", ref: "auto/daily" }, pool_prefix: "nas" };
+  const groupArgv = await prov.launchPool(groupCard, [], "A", "grok", {});
+  assert(String(groupArgv[groupArgv.length - 1]).includes("'-m' 'nas/auto/daily'"), "a group card pins its catalog ref via -m");
+  herdr.setShared(prov.POOLS, {});
+  fs.rmSync(ROOT + "/mgmt-fixture.json", { force: true });
+  delete process.env.MAGPIE_RIG_MODE;
+  ok("grok leg pool: same duality, launch-key-only handoff, catalog pin, no claude valves, src audit");
+}

@@ -1000,6 +1000,93 @@ const codexHarness = {
 };
 
 // ---------------------------------------------------------------------------
+// Grok strategy (H2). Grok Build's only BYOK surface is a config.toml
+// [model."<id>"] table — no -c flag, no per-launch env surface beyond the
+// key/base-URL knobs — and its stored session token takes precedence over
+// XAI_API_KEY on a default-home launch (H1 measured in the wild: a live
+// cursor.com subscription session wins). So the identity channel is the
+// measured one: a per-launch GROK_HOME scratch home (mktemp -d) with no
+// auth.json in it — the planted key is authoritative, the real ~/.grok is
+// never touched, and the scratch home's sessions outlive the terminal by
+// design (per-launch ephemeral worlds; the migration leg owes the stable
+// per-identity home). cc-switch rows for grok are hand-supplied today
+// (upstream refuses grok terminals, DESIGN.md §11): settings_config =
+// {api_key, base_url?, model?} — the key rides the handoff, the optional
+// base_url and model ride the measured env knob and -m.
+
+/// Env names that would redirect grok to another identity; unset per launch
+/// before the assignments (the H1 measured surface plus GROK_HOME itself,
+/// cleared so the scratch pin cannot race a rc's own export). The claude
+/// UNSET precedent (invariant 3): a settings/env surface can set but never
+/// unset, so the words run at exec time, after the recorded env is assembled.
+export const GROK_UNSET = ["XAI_API_KEY", "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL",
+  "GROK_MODELS_LIST_URL", "GROK_DEFAULT_MODEL", "GROK_CLI_CHAT_PROXY_BASE_URL", "GROK_HOME"];
+
+/// The scratch-home pattern, deliberately unquoted like plantVia's mktemp
+/// spec: mktemp names are [A-Za-z0-9./]; a TMPDIR with whitespace makes
+/// mktemp fail and the launch die loudly at the grokLaunch guard (never an
+/// empty GROK_HOME — that would fall back to the real home).
+const GROK_HOME_TMP = '${TMPDIR:-/tmp}/herdr-grok-home.XXXXXXXXXXXX';
+
+function classifyGrok(settings) {
+  const has = typeof settings?.api_key === "string" && settings.api_key.trim() !== "";
+  return has ? { launchable: true, reason: "" } : { launchable: false, reason: "no-key" };
+}
+
+/// The grok launch for one identity — the vendor and pool legs share it: the
+/// key plants through the handoff and reads as $s (never a value on the
+/// recorded line, ADR 20); the scratch home is fresh per launch; endpoint
+/// rides GROK_XAI_API_BASE_URL (omitted → api.x.ai default, measured); the
+/// model pins via -m (omitted → the endpoint catalog's own default). No
+/// permission flags ever ride the mod-built words (ADR 5 — approval stays
+/// interactive; headless Task needs --always-approve and that is the
+/// person's own extra args to add, never ours).
+async function grokLaunch(machine, key, endpoint, model, extra, rc) {
+  const planted = await plantSecret(machine, String(key ?? ""));
+  if (!planted) throw new Error(NO_CHANNEL);
+  const unset = GROK_UNSET.map(u => "-u " + shellQuote(u)).join(" ");
+  // the scratch home is captured then guarded: a failed mktemp (whitespace
+  // TMPDIR, full disk) dies loudly HERE — an empty GROK_HOME must never
+  // reach grok, whose unset-home fallback (the real ~/.grok and its stored
+  // session token) is the exact trap this channel exists to dissolve
+  const home = 'h="$(mktemp -d ' + GROK_HOME_TMP
+    + ')" || { echo \'grok scratch home failed (TMPDIR?) — relaunch from the menu\'; exit 1; };';
+  const words = ["grok", ...(model ? ["-m", model] : []), ...extra].map(shellQuote).join(" ");
+  const body = home + " exec env " + unset + ' GROK_HOME="$h" XAI_API_KEY="$s"'
+    + (endpoint ? " GROK_XAI_API_BASE_URL=" + shellQuote(endpoint) : "")
+    + (rc ? " bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote(words) : " " + words);
+  return handoffScript(planted.file, body);
+}
+
+const grokHarness = {
+  /// Tab/section title for the UIs (panel header, new-tab name).
+  title: "Grok",
+
+  /// The common-config merge for grok: JSON objects, deep, common wins
+  /// (the claude shape — grok rows are JSON, not codex's TOML text).
+  mergeCommon(settings, common) { return deepMerge(settings, common); },
+
+  classify(settings, meta, category) {
+    return classifyGrok(settings);
+  },
+
+  /// The identity rides env only (no settings document, no config file —
+  /// the scratch home holds nothing but the sessions grok itself writes).
+  /// No MCP carry (fit gate criterion 6: grok's MCP surface is config-file
+  /// only, no per-launch flag). mcp/src ride the signature for the registry
+  /// contract; the audit names the cross-machine hop when one happens.
+  async launch(card, machine, extra, rc, mcp, src, info = null) {
+    if (info)
+      info.audit = await carryAudit(!sameMachine(machine, src)
+        ? { settings: null, servers: null } : null, machine, src, undefined);
+    const s = card.settings ?? {};
+    return grokLaunch(machine, s.api_key,
+      typeof s.base_url === "string" ? s.base_url.trim() : "",
+      typeof s.model === "string" ? s.model.trim() : "", extra, rc);
+  },
+};
+
+// ---------------------------------------------------------------------------
 // MCP carry (T11). cc-switch keeps one shared mcp_servers pool with
 // per-harness enable flags; the carry projects the same subset cc-switch
 // itself writes into the source machine's live config. Claude takes the
@@ -1012,6 +1099,11 @@ const codexHarness = {
 /// name order. Empty when the table is missing (a cc-switch old enough not
 /// to manage MCPs projects to exactly nothing).
 export async function readMcps(machine, app = "claude") {
+  // grok has no per-launch MCP surface (H1 fit gate criterion 6: MCP is
+  // config-file only, the ACP embedder the one per-session path) — it never
+  // carries a set, whatever the target's switch says. The honest shape is
+  // the empty set, not a claude-column read grok could not consume.
+  if (app === "grok") return {};
   const col = app === "codex" ? "enabled_codex" : "enabled_claude";
   let rows = [];
   try {
@@ -1265,7 +1357,10 @@ function claudeAuditPayload(settings, mcp) {
 export async function launchAudit(provider, machine, src, app) {
   if (sameMachine(machine, src)) return null;
   const mcp = await mcpContext(machine, src, app);
-  if (app === "codex")
+  if (app === "codex" || app === "grok")
+    // grok rides the codex shape (its launch audit carries {settings:null,
+    // servers:null} — no hooks field, no MCP set ever) so the borrow line
+    // matches what the launch will actually say for the third leg too
     return carryAudit({ settings: null, servers: mcp ? mcp.servers : null }, machine, src, undefined);
   const settings = JSON.parse(JSON.stringify(provider.settings ?? {}));
   const state = hooksState(machine, src, Boolean((shared(HOOKS) ?? {})[machine ?? ""]));
@@ -1360,7 +1455,7 @@ export function mcpPreviewWords(count, finds, on) {
 // ---------------------------------------------------------------------------
 // Registry + dispatch.
 
-export const HARNESS = { claude: claudeHarness, codex: codexHarness };
+export const HARNESS = { claude: claudeHarness, codex: codexHarness, grok: grokHarness };
 
 /// The refusal sentence for a card herdr cannot launch — the single source
 /// for both UIs (the docked panel and the agent-menu submenu show the same
@@ -1375,6 +1470,9 @@ export function cardNote(card, app = "claude") {
       "no-table": "has no route table (base_url) — fix the card in cc-switch first.",
       "follows-login": "has no route of its own — switch to it in cc-switch first.",
       builtin: "selects a built-in provider — switch to it in cc-switch first.",
+    },
+    grok: {
+      "no-key": "has no API key — add one as the grok row's api_key in cc-switch first.",
     },
   };
   return card.name + " " + ((notes[app] ?? {})[card.reason]
@@ -1888,6 +1986,16 @@ export async function launchPool(card, extra = [], machine = null, app = "claude
     if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
     return poolCodexArgv(machine, where.endpoint, profile.launchKey, model, extra, rc);
   }
+  if (app === "grok") {
+    // the grok pool leg: same key discipline and src="" audit convention as
+    // the codex one. No context/output valve env here — grok reads the
+    // gateway catalog row's own context_window (H1: the gateway's /models
+    // row is what its catalog honors; the undeclared-row default is grok's
+    // own 256000, not a value this mod invents). grokLaunch plants, pins the
+    // scratch home, and carries the pinned catalog id via -m.
+    if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
+    return grokLaunch(machine, profile.launchKey, where.endpoint, model, extra, rc);
+  }
   // the unknown-id valves: CLAUDE_CODE_MAX_CONTEXT_TOKENS is the client's
   // own remedy for a model id it does not know (the launch ⚠ + a hard-coded
   // 1m assumption) — with it set, the unknown id stays
@@ -2163,6 +2271,15 @@ export function crossSourceClass(card, app) {
     for (const [k, v] of Object.entries(card.table ?? {}))
       if ((k === "base_url" || k.endsWith(".base_url")) && urlHostIsLoopback(String(v ?? "").replace(/^["']|["']$/g, "")))
         return "manager";
+    return "vendor";
+  }
+  if (app === "grok") {
+    // the grok row's endpoint slot is top-level (no env block): a loopback
+    // base_url is manager-anchored exactly like codex's route table (D7) —
+    // carried to a gateway machine it would hand the card's key to the
+    // target's own local service
+    if (typeof card?.settings?.base_url === "string" && urlHostIsLoopback(card.settings.base_url))
+      return "manager";
     return "vendor";
   }
   if (typeof card?.settings?.env?.ANTHROPIC_BASE_URL === "string" && urlHostIsLoopback(card.settings.env.ANTHROPIC_BASE_URL))
