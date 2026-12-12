@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, run, shared, setShared, window, checking, props, openOverlay, closeOverlay, knownAgents, layout, agents, panes, hc, exec } from "herdr";
-import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
+import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
 
 /// A degraded synthesis still launches — this names WHY, so the panel note
 /// reads as information, not as a failure (Pi review: probe-miss and
@@ -490,7 +490,7 @@ export default class ProviderMenu extends View {
         }
         const info = {};
         const argv = await launchArgv(p, [], space?.machine ?? null, app, src, info);
-        run("tab.new", { name: HARNESS[app].title + " (" + p.name + ")", space: space?.id, argv });
+        run("tab.new", { name: (harnessAgent(app, this.agents)?.name ?? HARNESS[app].title) + " (" + p.name + ")", space: space?.id, argv });
         const notes = [info.degraded ? degradedNote(p, info.degraded) : "", auditNote(info.audit, space?.machine ?? ""), crossNote].filter(Boolean).join(" — ");
         if (notes)
           this.notice = notes;
@@ -543,7 +543,7 @@ export default class ProviderMenu extends View {
       try {
         const info = {};
         const argv = await launchPool(p, [], space?.machine ?? null, app, info);
-        run("tab.new", { name: HARNESS[app].title + " (" + p.name + ")", space: space?.id, argv });
+        run("tab.new", { name: (harnessAgent(app, this.agents)?.name ?? HARNESS[app].title) + " (" + p.name + ")", space: space?.id, argv });
         const w = info.pool ?? {};
         const pinned = info.model ? " on " + info.model
           : " — no model pinned: /model <provider>/<model> inside the session (the gateway turns away unknown ids)";
@@ -613,8 +613,10 @@ export default class ProviderMenu extends View {
     const t = theme();
     const rows = this.sections[app] ?? [];
     const folded = app !== this.open;
-    const a = this.agents.find(x => x.key === app);
-    const icon = a?.tint ? svg(a.icon).size(12).text_color(t.dim) : a ? image(a.icon).size(12) : null;
+    const raw = this.agents.find(x => x.key === app);
+    const a = harnessAgent(app, this.agents);
+    const title = a?.name ?? HARNESS[app].title;
+    const icon = raw?.tint ? svg(raw.icon).size(12).text_color(t.dim) : raw ? image(raw.icon).size(12) : null;
     return v_flex().id("section-" + app).pt(4)
       .child(h_flex().id("section-" + app + "-head").h(20).px(6).gap(6).items_center()
         .rounded(6).cursor_pointer().hover(s => s.bg(t.raised))
@@ -623,14 +625,14 @@ export default class ProviderMenu extends View {
           this.open = app; setShared(OPEN, app); cx.notify();
         })
         .when(icon, el => el.child(icon))
-        .child(div().font_semibold().text_color(a && a.installed === false ? t.dim : t.foreground).child(HARNESS[app].title))
+        .child(div().font_semibold().text_color(a && a.installed === false ? t.dim : t.foreground).child(title))
         .when(a && a.installed === false, el => el.child(div().text_size(10).text_color(t.dim).child("not installed")))
         .child(div().flex_1())
         .child(div().text_size(10).text_color(t.dim).child(rows.length ? String(rows.length) : ""))
         .child(div().text_size(10).text_color(t.dim).child(folded ? "▸" : "▾")))
       .when(!folded, el => el.children(rows.length === 0
         ? [div().id("empty-" + app).pl(24).py(5).text_size(11).text_color(t.dim)
-          .child("No " + HARNESS[app].title + " providers yet — add some in cc-switch.")]
+          .child("No " + (a?.name ?? HARNESS[app].title) + " providers yet — add some in cc-switch.")]
         : rows.map((p, i) => this.row(p, i, app))));
   }
 
@@ -1168,7 +1170,7 @@ export default class ProviderMenu extends View {
         const prompt = (m.prompt ?? "").trim() || "continue";
         const info = {};
         const argv = await launchArgv(m.provider, resumeArgs(m.app, resumeId, prompt), dst, m.app, src, info);
-        run("tab.new", { name: HARNESS[m.app].title + " (" + m.provider.name + ")", space: space?.id, argv });
+        run("tab.new", { name: (harnessAgent(m.app, this.agents)?.name ?? HARNESS[m.app].title) + " (" + m.provider.name + ")", space: space?.id, argv });
         const mvNote = auditNote(info.audit, dst || "this machine");
         if (mvNote) this.notice = mvNote;
         setShared(MOVE, null);
@@ -1490,7 +1492,7 @@ export default class ProviderMenu extends View {
           const info = {};
           const argv = await launchArgv(this.bProvider, [], space?.machine ?? null, this.bApp, this.bSrc, info);
           closeOverlay(p.overlay);
-          run("tab.new", { name: HARNESS[this.bApp].title + " (" + this.bProvider.name + ")", space: space?.id, argv });
+          run("tab.new", { name: (harnessAgent(this.bApp, this.agents)?.name ?? HARNESS[this.bApp].title) + " (" + this.bProvider.name + ")", space: space?.id, argv });
           // No notice write here: this closure runs on the closing borrow
           // overlay, whose render never shows the panel's notice line — a
           // write lands nowhere (D8 amended; outer review round 1, W3).

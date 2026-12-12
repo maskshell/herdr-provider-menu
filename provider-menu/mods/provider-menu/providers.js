@@ -1468,6 +1468,28 @@ export function mcpPreviewWords(count, finds, on) {
 
 export const HARNESS = { claude: claudeHarness, codex: codexHarness, grok: grokHarness };
 
+/// The app agent-table entries each harness unifies. herdr's agent table is
+/// the single fact for availability and names — the mod never probes agents
+/// itself. grok and cursor are two table entries for ONE CLI (the 2.0
+/// unification: cursor-agent is the compat command name and the cursor
+/// entry's `agent` word is the same binary family), so the grok harness
+/// consumes their union instead of judging the command again.
+export const HARNESS_AGENTS = { claude: ["claude"], codex: ["codex"], grok: ["grok", "cursor"] };
+
+/// The merged view of one harness over the app's knownAgents list: installed
+/// when ANY mapped entry is installed; the name is the first INSTALLED mapped
+/// entry's (mapping order = harness-first), else the first present entry's;
+/// null when the table has none of them (the caller keeps its fallback
+/// title). Pure — the rig drives it without fixtures.
+export function harnessAgent(app, agents) {
+  const keys = HARNESS_AGENTS[app] ?? [app];
+  const present = keys.map(k => (agents ?? []).find(a => a?.key === k)).filter(Boolean);
+  if (!present.length) return null;
+  const installed = present.filter(a => a.installed);
+  const pick = (installed.length ? installed : present)[0];
+  return { installed: installed.length > 0, name: typeof pick.name === "string" ? pick.name : null };
+}
+
 /// The refusal sentence for a card herdr cannot launch — the single source
 /// for both UIs (the docked panel and the agent-menu submenu show the same
 /// words). Codex notes mirror cc-switch's own terminal gating: official cards

@@ -2541,6 +2541,18 @@ async function withDeadShm(tmpdir, run) {
   // AC-1: the registry carries the third leg
   assert.equal(prov.HARNESS.grok?.title, "Grok", "the HARNESS registry carries grok");
 
+  // the app agent-table unification: grok and cursor entries are ONE CLI
+  // (the 2.0 compat name); availability and names ride herdr's table —
+  // the mod never probes agents itself
+  assert.deepEqual(prov.HARNESS_AGENTS, { claude: ["claude"], codex: ["codex"], grok: ["grok", "cursor"] }, "each harness names the app agent entries it unifies");
+  const A = (key, installed, name) => ({ key, installed, name, run: [key], icon: "i", tint: true });
+  assert.deepEqual(prov.harnessAgent("grok", [A("grok", true, "Grok"), A("cursor", true, "Cursor")]), { installed: true, name: "Grok" }, "both entries installed → the harness-first name");
+  assert.deepEqual(prov.harnessAgent("grok", [A("grok", false, "Grok"), A("cursor", true, "Cursor")]), { installed: true, name: "Cursor" }, "only the cursor entry installed → installed under its app name");
+  assert.deepEqual(prov.harnessAgent("grok", [A("grok", true, "Grok"), A("cursor", false, "Cursor")]), { installed: true, name: "Grok" }, "only the grok entry installed → its own name");
+  assert.deepEqual(prov.harnessAgent("grok", [A("grok", false, "Grok"), A("cursor", false, "Cursor")]), { installed: false, name: "Grok" }, "entries present, none installed → not installed, first mapped name");
+  assert.equal(prov.harnessAgent("grok", []), null, "no mapped entries → null (caller keeps its fallback title)");
+  assert.deepEqual(prov.harnessAgent("claude", [A("claude", true, "Claude Code")]), { installed: true, name: "Claude Code" }, "single-entry harnesses carry the app's name (Claude Code, not Claude)");
+
   // AC-2: classify verdicts
   const cls = s => prov.HARNESS.grok.classify(s, {}, null);
   assert.deepEqual(cls({ api_key: "k" }), { launchable: true, reason: "" }, "a keyed grok card launches");
@@ -2604,6 +2616,10 @@ async function withDeadShm(tmpdir, run) {
   assert(panel.includes("knownAgents({ on: machine })"), "the panel asks availability on the launch target machine");
   assert(panel.includes('[machine ?? ""]: this.agents'), "the per-machine cache is keyed by the target machine");
   assert(!panel.includes('setShared(KNOWN, { ...shared(KNOWN), "": this.agents })'), "the local-only KNOWN write is gone");
+  assert(panel.includes("harnessAgent(app, this.agents)"), "the panel section merges the harness's app-table entries");
+  assert(panel.includes("?.name ?? HARNESS[app].title"), "tab names carry the app's agent name (Claude Code, not Claude)");
+  const menuSrc = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/main.js"), "utf8");
+  assert(menuSrc.includes("!harnessAgent(a.key, this.agents)?.installed"), "the menu's providers attach rides the merged view (a cursor-only machine attaches the grok submenu)");
 
   // AC-5: pool launch (the magpie fixture from the claude pool pins, app="grok")
   fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({

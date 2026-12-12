@@ -8,7 +8,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
-import { panelRows, panelSource, poolProfiles, launchArgv, launchPool, provisionState, handoffAvailable, crossSourceClass, BORROW_OK, readFailureKind, managerRefusalNote, launchAudit, auditNote, HARNESS, cardNote } from "./providers.js";
+import { panelRows, panelSource, poolProfiles, launchArgv, launchPool, provisionState, handoffAvailable, crossSourceClass, BORROW_OK, readFailureKind, managerRefusalNote, launchAudit, auditNote, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote } from "./providers.js";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
@@ -373,7 +373,7 @@ export default class AgentMenu extends View {
       .child(div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(choices.flatMap((a, i) => {
-          if (!(a.key in HARNESS) || !a.installed)
+          if (!(a.key in HARNESS) || !harnessAgent(a.key, this.agents)?.installed)
             return [this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
               () => run("tab.new", { name: a.name, space: space?.id, argv: a.run }), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)];
           return [this.agentRow(a, i), ...(this.sub === a.key ? [this.subList()] : [])];
