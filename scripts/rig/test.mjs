@@ -2620,6 +2620,12 @@ async function withDeadShm(tmpdir, run) {
   assert(panel.includes("?.name ?? HARNESS[app].title"), "tab names carry the app's agent name (Claude Code, not Claude)");
   const menuSrc = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/main.js"), "utf8");
   assert(menuSrc.includes("!harnessAgent(a.key, this.agents)?.installed"), "the menu's providers attach rides the merged view (a cursor-only machine attaches the grok submenu)");
+  // one CLI, one row: the compat entry (cursor) hides when the canonical entry (grok) is present
+  assert(menuSrc.includes("keys.includes(key) && keys[0] !== key"), "the menu detects secondary agent-table entries (cursor is grok's compat name)");
+  assert(menuSrc.includes("a.installed && !hidden(a))"), "the digit list drops the hidden secondary entry (no phantom digit slots)");
+  assert(menuSrc.includes("!a.installed && !hidden(a)).slice(0, 2)"), "the not-installed tail drops the hidden secondary entry too");
+  assert(menuSrc.includes("this.agents.some(x => x.key === m[1][0])"), "a secondary entry hides only while the canonical entry is present (an older table keeps the app's rows)");
+  assert(menuSrc.includes("name: harnessAgent(a.key, this.agents)?.name ?? a.name"), "the surviving row carries the app's name for whichever entry the machine has (Cursor on a cursor-only machine)");
 
   // AC-5: pool launch (the magpie fixture from the claude pool pins, app="grok")
   fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({

@@ -337,8 +337,19 @@ export default class AgentMenu extends View {
     if (this.dialog) return this.borrowDialog();
     const t = theme();
     const space = spaces().find(s => s.active);
-    const installed = this.agents.filter(a => a.installed);
-    const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
+    // One CLI, one row: a harness's SECONDARY agent-table entries (cursor is
+    // the compat entry of the grok family) hide whenever the canonical entry
+    // is present — the surviving row carries the merged name (the app's name
+    // for whichever entry the machine actually has) and, for harness rows,
+    // the providers submenu. Without the canonical entry (an older table)
+    // the secondary row renders as the app ships it.
+    const secondaryOf = key => Object.entries(HARNESS_AGENTS).find(([, keys]) => keys.includes(key) && keys[0] !== key);
+    const hidden = a => {
+      const m = secondaryOf(a.key);
+      return m ? this.agents.some(x => x.key === m[1][0]) : false;
+    };
+    const installed = this.agents.filter(a => a.installed && !hidden(a));
+    const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed && !hidden(a)).slice(0, 2)];
     const subRows = this.note || this.providers === null || (this.providers?.length ?? 0) === 0 ? 1 : this.providers.length + (this.sections?.length ?? 0);
     const extra = this.sub ? 27 * subRows + (this.launchNote ? 44 : 0) : 0;
     return v_flex().min_h(0).w_full().h(Math.min(491, 167 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31 + extra)).bg(t.popover).p(5).text_size(12.8)
@@ -376,7 +387,7 @@ export default class AgentMenu extends View {
           if (!(a.key in HARNESS) || !harnessAgent(a.key, this.agents)?.installed)
             return [this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
               () => run("tab.new", { name: a.name, space: space?.id, argv: a.run }), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)];
-          return [this.agentRow(a, i), ...(this.sub === a.key ? [this.subList()] : [])];
+          return [this.agentRow({ ...a, name: harnessAgent(a.key, this.agents)?.name ?? a.name }, i), ...(this.sub === a.key ? [this.subList()] : [])];
         }))
         .when(this.launchNote, el => el.child(div().id("launch-note").px(9).py(4).text_size(11.5).text_color(t.blocked).child(this.launchNote)))
         .when(this.failed || this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "Could not check installed agents" : "Checking installed agents…"))))
