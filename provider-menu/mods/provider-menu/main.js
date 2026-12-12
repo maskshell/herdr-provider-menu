@@ -238,7 +238,9 @@ export default class ProviderMenu extends View {
     const stored = shared(OPEN);
     this.open = Object.keys(HARNESS).includes(stored) ? stored : Object.keys(HARNESS)[0];
     this.src = shared(SRC) ?? {};
-    this.agents = shared(KNOWN)?.[""] ?? []; // section icons render at once, re-check below
+    // section icons paint at once from the current machine's cached check
+    // (the real ask rides refresh, asked of the launch target machine)
+    this.agents = shared(KNOWN)?.[spaces().find(sp => sp.active)?.machine ?? ""] ?? [];
     this.note = "";
     this.channelNote = "";
     this.launchNote = "";
@@ -264,13 +266,6 @@ export default class ProviderMenu extends View {
     if (!checking()) {
       this.autoRefreshing = true;
       this.refresh(cx);
-      cx.spawn(async cx => {
-        try {
-          this.agents = await knownAgents();
-          setShared(KNOWN, { ...shared(KNOWN), "": this.agents });
-        } catch { /* section headers fall back to text-only */ }
-        cx.notify();
-      });
     }
     // A tab switch does not re-render a docked mod by itself, and the move
     // card's "current tab" section must follow the person's tabs live:
@@ -334,6 +329,22 @@ export default class ProviderMenu extends View {
       } finally {
         this.autoRefreshing = false;
       }
+      // The availability signal follows the LAUNCH TARGET (the active
+      // space's machine), not this panel's host: a "not installed" header
+      // dimmed by the host's own check while the pool list expands either
+      // way was the contradiction — the header must say what a click would
+      // find where the click lands (agent-menu asks per machine the same
+      // way). Cached per machine so section icons paint before the check.
+      // Its own spawn, off the reads' critical path: a slow target's 30s
+      // check bound must not delay the lists' paint, and failures are not
+      // cached app-side — the next refresh re-asks.
+      cx.spawn(async cx => {
+        try {
+          this.agents = await knownAgents({ on: machine });
+          setShared(KNOWN, { ...shared(KNOWN), [machine ?? ""]: this.agents });
+        } catch { /* section headers fall back to text-only */ }
+        cx.notify();
+      });
       cx.notify();
     });
   }

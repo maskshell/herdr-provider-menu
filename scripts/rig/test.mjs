@@ -2562,7 +2562,10 @@ async function withDeadShm(tmpdir, run) {
   assert(!script.includes("/.grok"), "the launch never points at the real ~/.grok");
   assert(script.includes("GROK_XAI_API_BASE_URL='http://127.0.0.1:3999'"), "a card base_url rides the measured env knob");
   assert(script.includes("'-m' 'grok-4.7'"), "the card's model pins via -m");
-  assert(/ 'grok'/.test(script), "the agent word is grok");
+  assert(script.includes('"$b"') && script.includes("command -v grok") && script.includes(".local/bin/grok") && script.includes("cursor-agent"), "plain mode resolves the binary itself (PATH, ~/.local/bin, cursor-agent fallback — the GUI PATH is short)");
+  assert(script.includes("grok is not installed"), "the resolution dies loudly when nothing resolves");
+  const rcProbe = await (async () => { herdr.setShared(prov.RC, { A: true }); const a = await prov.launchArgv(card, [], "A", "grok", "A", {}); herdr.setShared(prov.RC, {}); return String(a[a.length - 1]); })();
+  assert(!rcProbe.includes('"$b"') && !rcProbe.includes("command -v grok") && rcProbe.includes("grok"), "rc mode keeps the bare word, no resolve chain — the inner login shell resolves it (aliases and functions)");
   assert(script.indexOf("-u 'XAI_API_KEY'") < script.indexOf('XAI_API_KEY="$s"'), "unsets precede the key assignment (env(1) processes its arguments in order)");
   for (const u of prov.GROK_UNSET) {
     assert(script.includes("-u '" + u + "'"), "env -u clears " + u + " (the exported guard list, walked in full)");
@@ -2595,6 +2598,12 @@ async function withDeadShm(tmpdir, run) {
   // AC-7: honest empty state
   assert.deepEqual(await prov.readProviders("A", "grok"), [], "no grok rows read as an honest empty list");
   ok("grok leg vendor: registry, classify, scratch-home launch shape, unset guard, MCP none, cardNote, honest empty state");
+
+  // 3b: the availability signal follows the launch target, not the panel host
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  assert(panel.includes("knownAgents({ on: machine })"), "the panel asks availability on the launch target machine");
+  assert(panel.includes('[machine ?? ""]: this.agents'), "the per-machine cache is keyed by the target machine");
+  assert(!panel.includes('setShared(KNOWN, { ...shared(KNOWN), "": this.agents })'), "the local-only KNOWN write is gone");
 
   // AC-5: pool launch (the magpie fixture from the claude pool pins, app="grok")
   fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({

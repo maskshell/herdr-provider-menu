@@ -1051,10 +1051,21 @@ async function grokLaunch(machine, key, endpoint, model, extra, rc) {
   // session token) is the exact trap this channel exists to dissolve
   const home = 'h="$(mktemp -d ' + GROK_HOME_TMP
     + ')" || { echo \'grok scratch home failed (TMPDIR?) — relaunch from the menu\'; exit 1; };';
-  const words = ["grok", ...(model ? ["-m", model] : []), ...extra].map(shellQuote).join(" ");
-  const body = home + " exec env " + unset + ' GROK_HOME="$h" XAI_API_KEY="$s"'
+  // plain mode resolves the binary itself: the app's PATH is the GUI
+  // session's short one, and the curl installers put grok/claude/codex in
+  // ~/.local/bin — a login-file PATH this shell never reads (MAGPIE_BIN's
+  // precedent, generalized). rc mode keeps the bare word: the inner login
+  // shell is the trust boundary and the person's aliases and functions
+  // resolve grok there.
+  const resolve = 'b=$(command -v grok 2>/dev/null) || true; [ -n "$b" ] || b=$HOME/.local/bin/grok; '
+    + '[ -x "$b" ] || b=$(command -v cursor-agent 2>/dev/null) || true; '
+    + '[ -n "$b" ] || { echo \'grok is not installed — looked in PATH, ~/.local/bin, and the cursor-agent compat name\'; exit 1; };';
+  const tail = [...(model ? ["-m", model] : []), ...extra].map(shellQuote).join(" ");
+  const body = home + (rc ? "" : " " + resolve) + " exec env " + unset + ' GROK_HOME="$h" XAI_API_KEY="$s"'
     + (endpoint ? " GROK_XAI_API_BASE_URL=" + shellQuote(endpoint) : "")
-    + (rc ? " bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote(words) : " " + words);
+    + (rc ? " bash " + (rc.login ? "-lic" : "-ic") + " "
+      + shellQuote(["grok", ...(model ? ["-m", model] : []), ...extra].map(shellQuote).join(" "))
+      : ' "$b"' + (tail ? " " + tail : ""));
   return handoffScript(planted.file, body);
 }
 
