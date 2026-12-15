@@ -38,6 +38,8 @@ Record results in the plan/ODP list; experiment-open items are the first work pa
 ## Hard rules for any extension round
 
 - The guides' launch invariants and bus obligations are Blockers — read them, don't summarize them here.
+- Guides anchor logic, not lines: cite the exported symbol, the behavior in words, or the rig group that pins it — a bare `file:line` rots every refactor round (spec-2 convention in guide-bus.md).
+- Upstream credential/trust semantics enter validation or user-facing copy only source-verified (file:line quotes into a research doc) — the upstream's own UI omits and simplifies: magpie's loopback UI hides key generation and calls keys arbitrary, while its source says the management API is never keyless (worked example: docs/magpie-loopback-keys.research.md).
 - TDD: rig pins (scripts/rig/test.mjs) go RED before implementation; twin providers.js byte-identity is the rig's first pin — sync it after every providers.js change.
 - node --check is not enough (dangling identifiers pass it): renames are token-level, and the rig carries bare-token negative pins.
 - Docs ride the same commit: RECIPE.md (both packages), README when user-visible, a DESIGN.md ADR entry. External facts go in the research JSON with sources; undocumented behavior stays experiment-open until measured.

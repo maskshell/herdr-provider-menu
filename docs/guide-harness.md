@@ -89,7 +89,7 @@ Evidence lives in [guide-harness.research.json](guide-harness.research.json) (tw
 
 - Silent fallback to the machine's global identity when the per-launch surface fails: refuse with the reason (DESIGN.md §4.2's stance — "no escape hatch" ages into a leg only through this guide's gate, never into a hopeful launch).
 - A secret's VALUE in any note, audit, notice, or rig log: audits report key NAMES, never values (ADR 14's env discipline).
-- The admin key in a launch argv (rig exit-99 pin) or a credential in argv where an env channel exists (ADR 20).
+- The admin key in a launch argv (the rig asserts the admin key never appears in any launch argv) or a credential in argv where an env channel exists (ADR 20).
 - An undocumented behavior shipped as documented: experiment items stay marked until measured on a real machine.
 - A leg-local copy of shared sentences (refusals, read-failure kinds, carry previews): the single sources are managerRefusalNote / readFailureKind / cardNote / carryPreview.
 - A deleted or weakened rig assertion to make a pin pass (the repo L1 "no delete the error" line — a violation returns the work for rewrite).
