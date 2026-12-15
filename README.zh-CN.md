@@ -116,7 +116,7 @@ herdr-app do layout.switch '{"name":"main"}'
 ## 制约
 
 - Windows 暂不支持作为 GUI 机或启动目标。启动命令使用 `env`、`bash` 与 `/dev/shm`。从 Windows space 启动会显示解释弹窗。Windows 机器可以作为数据库源，读取它的 cc-switch.db 只需要 sqlite3。
-- 某些供应商只能经 cc-switch 本身运行：官方 OAuth 账号，以及需要本地路由的格式。它们灰显并注明原因。本 mod 不启动它们。
+- 需要本地路由的格式仍只能经 cc-switch 本身运行：它们灰显并注明原因，本 mod 不启动它们。cc-switch 的官方账号卡可以启动——机器上有该账号时，绑定的卡以它自己的账号目录启动；机器上没有时，以一句如实的提示拒绝。
 - 本 mod 不自加 `--dangerously-skip-permissions` 等权限旗标；用户旗标只经记录的 `args` 行进入启动。mod 自建的 argv 词有：迁移恢复 argv、网关 codex 目录覆写、codex 卡 config.toml 覆写。
 - 凭据经交接文件送达 CLI，绝不走命令行。文件为 0600。有 `/dev/shm` 的机器在 `/dev/shm` 下；没有的（macOS）用按用户的临时目录，终端一读即删。被记录的启动命令只含文件路径。向无 RAM 通道机器的跨机首次启动会按机器对弹窗确认。细节见 DESIGN.md §6。
 - 仅存在于 live 设置文件（`~/.claude/settings.json`）里的环境变量键会被逐次启动挡掉。`CLAUDE_CODE_*` 等调优键应配在各供应商上（cc-switch 里），而不是只写在 live 文件里。

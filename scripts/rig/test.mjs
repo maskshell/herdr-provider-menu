@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert";
 import { exec, HOMES } from "herdr";
+import { spawnSync } from "node:child_process";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 process.env.PATH = ROOT + "/bin:" + process.env.PATH; // the codex stub
@@ -100,7 +101,7 @@ ok("twin: providers.js byte-identical across both packages");
     assert.equal(j, B.length, `fork pin: unexpected fork line ${j}: ${JSON.stringify(B[j])}`);
     assert.equal(used.size, DELTA.length, "fork pin: not every declared delta line was found");
     assert.equal(subs.size, SUBS.length, "fork pin: not every declared substitution was found");
-    ok("fork pin: provider-menu-tabs = factory sheet-tabs + overlay target + the Providers button delta (13 added, 3 substituted lines)");
+    ok("fork pin: provider-menu-tabs = factory sheet-tabs + overlay target + the Providers button delta (12 added, 4 substituted lines)");
   } else {
     console.log("# skip: sibling herdr-app checkout not found — provider-menu-tabs diff pin not runnable here");
   }
@@ -1105,11 +1106,61 @@ ok("targetPlatform on this machine");
   ok("launchSettings: pure of the policy (D2 seam pinned directly)");
 }
 
+// --- official-cards launch fixtures (shared by the pre-round account-dir pin
+// below and the AC pin section at the end). The account-dir resolution happens
+// at LAUNCH time on the launch machine, so the fixture files must exist before
+// the first account-dir launch — hoisted here from the AC section, which keeps
+// every assertion unchanged. The fixtures ARE the four-shape matrix of
+// contract 7 (docs/official-cards-fix.blueprint.md): ① K1 (dir has login),
+// ② K5 (dir w/o login, default slot IS the key), ③ K6 (dir w/o login, foreign
+// default slot), ④ K2/K3/K4 (account not on the machine, three refusals).
+// cc-switch's binding key shape (identity.rs:36-38):
+// "<accountUuid>:<organizationUuid>". local_ids are 32 lowercase hex
+// (layout.rs:83-93 new_local_id; valid_local_id).
+const K1 = "11111111-2222-3333-4444-555555555555:66666666-7777-8888-9999-000000000000"; // AC1 shape ①
+const K2 = "22222222-3333-4444-5555-666666666666:77777777-8888-9999-0000-111111111111"; // AC2 key absent from the table
+const K3 = "33333333-4444-5555-6666-777777777777:88888888-9999-0000-1111-222222222222"; // AC2 local_id not 32-hex
+const K4 = "44444444-5555-6666-7777-888888888888:99999999-0000-1111-2222-333333333333"; // AC2 resolved dir missing
+const K5 = "55555555-6666-7777-8888-999999999999:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"; // AC3 shape ②
+const K6 = "77777777-8888-9999-0000-111111111111:22222222-3333-4444-5555-666666666666"; // AC4 shape ③
+const LID1 = "0123456789abcdef0123456789abcdef";
+const LID4 = "fedcba9876543210fedcba9876543210";
+const LID5 = "1234567890abcdef1234567890abcdef";
+const LID6 = "abcdef0123456789abcdef0123456789";
+const LIDOLD = "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4"; // the pre-round fixture row's bare key, mapped so that row resolves too
+
+// All probing happens on the LAUNCH machine (contract 7): the accounts
+// table, the account dir trees and the default-slot identity live in homeA.
+fs.mkdirSync(A + "/.cc-switch", { recursive: true });
+fs.writeFileSync(A + "/.cc-switch/claude_accounts.json", JSON.stringify({
+  [K1]: { local_id: LID1, email: "real@example.com" },
+  [K3]: { local_id: "../evil" },
+  [K4]: { local_id: LID4 },
+  [K5]: { local_id: LID5, email: "slot@example.com" },
+  [K6]: { local_id: LID6 },
+  ["a1b2c3d4"]: { local_id: LIDOLD },
+})); // K2 is deliberately in NO table
+// shape ①: the resolved account dir carries a detectable login (Linux FileStore)
+fs.mkdirSync(A + "/.cc-switch/claude-accounts/" + LID1 + "/config", { recursive: true });
+fs.writeFileSync(A + "/.cc-switch/claude-accounts/" + LID1 + "/config/.credentials.json", "{}");
+fs.mkdirSync(A + "/.cc-switch/claude-accounts/" + LIDOLD + "/config", { recursive: true });
+fs.writeFileSync(A + "/.cc-switch/claude-accounts/" + LIDOLD + "/config/.credentials.json", "{}");
+// shapes ②/③: the dir exists but carries NO detectable login signal
+fs.mkdirSync(A + "/.cc-switch/claude-accounts/" + LID5 + "/config", { recursive: true });
+fs.mkdirSync(A + "/.cc-switch/claude-accounts/" + LID6 + "/config", { recursive: true });
+// the default slot's identity (shape ② reads ~/.claude.json at the HOME
+// ROOT — upstream Slot::global_config, store.rs:51-61; a non-empty legacy
+// ~/.claude/.config.json wins over it, pinned by the precedence group below),
+// oauthAccount.accountUuid + ":" + organizationUuid: K5's account
+fs.writeFileSync(A + "/.claude.json", JSON.stringify({ oauthAccount: {
+  accountUuid: "55555555-6666-7777-8888-999999999999",
+  organizationUuid: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" } }));
+// K4 resolves but its dir is NOT on disk (shape ④); K2 is in no table at all.
+
 // --- T4 providers side: carryPreview (dialog projection) + launchAudit (borrow line) ---
 {
   const prov = await import("./providers.js");
   const herdr = await import("herdr");
-  const { spawnSync } = await import("node:child_process");
 
   // seed a minimal cc-switch db on A (the mod's readonly queries are the contract:
   // providers(name, category, settings_config, meta, is_current, sort_index, app_type),
@@ -1123,6 +1174,13 @@ CREATE TABLE mcp_servers (name TEXT, server_config TEXT, enabled_claude INTEGER,
 INSERT INTO providers VALUES ('Rig A', 'custom', '${JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: "sk-a", CLAUDE_CONFIG: "~/extra-a" }, hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "bash ~/hooks/x.sh" }] }] } }).replace(/'/g, "''")}', '{}', 1, 0, 'claude');
 INSERT INTO providers VALUES ('Rig B', 'custom', '${JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: "sk-b" } }).replace(/'/g, "''")}', '{}', 0, 1, 'claude');
 INSERT INTO providers VALUES ('Rig C', 'custom', '${JSON.stringify({ auth: { OPENAI_API_KEY: "sk-c" }, config: "model_provider = \"rig\"\n[model_providers.rig]\nbase_url = \"https://rig.example/v1\"\nwire_api = \"responses\"\n" }).replace(/'/g, "''")}', '{}', 1, 0, 'codex');
+INSERT INTO providers VALUES ('Grok Official', 'official', '{}', '{}', 0, 0, 'grokbuild');
+INSERT INTO providers VALUES ('Rig Grok Keyed', 'custom', '{"api_key": "sk-g"}', '{}', 0, 1, 'grok');
+INSERT INTO providers VALUES ('Claude Official', 'official', '{}', '{}', 0, 2, 'claude');
+INSERT INTO providers VALUES ('Codex Official Bound', 'official', '{}', '${JSON.stringify({ authBinding: { source: "managed_account", authProvider: "codex_oauth", accountId: "oa1" } })}', 0, 3, 'codex');
+INSERT INTO providers VALUES ('Codex Official Current', 'official', '{}', '${JSON.stringify({ authBinding: { source: "managed_account", authProvider: "codex_oauth", accountId: "oa1" } })}', 1, 4, 'codex');
+INSERT INTO providers VALUES ('Grok Official Bound', 'official', '{}', '${JSON.stringify({ authBinding: { source: "managed_account", authProvider: "xai_oauth", accountId: "xg1" } })}', 1, 5, 'grokbuild');
+INSERT INTO providers VALUES ('Claude Official Bound', 'official', '{}', '${JSON.stringify({ authBinding: { source: "managed_account", authProvider: "claude_official", accountId: "a1b2c3d4" } })}', 0, 6, 'claude');
 INSERT INTO mcp_servers VALUES ('fs', '${JSON.stringify({ command: "node", args: ["~/servers/fs.js"] }).replace(/'/g, "''")}', 1, 0);
 INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", args: ["~/servers/chat.py"] }).replace(/'/g, "''")}', 0, 1);`;
   const seed = spawnSync("sqlite3", [DB, sql]);
@@ -1138,10 +1196,70 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   fs.rmSync(L + "/.cc-switch/cc-switch.db", { force: true });
   const seedLocal = spawnSync("sqlite3", [L + "/.cc-switch/cc-switch.db", sql]);
   assert.equal(seedLocal.status, 0, "seed local db: " + seedLocal.stderr);
+  // cc-switch's device-level config-dir overrides (settings.json, snake_case,
+  // no serde rename — settings.rs:700/704): the official legs pin the family
+  // env to the SAME live home cc-switch pins every terminal launch to
+  fs.writeFileSync(A + "/.cc-switch/settings.json", JSON.stringify({ grok_config_dir: "/rig/grok-live", codex_config_dir: "/rig/codex-live" }));
+
+  // cc-switch's own spelling (mac db, 2026-12-14): the grok family lands as
+  // app_type 'grokbuild', and built-in Official cards ride category='official'
+  // — the grok query must cover the spelling. The isolation round
+  // (docs/codex-grok-config-isolation.research.md) forks the legs: an official
+  // row carries no identity material, so the fork rides meta.authBinding +
+  // the current flag — unbound cards plain-start, a bound claude card pins
+  // CLAUDE_CONFIG_DIR at the account's own persistent dir (the CLI refreshes
+  // in place there), codex/grok bound cards ride cc-switch's live home when
+  // current and refuse when not (a second materialization would rotate-desync
+  // cc-switch's store↔live reconciliation — F7/F9/F10)
+  {
+    const g = await prov.readProviders("A", "grok");
+    const go = g.find(c => c.name === "Grok Official");
+    assert(go, "the grokbuild row reads under the grok harness");
+    assert(go.launchable === true && go.official === "live-home", "an unbound official card plain-starts on the live-home leg");
+    const gb = g.find(c => c.name === "Grok Official Bound");
+    assert(gb && gb.launchable === true && gb.official === "live-home" && gb.accountId === "xg1", "a bound current grok card rides the live-home leg and carries its account");
+    const cl = await prov.readProviders("A", "claude");
+    const co = cl.find(c => c.name === "Claude Official");
+    assert(co && co.launchable === true && co.official === "plain", "an unbound claude official card plain-starts");
+    const cb = cl.find(c => c.name === "Claude Official Bound");
+    assert(cb && cb.launchable === true && cb.official === "account-dir" && cb.accountId === "a1b2c3d4", "a bound claude card rides the account-dir leg");
+    const cx = await prov.readProviders("A", "codex");
+    const cn = cx.find(c => c.name === "Codex Official Bound");
+    assert(cn && cn.launchable === false && cn.reason === "not-current" && cn.official === "not-current", "a bound not-current codex card refuses (the gate narrows to bound-and-not-current)");
+    assert(prov.cardNote(cn, "codex").includes("rotation"), "the not-current note names the rotation reason");
+    const cc2 = cx.find(c => c.name === "Codex Official Current");
+    assert(cc2 && cc2.launchable === true && cc2.official === "live-home", "a bound current codex card launches");
+    const srcPv = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+    const srcTw = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/providers.js"), "utf8");
+    assert(srcPv.includes('appTypes: ["grok", "grokbuild"]') && srcTw.includes('appTypes: ["grok", "grokbuild"]'), "the grok query covers cc-switch's grokbuild app_type");
+    assert(srcPv.includes("authBinding") && srcTw.includes("authBinding"), "the official gate reads cc-switch's meta.authBinding binding");
+    // the not-current defense at the launch seam: a direct launchArgv with a
+    // refused card dies on the rotation sentence, not on junk key machinery
+    const cnInfo = {};
+    await assert.rejects(() => prov.launchArgv(cn, [], "A", "codex", "A", cnInfo), /rotation/, "the codex launch seam refuses a not-current card on the rotation sentence");
+    // the claude account-dir argv: the account's own config dir pins via env,
+    // no settings document, no handoff secret
+    const cbInfo = {};
+    const cbArgv = await prov.launchArgv(cb, [], "A", "claude", "A", cbInfo);
+    assert(cbArgv[2].includes("CLAUDE_CONFIG_DIR=") && cbArgv[2].includes("claude-accounts/a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4/config"), "the account-dir leg pins the account's own config dir");
+    assert(!cbArgv[2].includes("--settings") && !cbArgv[2].includes("$s"), "the official claude leg carries no settings document and no handoff");
+    const coInfo = {};
+    const coArgv = await prov.launchArgv(co, [], "A", "claude", "A", coInfo);
+    assert(coArgv[2].includes("-u ") && !coArgv[2].includes("CLAUDE_CONFIG_DIR=") && !coArgv[2].includes("--settings"), "the plain claude official leg is bare claude with the unset hygiene only");
+    const goInfo = {};
+    const goArgv = await prov.launchArgv(go, [], "A", "grok", "A", goInfo);
+    assert(goArgv[2].includes("GROK_HOME=") && goArgv[2].includes("/rig/grok-live"), "the grok official leg pins GROK_HOME to cc-switch's live home (the settings.json override)");
+    assert(!goArgv[2].includes("XAI_API_KEY=") && !goArgv[2].includes("mktemp"), "the grok official leg plants no key and builds no scratch home");
+    const ccInfo = {};
+    const ccArgv = await prov.launchArgv(cc2, [], "A", "codex", "A", ccInfo);
+    assert(ccArgv[2].includes("CODEX_HOME=") && ccArgv[2].includes("/rig/codex-live"), "the codex official leg pins CODEX_HOME to cc-switch's live home (the settings.json override)");
+    assert(!ccArgv[2].includes(" -c ") && !ccArgv[2].includes("$s"), "the codex official leg carries no overrides and no handoff secret");
+    ok("official-card legs: unbound plain-start, claude account-dir, live-home pin, bound-not-current refusal");
+  }
 
   assert.equal(await prov.carryPreview("A", "A", "claude"), null, "same machine: nothing to project");
   const pv = await prov.carryPreview("A", "B", "claude");
-  assert.equal(pv.cards, 2, "both launchable cards counted");
+  assert.equal(pv.cards, 4, "the launchable cards counted (two key cards + both claude official cards)");
   assert.equal(pv.withHooks, 1, "one card carries hooks");
   assert.equal(pv.mcpCount, 1, "the enabled carried server counted");
   assert.equal(pv.mcpFindings, 1, "the carried set's own findings counted (the conditional clause's J)");
@@ -1170,7 +1288,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
 
   // codex leg across (round-1 review: only the same-machine null had been observed)
   const pvCodex = await prov.carryPreview("A", "B", "codex");
-  assert.equal(pvCodex.cards, 1, "the codex card counted");
+  assert.equal(pvCodex.cards, 2, "the codex cards counted (the keyed card + the bound current official; the not-current one refuses)");
   assert.equal(pvCodex.withHooks, 0, "codex cards carry no hook slots");
   assert.equal(pvCodex.mcpCount, 1, "the codex-enabled carried server counted");
   assert(pvCodex.findings.every(f => f.where.startsWith("carried mcp · ")), "codex findings come from the carried set alone");
@@ -1734,8 +1852,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   // order while a failed join still started the agent at runtime (the
   // reviewer's pre-round probe measured exit 0 + a started agent).
   {
-    const { spawnSync } = await import("node:child_process");
-    const BIN = ROOT + "/rvbin", LOG = ROOT + "/rv-magpie.log", MARK = ROOT + "/rv-claude.log";
+      const BIN = ROOT + "/rvbin", LOG = ROOT + "/rv-magpie.log", MARK = ROOT + "/rv-claude.log";
     fs.rmSync(BIN, { recursive: true, force: true }); fs.rmSync(LOG, { force: true }); fs.rmSync(MARK, { force: true });
     fs.mkdirSync(BIN, { recursive: true });
     fs.writeFileSync(BIN + "/curl", "#!/bin/sh\necho 'echo installer-ran'\n", { mode: 0o755 });
@@ -2093,7 +2210,6 @@ async function withDeadShm(tmpdir, run) {
 
 // --- installer (sheet-compat T2): p1-install.sh against both factory shapes ---
 {
-  const { spawnSync } = await import("node:child_process");
   const REPO = ROOT + "/../..";
   const FACTORY = {
     sheet: {
@@ -2712,8 +2828,16 @@ async function withDeadShm(tmpdir, run) {
   assert(prov.cardNote({ name: "Nokey", reason: "no-key" }, "grok").includes("no API key"), "the no-key sentence renders for grok");
   assert(prov.cardNote({ name: "Odd", reason: "mystery" }, "grok").includes("not an env-form API card"), "unknown reasons keep the shared fallback sentence");
 
-  // AC-7: honest empty state
-  assert.deepEqual(await prov.readProviders("A", "grok"), [], "no grok rows read as an honest empty list");
+  // AC-7: honest empty state (a machine whose db holds no grok-family row;
+  // A now carries cc-switch's built-in official card under grokbuild)
+  fs.mkdirSync(B + "/.cc-switch", { recursive: true });
+  fs.rmSync(B + "/.cc-switch/cc-switch.db", { force: true });
+  const seedB = spawnSync("sqlite3", [B + "/.cc-switch/cc-switch.db", "CREATE TABLE providers (name TEXT, category TEXT, settings_config TEXT, meta TEXT, is_current INTEGER, sort_index INTEGER, app_type TEXT);\nCREATE TABLE settings (key TEXT, value TEXT);"]);
+  assert.equal(seedB.status, 0, "seed B db: " + seedB.stderr);
+  assert.deepEqual(await prov.readProviders("B", "grok"), [], "no grok-family rows read as an honest empty list");
+  const gA = await prov.readProviders("A", "grok");
+  assert.equal(gA.length, 3, "the spellings coexist: the official cards (grokbuild, unbound + bound) and the keyed row (grok)");
+  assert(gA.some(c => c.name === "Rig Grok Keyed" && c.launchable === true), "a plain app_type='grok' keyed row reads launchable beside the official card (outer N1)");
   ok("grok leg vendor: registry, classify, scratch-home launch shape, unset guard, MCP none, cardNote, honest empty state");
 
   // 3b: the availability signal follows the launch target, not the panel host
@@ -2834,4 +2958,257 @@ async function withDeadShm(tmpdir, run) {
   fs.rmSync(ROOT + "/mgmt-fixture.json", { force: true });
   delete process.env.MAGPIE_RIG_MODE;
   ok("grok leg pool: same duality, launch-key-only handoff, catalog pin, no claude valves, src audit");
+}
+
+// --- official-cards fix round (RED pins — docs/official-cards-fix.blueprint.md,
+// frozen contracts AC1-AC9). Each failing assertion names the behavior it
+// demands. The fixture files (the K/LID keys, the account trees and the
+// default-slot identity on homeA) are seeded ABOVE the pre-round pins — the
+// launch-time account-dir resolution reads them there first; they are the
+// four-shape matrix of contract 7. The DB rows seed here (that table only
+// exists from the T4 block onward).
+{
+  const prov = await import("./providers.js");
+
+  const binding = id => JSON.stringify({ authBinding: { source: "managed_account", authProvider: "claude_official", accountId: id } }).replace(/'/g, "''");
+  const seedRows = spawnSync("sqlite3", [A + "/.cc-switch/cc-switch.db", [
+    "INSERT INTO providers VALUES ('Rig Claude Official Real', 'official', '{}', '" + binding(K1) + "', 0, 10, 'claude');",
+    "INSERT INTO providers VALUES ('Rig Claude Off Machine Absent', 'official', '{}', '" + binding(K2) + "', 0, 11, 'claude');",
+    "INSERT INTO providers VALUES ('Rig Claude Off Machine Badid', 'official', '{}', '" + binding(K3) + "', 0, 12, 'claude');",
+    "INSERT INTO providers VALUES ('Rig Claude Off Machine Nodir', 'official', '{}', '" + binding(K4) + "', 0, 13, 'claude');",
+    "INSERT INTO providers VALUES ('Rig Claude Official Slot Self', 'official', '{}', '" + binding(K5) + "', 0, 14, 'claude');",
+    "INSERT INTO providers VALUES ('Rig Claude Official Pin Empty', 'official', '{}', '" + binding(K6) + "', 0, 15, 'claude');",
+  ].join("\n")]);
+  assert.equal(seedRows.status, 0, "official-cards fixtures: seed rows: " + seedRows.stderr);
+  const clCards = await prov.readProviders("A", "claude");
+
+  // [AC1]
+  {
+    const real = clCards.find(c => c.name === "Rig Claude Official Real");
+    assert(real && real.launchable === true && real.official === "account-dir" && real.accountId === K1,
+      "AC1: a real-shape binding (<uuid>:<org>) must read as the account-dir leg carrying the binding key — the relaxed key shape, never the silent unbound fallthrough");
+    const info1 = {};
+    const argv1 = await prov.launchArgv(real, [], "A", "claude", "A", info1);
+    const script1 = String(argv1[2]);
+    assert(script1.includes("CLAUDE_CONFIG_DIR=") && script1.includes(A + "/.cc-switch/claude-accounts/" + LID1 + "/config"),
+      "AC1: the official claude argv pins the machine-RESOLVED account config dir (key → local_id via claude_accounts.json), got: " + script1.slice(0, 200));
+    assert(!script1.includes(K1) && !script1.includes("11111111-2222-3333-4444-555555555555"),
+      "AC1: the raw binding key never appears anywhere in the launch argv — the path segment is the local_id (F2's id-space separation)");
+  }
+  ok("official-cards AC1: real-shape binding pins the machine-resolved account dir, never the raw key");
+
+  // [AC2]
+  {
+    let refusal = null;
+    for (const [name, why] of [
+      ["Rig Claude Off Machine Absent", "the key is absent from claude_accounts.json"],
+      ["Rig Claude Off Machine Badid", "the table's local_id is not 32-hex (\"../evil\")"],
+      ["Rig Claude Off Machine Nodir", "the resolved account dir is missing on the launch machine"],
+    ]) {
+      const card = clCards.find(c => c.name === name);
+      assert(card && card.official === "account-dir",
+        "AC2 fixture (" + why + "): the real-shape binding must read as the account-dir leg, never silently unbound");
+      let threw = null;
+      try { await prov.launchArgv(card, [], "A", "claude", "A", {}); }
+      catch (e) { threw = e; }
+      assert(threw, "AC2 (" + why + "): the launch must refuse — the bound account is not on this machine; it must not plain-start");
+      if (!refusal) refusal = threw.message;
+    }
+    const note = prov.cardNote({ name: "Rig Off Machine", reason: "not-on-device" }, "claude");
+    assert(!note.includes("is not an env-form API card"),
+      "AC2: cardNote knows the claude not-on-device word — it must not fall through to the shared fallback sentence");
+    // The single-source property, pinned without guessing wording: take the
+    // sentence cardNote renders (its format name + " " + word is the pinned
+    // shape) and require the launch refusal to carry that same sentence.
+    const sentence = note.slice(note.indexOf("Rig Off Machine") + "Rig Off Machine".length).trim();
+    assert(sentence.length > 10, "AC2: cardNote renders name + sentence for not-on-device, got: " + JSON.stringify(note));
+    assert(refusal.includes(sentence),
+      "AC2: single source — the launch refusal must carry cardNote's not-on-device sentence verbatim (upstream \"not on this computer\" semantics; refusal was: " + JSON.stringify(refusal) + ")");
+  }
+  ok("official-cards AC2: not-on-device refusal — three off-machine variants throw and cardNote renders the same sentence");
+
+  // [AC3]
+  {
+    const self = clCards.find(c => c.name === "Rig Claude Official Slot Self");
+    assert(self && self.official === "account-dir" && self.accountId === K5,
+      "AC3: the colon-key binding must read as the account-dir leg (the read shape is unchanged; the leg resolves per launch machine)");
+    const argv3 = await prov.launchArgv(self, [], "A", "claude", "A", {});
+    assert(!String(argv3[2]).includes("CLAUDE_CONFIG_DIR"),
+      "AC3: shape ② — the account dir has no detectable login but the default slot identity IS the bound key: the plain leg runs, no CLAUDE_CONFIG_DIR pin");
+  }
+  ok("official-cards AC3: shape ② — default-slot identity == key launches plain (no CLAUDE_CONFIG_DIR)");
+
+  // [AC4]
+  {
+    const empty = clCards.find(c => c.name === "Rig Claude Official Pin Empty");
+    assert(empty && empty.official === "account-dir" && empty.accountId === K6,
+      "AC4: the binding must read as the account-dir leg, never silently unbound");
+    const argv4 = await prov.launchArgv(empty, [], "A", "claude", "A", {});
+    const script4 = String(argv4[2]);
+    assert(script4.includes("CLAUDE_CONFIG_DIR=") && script4.includes(A + "/.cc-switch/claude-accounts/" + LID6 + "/config"),
+      "AC4: shape ③ — the account dir exists without a detectable login and the default slot is another account: still pin the dir (the CLI runs its login flow there)");
+  }
+  ok("official-cards AC4: shape ③ — dir without login and a foreign default slot still pins the dir");
+
+  // [shape-② precedence — the outer review's Finding 1 ride-along]
+  {
+    // Upstream Slot::global_config (store.rs:51-61): a non-empty legacy
+    // ~/.claude/.config.json WINS over ~/.claude.json. Prove both halves:
+    // a legacy file naming K6 flips K5 out of shape ② (it pins instead) and
+    // puts K6 into shape ② (plain). State restored afterwards.
+    fs.writeFileSync(A + "/.claude/.config.json", JSON.stringify({ oauthAccount: {
+      accountUuid: "77777777-8888-9999-0000-111111111111",
+      organizationUuid: "22222222-3333-4444-5555-666666666666" } }));
+    const selfCard = clCards.find(c => c.name === "Rig Claude Official Slot Self");
+    const emptyCard = clCards.find(c => c.name === "Rig Claude Official Pin Empty");
+    const argvP5 = await prov.launchArgv(selfCard, [], "A", "claude", "A", {});
+    assert(String(argvP5[2]).includes("CLAUDE_CONFIG_DIR="),
+      "shape-② precedence: a non-empty legacy .config.json naming another account wins over ~/.claude.json — K5 must pin (shape ③), not plain-start");
+    const argvP6 = await prov.launchArgv(emptyCard, [], "A", "claude", "A", {});
+    assert(!String(argvP6[2]).includes("CLAUDE_CONFIG_DIR"),
+      "shape-② precedence: K6, named by the winning legacy file, must take the plain leg (shape ②), not pin");
+    fs.rmSync(A + "/.claude/.config.json", { force: true });
+  }
+  ok("official-cards shape-② precedence: a non-empty legacy .config.json wins over ~/.claude.json (store.rs:51-61)");
+
+  // [AC5]
+  {
+    // cc-switch's CLAUDE_ACCOUNT_UNSET, login.rs:38-58 @3f1e6f309c6e — the
+    // env hygiene mirrors the upstream list IN FULL (audit F8: the mod's 14
+    // missed the securestorage pointer and the two CLI nesting markers).
+    const UPSTREAM_UNSET = [
+      "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_MODEL", "ANTHROPIC_CUSTOM_HEADERS",
+      "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES",
+      "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+      "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+      "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
+    ];
+    assert.deepEqual(prov.UNSET, UPSTREAM_UNSET,
+      "AC5: UNSET must mirror cc-switch's 17-name CLAUDE_ACCOUNT_UNSET in full (login.rs:38-58 @3f1e6f309c6e; the mod's 14 missed CLAUDE_SECURESTORAGE_CONFIG_DIR, CLAUDECODE, CLAUDE_CODE_ENTRYPOINT)");
+  }
+  ok("official-cards AC5: UNSET mirrors the upstream 17-name hygiene list");
+
+  // [AC6]
+  {
+    const codexOfficial = { name: "Rig Codex Official", official: "live-home", current: true };
+    fs.mkdirSync(B + "/.cc-switch", { recursive: true });
+    fs.writeFileSync(B + "/.cc-switch/settings.json", JSON.stringify({ codex_config_dir: "~/codex-home" }));
+    const argv6 = await prov.launchArgv({ ...codexOfficial }, [], "B", "codex", "B", {});
+    const un6 = String(argv6[2]).split("'\\''").join("'");
+    assert(un6.includes("CODEX_HOME=") && un6.includes("'" + B + "/codex-home'"),
+      "AC6: a ~/-spelled codex_config_dir override must expand against the machine home — CODEX_HOME pins the expanded dir, not the literal '~' (F4), got: " + un6.slice(0, 160));
+    fs.writeFileSync(B + "/.cc-switch/settings.json", JSON.stringify({ codex_config_dir: "~" }));
+    const argv6b = await prov.launchArgv({ ...codexOfficial }, [], "B", "codex", "B", {});
+    const un6b = String(argv6b[2]).split("'\\''").join("'");
+    assert(un6b.includes("CODEX_HOME='" + B + "'"),
+      "AC6: a bare \"~\" override expands to the machine home itself, got: " + un6b.slice(0, 160));
+    fs.writeFileSync(B + "/.cc-switch/settings.json", JSON.stringify({ codex_config_dir: "rig-relative-home" }));
+    const argv6c = await prov.launchArgv({ ...codexOfficial }, [], "B", "codex", "B", {});
+    const un6c = String(argv6c[2]).split("'\\''").join("'");
+    assert(un6c.includes("CODEX_HOME='rig-relative-home'"),
+      "AC6: a relative (non-tilde) override passes through verbatim — resolve_override_path leaves it alone, got: " + un6c.slice(0, 160));
+  }
+  ok("official-cards AC6: tilde override expansion (~ and ~/x join the machine home; the rest verbatim)");
+
+  // [AC7]
+  {
+    const OVERRIDE7 = B + "/codex-live-auth";
+    fs.rmSync(OVERRIDE7, { recursive: true, force: true });
+    fs.mkdirSync(OVERRIDE7, { recursive: true });
+    fs.writeFileSync(OVERRIDE7 + "/auth.json", JSON.stringify({ tokens: { access_token: "at", account_id: "rig" } }));
+    fs.rmSync(B + "/.codex/auth.json", { force: true });
+    fs.writeFileSync(B + "/.cc-switch/settings.json", JSON.stringify({ codex_config_dir: OVERRIDE7 }));
+    const keyed7 = { name: "Rig Cx Auth", current: false, key: "sk-t", toml: { model: "'m'" }, table: { name: "'p'", base_url: "'https://x'" } };
+    const argv7 = await prov.launchArgv(keyed7, [], "B", "codex", "B", {});
+    const un7 = String(argv7[2]).split("'\\''").join("'");
+    assert(un7.includes("requires_openai_auth=true"),
+      "AC7: the login flag must read the OVERRIDE home's auth.json (tokens shape there) — requires_openai_auth=true (F6: it read the default home), got: " + un7.slice(un7.indexOf("requires_openai_auth") - 40, un7.indexOf("requires_openai_auth") + 40));
+    fs.mkdirSync(B + "/.codex", { recursive: true });
+    fs.writeFileSync(B + "/.codex/auth.json", JSON.stringify({ tokens: { access_token: "at", account_id: "rig" } }));
+    fs.rmSync(OVERRIDE7 + "/auth.json", { force: true });
+    const argv7b = await prov.launchArgv(keyed7, [], "B", "codex", "B", {});
+    const un7b = String(argv7b[2]).split("'\\''").join("'");
+    assert(un7b.includes("requires_openai_auth=false"),
+      "AC7: with the login material only in the default home and an override pinned, the flag must read false — the launch reads the home it pins (F6), got: " + un7b.slice(un7b.indexOf("requires_openai_auth") - 40, un7b.indexOf("requires_openai_auth") + 40));
+  }
+  ok("official-cards AC7: codexLiveLogin reads the override home's auth.json");
+
+  // [AC8]
+  {
+    assert.equal(prov.crossSourceClass({ official: "live-home", current: true, launchable: true }, "codex"), "official",
+      "AC8: a bound current codex official card classifies official — official legs carry nothing (D7), they are not vendor");
+    assert.equal(prov.crossSourceClass({ official: "live-home", launchable: true }, "grok"), "official",
+      "AC8: an unbound grok official card classifies official");
+    assert.equal(prov.crossSourceClass({ official: "account-dir", launchable: true, accountId: K1 }, "claude"), "official",
+      "AC8: a bound claude official card classifies official (the account-dir leg carries nothing)");
+    assert.equal(prov.crossSourceClass({ official: "not-current", launchable: false, reason: "not-current" }, "codex"), "official",
+      "AC8: a bound not-current codex official card is official, NOT manager — the official check must precede the launchable===false short-circuit (the refusal belongs to the rotation sentence, audit §4.3)");
+  }
+  ok("official-cards AC8: crossSourceClass returns official for the official legs, before the manager short-circuit");
+
+  // [AC9]
+  {
+    assert.equal(typeof prov.officialSessionRoot, "function",
+      "AC9: officialSessionRoot(card, app, machine) must be exported — the migrate placement root rides it (contract 3)");
+    fs.writeFileSync(B + "/.cc-switch/settings.json", JSON.stringify({ codex_config_dir: "~/codex-live" }));
+    assert.equal(await prov.officialSessionRoot({ official: "live-home", current: true }, "codex", "B"), B + "/codex-live",
+      "AC9: codex official + tilde override → the expanded absolute live home (the session copy root follows the launch pin)");
+    fs.writeFileSync(B + "/.cc-switch/settings.json", JSON.stringify({}));
+    assert.equal(await prov.officialSessionRoot({ official: "live-home", current: true }, "codex", "B"), B + "/.codex",
+      "AC9: codex official with no override → the ccOverrideDir result, still an absolute default home");
+    assert.equal(await prov.officialSessionRoot({ name: "x", key: "sk-t", toml: {}, table: {} }, "codex", "B"), null,
+      "AC9: a keyed codex card has no official root — null (the default placement, unchanged)");
+    assert.equal(await prov.officialSessionRoot({ official: "plain" }, "claude", "A"), null,
+      "AC9: the claude plain official leg has no root — null (the default home)");
+    assert.equal(await prov.officialSessionRoot({ official: "account-dir", accountId: K1 }, "claude", "A"),
+      A + "/.cc-switch/claude-accounts/" + LID1 + "/config",
+      "AC9: claude account-dir → the machine-resolved account config dir (sessions land under <dir>/projects/<slug>)");
+    // The migrate consequence (AC9, blueprint): placeCodexSession/placeClaudeSession
+    // take their placement HOME from this helper for official-leg cards — the
+    // composition above pins the roots; the placement parameter itself is T3's
+    // seam (the existing end-to-end placement pins keep exercising the default).
+  }
+  ok("official-cards AC9: officialSessionRoot roots for every leg (codex expanded/default, keyed null, claude resolved/plain null)");
+}
+
+// --- official-cards AC11 (blueprint revision; audit F9): the KEYED codex leg
+// resolves ONE home per launch — cc-switch's codex_config_dir override drives
+// the live-text read, the auth.json login probe and the CODEX_HOME pin alike
+// (upstream pins the managed dir on every terminal launch,
+// codex_terminal.rs:90-100). With no override the resolved home IS the
+// default ~/.codex, so existing keyed launches stay byte-identical
+// (ccOverrideDir's fallback). The fixture rides the same settings.json style
+// the AC6/AC7/AC9 pins used above (each sub-block overwrites it; ours is the
+// last writer in the run).
+{
+  const prov = await import("./providers.js");
+  // The keyed card shape the AC7 pin uses (current:false keeps the live
+  // residue machinery armed on a same-machine launch; the pinned model keeps
+  // the pre-fix default-home catalog pointer on its staged path instead of
+  // refusing for an unrelated reason).
+  const keyedF9 = { name: "Rig Cx F9", current: false, key: "sk-f9", toml: { model: "'m'" }, table: { name: "'p'", base_url: "'https://x'" } };
+  fs.writeFileSync(B + "/.cc-switch/settings.json", JSON.stringify({ codex_config_dir: "~/codex-live" }));
+  // The live-file read honors the override: a residue key in the OVERRIDE
+  // home's config.toml must refuse the launch. The default home's own
+  // config.toml (seeded by the AC1 block above) does NOT carry this key, so
+  // pre-fix the launch sails through — the pin fails because no rejection
+  // happened, which is the F9 read half.
+  fs.mkdirSync(B + "/codex-live", { recursive: true });
+  fs.writeFileSync(B + "/codex-live/config.toml", "model_auto_compact_token_limit = 90000\n");
+  await assert.rejects(() => prov.launchArgv({ ...keyedF9 }, [], "B", "codex", "B", {}),
+    /keeps model_auto_compact_token_limit/,
+    "AC11: the keyed leg's live-text read must follow the override-resolved home — the residue key in <override>/config.toml refuses the launch (F9: it read the default home's file, which lacks the key, and sailed through)");
+  // The pin half: with a clean override home, the argv's CODEX_HOME is the
+  // EXPANDED override (<machineHome>/codex-live), never the literal '~' and
+  // never the default ~/.codex.
+  fs.rmSync(B + "/codex-live/config.toml");
+  const argvF9 = await prov.launchArgv({ ...keyedF9 }, [], "B", "codex", "B", {});
+  const unF9 = String(argvF9[2]).split("'\\''").join("'");
+  assert(unF9.includes("CODEX_HOME='" + B + "/codex-live'"),
+    "AC11: the keyed leg must pin CODEX_HOME to the EXPANDED codex_config_dir override (~/codex-live → <machineHome>/codex-live), not the default ~/.codex — upstream pins the managed dir on every terminal launch (codex_terminal.rs:90-100), got: "
+      + unF9.slice(Math.max(0, unF9.indexOf("CODEX_HOME") - 20), unF9.indexOf("CODEX_HOME") + 60));
+  assert(!unF9.includes("CODEX_HOME='" + B + "/.codex'"),
+    "AC11: the default-home CODEX_HOME pin must not ride along next to the override pin (one home per launch)");
+  ok("official-cards AC11: the keyed codex leg reads and pins the override-resolved home (live-text refusal + expanded CODEX_HOME)");
 }

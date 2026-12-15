@@ -169,9 +169,14 @@ export default class AgentMenu extends View {
         // U2 measured the popup survives the switch, so the ask lives here):
         // a cross launch with no RAM channel asks once per source→target
         // pair (the same BORROW_OK memory the panel writes), and a
-        // manager-anchored payload refuses outright (D7). The audit rides
+        // manager-anchored payload refuses outright (D7). Official legs
+        // carry nothing (providers.js's zero-carry audit), so the
+        // credential-travel ask is not theirs to answer — they launch
+        // straight, and a bound not-current card's rotation sentence fires
+        // in launchArgv below, never dialog-blocked. The audit rides
         // info — required now; the skip here was exactly the B9 gap.
-        if (src !== null && src !== dst && !((shared(BORROW_OK) ?? {})[src + ">" + dst])
+        if (src !== null && src !== dst && crossSourceClass(p, app) !== "official"
+          && !((shared(BORROW_OK) ?? {})[src + ">" + dst])
           && !(await handoffAvailable(dst === "" ? null : dst))) {
           let cross = false;
           try { cross = await panelSource(dst === "" ? null : dst) === "magpie"; } catch { cross = false; }

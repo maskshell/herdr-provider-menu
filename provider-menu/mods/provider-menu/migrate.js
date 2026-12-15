@@ -499,8 +499,14 @@ export async function runTransfer(srcMachine, srcRoot, manifest, dstMachine, dst
 /// Place a claude session on the target machine for the target workspace:
 /// the transcript (and its checkpoint side dir, file by file) into the
 /// target's slug dir. Session comes from findClaudeSession on the source.
-export async function placeClaudeSession(srcMachine, session, dstMachine, dstRoot) {
-  const dstDir = (await machineHome(dstMachine)) + "/.claude/projects/" + slugOf(dstRoot);
+/// sessionRoot (optional) is officialSessionRoot's result for the chosen
+/// card: an official account-dir launch reads the transcript under its own
+/// pinned config dir, so the copy lands there (<root>/projects/<slug>) —
+/// null (every keyed card, and the plain official leg) keeps the default
+/// home, byte-identical to the pre-official placement.
+export async function placeClaudeSession(srcMachine, session, dstMachine, dstRoot, sessionRoot) {
+  const home = sessionRoot ?? (await machineHome(dstMachine)) + "/.claude";
+  const dstDir = home + "/projects/" + slugOf(dstRoot);
   await exec("sh", ["-c", 'mkdir -p "$1"', "sh", dstDir], { on: dstMachine });
   const b64 = await readB64(srcMachine, session.dir + "/" + session.uuid + ".jsonl");
   if (b64 === null) throw new Error("read failed: the session transcript");
@@ -534,11 +540,15 @@ function codexSessionIdOf(rolloutText) {
 /// Returns the session id the copy carries — the caller builds the resume
 /// argv from it. Throws when the rollout has no usable session id: the
 /// session file itself is placed, but a resume without an id is exactly
-/// the broken argv this used to produce silently.
-export async function placeCodexSession(srcMachine, session, dstMachine, dstRoot) {
+/// the broken argv this used to produce silently. sessionRoot (optional)
+/// moves the copy under the chosen official card's live home (the CODEX_HOME
+/// its launch pins — <root>/sessions/<rel>); null keeps the default
+/// ~/.codex, byte-identical.
+export async function placeCodexSession(srcMachine, session, dstMachine, dstRoot, sessionRoot) {
   const text = await readTextFile(session.rel.replace(/^\./, ".codex/sessions"), { on: srcMachine });
   if (text == null) throw new Error("read failed: the session rollout");
-  const abs = (await machineHome(dstMachine)) + "/.codex/sessions/" + session.rel.replace(/^\.\//, "");
+  const home = sessionRoot ?? (await machineHome(dstMachine)) + "/.codex";
+  const abs = home + "/sessions/" + session.rel.replace(/^\.\//, "");
   await writeTextChunked(dstMachine, abs, recodeCodexMeta(text, dstRoot));
   const id = codexSessionIdOf(text);
   if (!id) throw new Error("the copied codex rollout carries no session id — the copy is complete but the resume step cannot be built");

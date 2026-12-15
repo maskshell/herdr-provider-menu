@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, run, shared, setShared, window, checking, props, openOverlay, closeOverlay, knownAgents, layout, agents, panes, hc, exec } from "herdr";
-import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
+import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote, officialSessionRoot, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
 
 /// A degraded synthesis still launches — this names WHY, so the panel note
 /// reads as information, not as a failure (Pi review: probe-miss and
@@ -440,11 +440,14 @@ export default class ProviderMenu extends View {
         cx.notify();
         return;
       }
-      if (src !== null && src !== dst && !((shared(BORROW_OK) ?? {})[src + ">" + dst])
+      if (src !== null && src !== dst && crossSourceClass(p, app) !== "official"
+        && !((shared(BORROW_OK) ?? {})[src + ">" + dst])
         && !(await handoffAvailable(dst === "" ? null : dst))) {
         // Cross-source carry (D7): onto a machine whose manager is the pool,
         // a manager-anchored payload refuses (it would hit the wrong
         // gateway); a vendor payload goes through with the advisory line.
+        // Official legs never reach the ask — they carry nothing; doLaunch
+        // names the target's own login instead.
         let cross = false;
         try { cross = await panelSource(dst === "" ? null : dst) === "magpie"; } catch { cross = false; }
         if (cross && crossSourceClass(p, app) === "manager") {
@@ -472,20 +475,27 @@ export default class ProviderMenu extends View {
         const dst = space?.machine ?? "";
         // Cross-source carry on the handoff path too (D7): no dialog shows
         // here, so the refusal and the advisory land in the panel's lines.
+        // Official legs carry nothing on ANY cross launch (audit §4's
+        // mis-carried advisory) — the notice names the target's own login
+        // instead, and the gateway probe is not theirs to pay for.
         let crossNote = "";
         if (src !== null && src !== dst) {
-          let cross = false;
-          try { cross = await panelSource(dst === "" ? null : dst) === "magpie"; } catch { cross = false; }
-          if (cross) {
-            const klass = crossSourceClass(p, app);
-            if (klass === "manager") {
-              this.launchNote = managerRefusalNote(src);
-              cx.notify();
-              return;
+          const klass = crossSourceClass(p, app);
+          if (klass === "official")
+            crossNote = "nothing carries — this session runs on " + (dst === "" ? "this machine's" : dst + "'s") + " own login";
+          else {
+            let cross = false;
+            try { cross = await panelSource(dst === "" ? null : dst) === "magpie"; } catch { cross = false; }
+            if (cross) {
+              if (klass === "manager") {
+                this.launchNote = managerRefusalNote(src);
+                cx.notify();
+                return;
+              }
+              if (klass === "vendor")
+                crossNote = "the carried vendor identity pins this session on " + (dst === "" ? "this machine" : dst)
+                  + " — the gateway's routing and usage do not apply";
             }
-            if (klass === "vendor")
-              crossNote = "the carried vendor identity pins this session on " + (dst === "" ? "this machine" : dst)
-                + " — the gateway's routing and usage do not apply";
           }
         }
         const info = {};
@@ -1140,6 +1150,13 @@ export default class ProviderMenu extends View {
       try {
         const src = m.src === "" ? null : m.src;
         const dst = m.target.machine === "" ? null : m.target.machine;
+        // C1: the session lands where the chosen card's launch reads — an
+        // official leg resolves its own root here (null for every keyed
+        // card, and no probe then). A bound account missing on the TARGET
+        // throws the card's own not-on-device sentence at THIS point,
+        // before any copy work: the catch below lands it in the staged
+        // card's error note with nothing copied.
+        const sessionRoot = await officialSessionRoot(m.provider, m.app, dst);
         // Any pack artifacts a strand-era run left behind: both ends,
         // deterministic paths, best effort — then this run's own packing
         // starts from clean ground.
@@ -1169,8 +1186,8 @@ export default class ProviderMenu extends View {
         await writeMarker(dst, m.target.dir, { v: 1, id, at: Date.now(), manifest: markerManifest(manifest) });
         this.xstat = "placing the session…"; cx.notify();
         let resumeId = m.session.uuid ?? m.session.id;
-        if (m.app === "codex") resumeId = await placeCodexSession(src, m.session, dst, m.target.dir);
-        else await placeClaudeSession(src, m.session, dst, m.target.dir);
+        if (m.app === "codex") resumeId = await placeCodexSession(src, m.session, dst, m.target.dir, sessionRoot);
+        else await placeClaudeSession(src, m.session, dst, m.target.dir, sessionRoot);
         const space = spaces().find(s => s.active);
         const prompt = (m.prompt ?? "").trim() || "continue";
         const info = {};

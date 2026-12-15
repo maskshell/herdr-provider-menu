@@ -265,6 +265,32 @@ async function readText(machine, rel, abs) {
   try { return await readTextFile(machine ? rel : abs, { on: machine }); } catch { return null; }
 }
 
+/// cc-switch's device-level config-dir override for one family, read from its
+/// settings.json (snake_case keys, no serde rename — settings.rs:700/704;
+/// the file lives at ~/.cc-switch/settings.json, settings.rs:526). An
+/// unreadable file or an unset key means the family's default home. The
+/// official legs pin the family's config-dir env to the SAME live home
+/// cc-switch pins every terminal launch to (codex_terminal.rs:17; grok's
+/// grok_launch env GROK_HOME) — the CLI must refresh its token where
+/// cc-switch's store↔live reconciliation looks. A read override expands the
+/// way upstream's resolve_override_path does (settings.rs:1228-1244): a bare
+/// "~" is the machine home, a "~/"-prefixed value joins it, anything else
+/// (relative or absolute) passes verbatim — the pin must not quote a literal
+/// "~/…" that no shell then expands (F4).
+async function ccOverrideDir(machine, key, fallbackName) {
+  const text = await readText(machine, ".cc-switch/settings.json", home() + "/.cc-switch/settings.json");
+  const v = text ? parse(text, null) : null;
+  if (v && typeof v === "object" && typeof v[key] === "string" && v[key].trim() !== "") {
+    const raw = v[key].trim();
+    if (raw === "~") return machineHome(machine);
+    if (raw.startsWith("~/"))
+      return (await machineHome(machine))
+        + raw.slice(1).split("/").filter(c => c !== "").map(c => "/" + c).join("");
+    return raw;
+  }
+  return (await machineHome(machine)) + "/" + fallbackName;
+}
+
 /// The person's per-machine extra argv, appended after caller-given ones.
 function extraArgs(machine, extra) {
   return [...extra, ...splitArgs(String((shared(EXTRA) ?? {})[machine ?? ""] ?? ""))];
@@ -275,13 +301,16 @@ function extraArgs(machine, extra) {
 
 /// Env names that would redirect claude to another identity; unset per launch
 /// because settings.json's env block can only set, never unset. Names are facts;
-/// the list mirrors cc-switch's CLAUDE_ACCOUNT_UNSET. DESIGN.md §4.1, test T2.
+/// the list mirrors cc-switch's CLAUDE_ACCOUNT_UNSET in full (login.rs:38-58
+/// @3f1e6f309c6e — the securestorage pointer and the two CLI nesting markers
+/// complete the mirror; audit F8). DESIGN.md §4.1, test T2.
 export const UNSET = [
   "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
   "ANTHROPIC_MODEL", "ANTHROPIC_CUSTOM_HEADERS",
   "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES",
   "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
   "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
 ];
 
 /// A card herdr can rebuild per-launch: an env block carrying its own token
@@ -379,14 +408,77 @@ export function launchSettings(provider, liveText) {
   return ours;
 }
 
+/// The bound-account leg of a claude official card, resolved ON THE LAUNCH
+/// MACHINE (upstream claude_official.rs terminal_account:321-348). The
+/// binding stores cc-switch's account key "<accountUuid>:<organizationUuid>"
+/// (identity.rs:36-38) — never a path segment: the key maps to the account's
+/// local_id through that machine's ~/.cc-switch/claude_accounts.json (the
+/// table is per-machine and never syncs, claude_account/mod.rs:11/57-64), and
+/// the dir is ~/.cc-switch/claude-accounts/<local_id>/config with local_id
+/// 32 lowercase hex (upstream valid_local_id). The two id spaces never mix
+/// (audit F2): the raw key names no path anywhere. Four shapes:
+/// ① the config dir is on disk AND carries a detectable login
+///   (.credentials.json — the Linux/Windows FileStore) → { dir }: pin it.
+///   On macOS the credentials live in the Keychain, out of probe reach, so
+///   ① is file-presence-only there and degrades to ③;
+/// ② no detectable login, but the account IS the default slot's identity
+///   (the oauthAccount cc-switch writes there on switch; the legacy spelling
+///   .config.json answers on old machines — store.rs:52-60) → { plain }:
+///   run on the default dir, no pin;
+/// ③ the dir is on disk without a login and the default slot is another
+///   account → { dir }: still pin it, the CLI runs its login flow there;
+/// ④ the account is not on the machine (no table row, invalid local_id,
+///   missing dir) → null: the caller refuses with the shared not-on-device
+///   sentence — never a silent plain-start on whatever login happens to be
+///   live.
+/// One resolver, two consumers: the launch leg pins or refuses, and
+/// officialSessionRoot places copied sessions under the dir the launch would
+/// pin (null there too for ② — the plain leg reads the default home).
+async function claudeAccountLeg(card, machine) {
+  const key = String(card.accountId ?? "");
+  const tableText = await readText(machine, ".cc-switch/claude_accounts.json", home() + "/.cc-switch/claude_accounts.json");
+  const table = parse(tableText ?? "", null);
+  const row = table && typeof table === "object" && !Array.isArray(table) ? table[key] : null;
+  const localId = row && typeof row === "object" && !Array.isArray(row) ? row.local_id : null;
+  if (typeof localId !== "string" || !/^[0-9a-f]{32}$/.test(localId)) return null;
+  const rel = ".cc-switch/claude-accounts/" + localId + "/config";
+  const dir = (await machineHome(machine)) + "/" + rel;
+  if ((await exec("sh", ["-c", "test -d " + shellQuote(dir)], { on: machine })).code !== 0) return null;
+  if (await readText(machine, rel + "/.credentials.json", home() + "/" + rel) != null) return { dir };
+  const slotIdentity = async () => {
+    // Upstream Slot::global_config (store.rs:51-61, Claude Code's own
+    // convention): a non-empty legacy ~/.claude/.config.json wins; otherwise
+    // the default slot's profile is ~/.claude.json at the HOME ROOT.
+    const legacy = await readText(machine, ".claude/.config.json", home() + "/.claude/.config.json");
+    const text = legacy != null && legacy.trim() !== ""
+      ? legacy
+      : await readText(machine, ".claude.json", home() + "/.claude.json");
+    const slot = parse(text ?? "", null);
+    const oauth = slot && typeof slot === "object" && !Array.isArray(slot) ? slot.oauthAccount : null;
+    const field = v => (typeof v === "string" ? v.trim() : "");
+    const account = oauth && typeof oauth === "object" ? field(oauth.accountUuid) : "";
+    if (!account) return null;
+    return account + ":" + field(oauth.organizationUuid);
+  };
+  if ((await slotIdentity()) === key) return { plain: true };
+  return { dir };
+}
+
 const claudeHarness = {
   /// Tab/section title for the UIs (panel header, new-tab name).
   title: "Claude",
 
+  /// The cc-switch app_type spellings this harness reads (grok's family
+  /// lands as 'grokbuild' in cc-switch's own db, mac 2026-12-14).
+  appTypes: ["claude"],
+
   /// The common-config merge for claude: JSON objects, deep, common wins.
   mergeCommon(settings, common) { return deepMerge(settings, common); },
 
-  classify(settings) {
+  classify(settings, meta, category) {
+    // Official rows never reach the blob test: readProviders routes the
+    // whole official category through the post-step (the legs fork on the
+    // binding + current flag, not on settings this strategy cannot use).
     return { launchable: launchableCard(settings), reason: "" };
   },
 
@@ -398,6 +490,30 @@ const claudeHarness = {
   /// --strict-mcp-config when only), so its tokens stay off the recorded
   /// command line too.
   async launch(card, machine, extra, rc, mcp, src, info = null) {
+    if (card.official === "plain" || card.official === "account-dir") {
+      // Official leg: no settings document, no key handoff — the identity is
+      // claude's own login state. Bound: the four shapes claudeAccountLeg
+      // resolves on the launch machine (pin the account's own persistent
+      // config dir — the CLI refreshes its tokens IN PLACE there, no second
+      // refresher domain — the isolation determination; the default-slot
+      // shape runs plain, no pin). No MCP carry and no live-settings read:
+      // the launch reads the dir claude itself owns. The UNSET hygiene still
+      // applies (an env surface can set but never unset). An account that is
+      // not on this machine refuses with the shared sentence (cardNote's
+      // word) — it never plain-starts on whatever login is live.
+      if (info) info.audit = await carryAudit(!sameMachine(machine, src) ? { settings: null, servers: null } : null, machine, src, undefined);
+      let pin = "";
+      if (card.official === "account-dir") {
+        const leg = await claudeAccountLeg(card, machine);
+        if (!leg) notOnDevice(card);
+        if (leg.dir) pin = "CLAUDE_CONFIG_DIR=" + shellQuote(leg.dir) + " ";
+      }
+      const unset = UNSET.map(u => "-u " + shellQuote(u)).join(" ");
+      const tail = extra.map(shellQuote).join(" ");
+      return rc
+        ? ["bash", "-c", "exec env " + unset + " bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote(pin + "claude" + (tail ? " " + tail : ""))]
+        : ["bash", "-c", "exec env " + unset + " " + pin + "claude" + (tail ? " " + tail : "")];
+    }
     const liveText = await readText(machine, ".claude/settings.json", home() + "/.claude/settings.json");
     const settings = launchSettings(card, liveText);
     // Hooks carry policy (docs/arch-carry-path-audit.md D1/D2): cross-machine
@@ -513,10 +629,11 @@ function tomlKey(key) {
 /// Route classification for one codex card (mirrors live/project/codex.rs
 /// third_party_route + the frontend's codexHasOwnRoute whitelist): launchable
 /// ONLY when the card carries its own third-party route (a base_url table)
-/// and a key. Everything else — official (follows Codex's own sign-in),
-/// router-only formats, built-ins, keyless cards — refuses with a reason.
+/// and a key. Everything else — router-only formats, built-ins, keyless
+/// cards — refuses with a reason; official rows never reach here (the
+/// readProviders post-step owns the whole official category — the legs fork
+/// on the binding + current flag, not on a route table).
 function classifyCodex(settings, meta, category) {
-  if (category === "official") return { launchable: false, reason: "official" };
   if (meta?.is_full_url === true) return { launchable: false, reason: "router" };
   if (meta?.api_format === "openai_chat" || meta?.api_format === "anthropic") return { launchable: false, reason: "router" };
   const auth = settings?.auth;
@@ -892,9 +1009,13 @@ function codexOverrides(card, liveText, liveLogin, plain = false, staged = null)
 }
 
 /// Whether the live codex auth.json carries credential material (decides
-/// requires_openai_auth, as upstream computes it from the disk login).
-async function codexLiveLogin(machine) {
-  const text = await readText(machine, ".codex/auth.json", home() + "/.codex/auth.json");
+/// requires_openai_auth, as upstream computes it from the disk login). The
+/// caller passes the ONE home the launch resolved (F9: the keyed leg shares
+/// its ccOverrideDir resolution — the flag reads the same home the launch
+/// reads live config from and pins); with no override that home is still the
+/// default ~/.codex, behavior unchanged.
+async function codexLiveLogin(machine, liveHome) {
+  const text = await readTextFile(liveHome + "/auth.json", { on: machine }).catch(() => null);
   const auth = parse(text, null);
   if (!auth || typeof auth !== "object") return false;
   return (typeof auth.OPENAI_API_KEY === "string" && auth.OPENAI_API_KEY.trim() !== "") || !!auth.tokens;
@@ -902,6 +1023,7 @@ async function codexLiveLogin(machine) {
 
 const codexHarness = {
   title: "Codex",
+  appTypes: ["codex"],
 
   /// The common-config merge for codex: TOML texts concatenated, the snippet's
   /// keys win (the parser lets later lines override earlier ones).
@@ -922,7 +1044,41 @@ const codexHarness = {
   /// handoff the strings travel as sourced assignments ($PMMn → -c
   /// "$PMMn"), so their env tokens stay off the recorded command line.
   async launch(card, machine, extra, rc, mcp, src, info = null) {
-    const liveText = await readText(machine, ".codex/config.toml", home() + "/.codex/config.toml");
+    if (card.official === "not-current" || card.official === "live-home") {
+      if (card.official === "not-current")
+        throw new Error(card.name + " binds an account that is not the current one — Codex refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.");
+      // Official leg: CODEX_HOME pins to cc-switch's live home — the
+      // settings.json override cc-switch itself pins every terminal launch
+      // to (codex_terminal.rs:17), else the default ~/.codex. No -c, no key
+      // env, no catalog staging: the identity is codex's own login
+      // materialized there, and the MCP set cc-switch manages is already in
+      // the live config the launch reads. The key-env hygiene: a router key
+      // must never ride an official launch (an env surface can set but
+      // never unset — the claude UNSET precedent).
+      if (info) info.audit = await carryAudit(!sameMachine(machine, src) ? { settings: null, servers: null } : null, machine, src, undefined);
+      const live = await ccOverrideDir(machine, "codex_config_dir", ".codex");
+      const homeEnv = "export CODEX_HOME=" + shellQuote(live.replace(/\/+$/, "")) + "; ";
+      const tail = extra.map(shellQuote).join(" ");
+      const quoted = "env -u " + shellQuote(CODEX_KEY_ENV) + " codex --no-daemon" + (tail ? " " + tail : "");
+      return rc
+        ? ["bash", "-c", homeEnv + "exec bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote(quoted)]
+        : ["bash", "-c", homeEnv + "exec " + quoted];
+    }
+    // F9: one home per keyed launch. cc-switch's codex_config_dir override
+    // resolves it (upstream pins the managed dir on every terminal launch,
+    // codex_terminal.rs:90-100), and every consumer below shares the
+    // resolution: this live-text read, the auth.json login probe
+    // (codexLiveLogin) and the CODEX_HOME pin. No override → the default
+    // ~/.codex, so existing keyed launches are unchanged. The pin itself
+    // stays the verbatim resolved value (the official leg's shape — a
+    // relative override passes through, resolve_override_path semantics);
+    // the file reads absolutize a relative value against the machine home,
+    // the convention codexLiveLogin already established.
+    const resolvedHome = await ccOverrideDir(machine, "codex_config_dir", ".codex");
+    const liveHome = (resolvedHome.startsWith("/")
+      ? resolvedHome
+      : (await machineHome(machine)) + "/" + resolvedHome).replace(/\/+$/, "");
+    const liveText = await readText(machine, liveHome + "/config.toml", liveHome + "/config.toml");
     // cc-switch's own terminal logic (codex_terminal.rs): a launch on the
     // machine whose database the providers came from, of the provider that
     // database marks current, runs against a live config.toml that IS this
@@ -972,9 +1128,8 @@ const codexHarness = {
       info.audit = await carryAudit(!sameMachine(machine, src)
         ? { settings: null, servers: mcp ? mcp.servers : null } : null, machine, src, undefined);
     }
-    const homeDir = await machineHome(machine);
-    const login = await codexLiveLogin(machine);
-    const homeEnv = "export CODEX_HOME=" + shellQuote(homeDir.replace(/\/+$/, "") + "/.codex") + "; ";
+    const login = await codexLiveLogin(machine, liveHome);
+    const homeEnv = "export CODEX_HOME=" + shellQuote(resolvedHome.replace(/\/+$/, "")) + "; ";
     if (mcp) {
       const overrides = mcpOverrides(mcp);
       const names = overrides.map((_, i) => "PMM" + i);
@@ -1041,10 +1196,34 @@ function classifyGrok(settings) {
 /// permission flags ever ride the mod-built words (ADR 5 — approval stays
 /// interactive; headless Task needs --always-approve and that is the
 /// person's own extra args to add, never ours).
+/// The grok identity-env hygiene (both legs): GROK_UNSET spelled as env -u
+/// words, run at exec time after the assignments are assembled.
+const GROK_UNSET_HYGIENE = GROK_UNSET.map(u => "-u " + shellQuote(u)).join(" ");
+
+/// Both grok legs resolve the family command in the pane's own shell — the
+/// chain walks the whole grok family — grok, the cursor-agent compat name,
+/// then the cursor table entry's `agent` command (herdr's own spelling) —
+/// so a cursor-only machine launches `agent`, not a missing `grok`.
+const GROK_RESOLVE = 'b=$(command -v grok 2>/dev/null) || true; [ -x "$b" ] || b=$HOME/.local/bin/grok; '
+  + '[ -x "$b" ] || b=$(command -v cursor-agent 2>/dev/null) || true; '
+  + '[ -x "$b" ] || b=$(command -v agent 2>/dev/null) || true; '
+  + '[ -x "$b" ] || b=$HOME/.local/bin/agent; '
+  + '[ -x "$b" ] || { echo \'grok is not installed — looked in PATH, ~/.local/bin, and the cursor-agent/agent compat names\'; exit 1; };';
+
+/// Resolving to the compat names is not enough (both legs): an UNMIGRATED
+/// machine's agent/cursor-agent is the Cursor CLI — the same binary family
+/// name with a different surface (no -m, no XAI_API_KEY, no GROK_HOME
+/// config), and a provider launch under it would put the card's identity on
+/// the user's cursor.com account instead of refusing. The gate passes the
+/// grok install's own layout (the ~/.grok ancestry of its symlinks) or a
+/// version line naming grok — measured: the migrated agent prints
+/// "grok 2.0.15 ... [unified]" — and dies honestly otherwise.
+const GROK_GATE = 'case "$b" in */.grok/*) ;; *) "$b" --version 2>/dev/null | grep -qi grok || { echo \'the agent command here is the Cursor CLI, not Grok Build — run `agent update --channel grok` (or install grok) to launch provider cards\'; exit 1; } ;; esac; ';
+
 async function grokLaunch(machine, key, endpoint, model, extra, rc, catalog) {
   const planted = await plantSecret(machine, String(key ?? ""));
   if (!planted) throw new Error(NO_CHANNEL);
-  const unset = GROK_UNSET.map(u => "-u " + shellQuote(u)).join(" ");
+  const unset = GROK_UNSET_HYGIENE;
   // the scratch home is captured then guarded: a failed mktemp (whitespace
   // TMPDIR, full disk) dies loudly HERE — an empty GROK_HOME must never
   // reach grok, whose unset-home fallback (the real ~/.grok and its stored
@@ -1054,17 +1233,10 @@ async function grokLaunch(machine, key, endpoint, model, extra, rc, catalog) {
   // Both modes resolve the family command in the pane's own shell (login on
   // macOS/WSL, interactive on Linux — the shell whose rc files hold the
   // person's real PATH; the /bin/sh fallback exports its runtime PATH first).
-  // The chain walks the whole grok family — grok, the cursor-agent compat
-  // name, then the cursor table entry's `agent` command (herdr's own
-  // spelling) — so a cursor-only machine launches `agent`, not a missing
-  // `grok`. No inner login shell wraps the exec: grok has no alias/function
+  // No inner login shell wraps the exec: grok has no alias/function
   // convention (the claude() case), and the resolved "$b" is an absolute
   // path (MAGPIE_BIN's precedent, generalized to the family).
-  const resolve = 'b=$(command -v grok 2>/dev/null) || true; [ -x "$b" ] || b=$HOME/.local/bin/grok; '
-    + '[ -x "$b" ] || b=$(command -v cursor-agent 2>/dev/null) || true; '
-    + '[ -x "$b" ] || b=$(command -v agent 2>/dev/null) || true; '
-    + '[ -x "$b" ] || b=$HOME/.local/bin/agent; '
-    + '[ -x "$b" ] || { echo \'grok is not installed — looked in PATH, ~/.local/bin, and the cursor-agent/agent compat names\'; exit 1; };';
+  const resolve = GROK_RESOLVE;
   const tail = [...(model ? ["-m", model] : []), ...extra].map(shellQuote).join(" ");
   // An endpoint defines the gateway model as BYOK in the scratch home's
   // config.toml: env_key keeps the key in the environment (never on disk),
@@ -1077,15 +1249,9 @@ async function grokLaunch(machine, key, endpoint, model, extra, rc, catalog) {
   // during startup and the TUI shows the mismatch sentence). Quoted TOML
   // keys keep catalog spellings (minimax-cn/MiniMax-M4) legal; -m selects
   // the model by its id.
-  // Resolving to the compat names is not enough: an UNMIGRATED machine's
-  // agent/cursor-agent is the Cursor CLI — the same binary family name with
-  // a different surface (no -m, no XAI_API_KEY, no GROK_HOME config), and a
-  // provider launch under it would put the card's identity on the user's
-  // cursor.com account instead of refusing. The gate passes the grok
-  // install's own layout (the ~/.grok ancestry of its symlinks) or a
-  // version line naming grok — measured: the migrated agent prints
-  // "grok 2.0.15 ... [unified]" — and dies honestly otherwise.
-  const gate = 'case "$b" in */.grok/*) ;; *) "$b" --version 2>/dev/null | grep -qi grok || { echo \'the agent command here is the Cursor CLI, not Grok Build — run `agent update --channel grok` (or install grok) to launch provider cards\'; exit 1; } ;; esac; ';
+  // Resolving to the compat names is not enough — the gate (GROK_GATE,
+  // shared with the official leg) dies honestly on the Cursor CLI.
+  const gate = GROK_GATE;
   let cfg = "";
   if (endpoint && model) {
     const q = v => JSON.stringify(String(v));
@@ -1110,12 +1276,15 @@ async function grokLaunch(machine, key, endpoint, model, extra, rc, catalog) {
 const grokHarness = {
   /// Tab/section title for the UIs (panel header, new-tab name).
   title: "Grok",
+  appTypes: ["grok", "grokbuild"],
 
   /// The common-config merge for grok: JSON objects, deep, common wins
   /// (the claude shape — grok rows are JSON, not codex's TOML text).
   mergeCommon(settings, common) { return deepMerge(settings, common); },
 
   classify(settings, meta, category) {
+    // Official rows never reach the key test: readProviders routes the
+    // whole official category through the post-step.
     return classifyGrok(settings);
   },
 
@@ -1125,6 +1294,23 @@ const grokHarness = {
   /// only, no per-launch flag). mcp/src ride the signature for the registry
   /// contract; the audit names the cross-machine hop when one happens.
   async launch(card, machine, extra, rc, mcp, src, info = null) {
+    if (card.official === "not-current" || card.official === "live-home") {
+      if (card.official === "not-current")
+        throw new Error(card.name + " binds an account that is not the current one — Grok refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.");
+      // Official leg: GROK_HOME pins to cc-switch's live home — the
+      // grok_config_dir override cc-switch itself pins every terminal
+      // launch to (grok_launch env GROK_HOME), else the default ~/.grok —
+      // set AFTER the UNSET list (GROK_HOME rides it: a caller env must
+      // not win). No key plant: the identity is grok's own stored login,
+      // whose session token outranks XAI_API_KEY anyway (H1). The resolve
+      // chain and the Cursor-CLI gate are the keyed leg's own (shared
+      // consts) — same family command, same honest gate.
+      if (info) info.audit = await carryAudit(!sameMachine(machine, src) ? { settings: null, servers: null } : null, machine, src, undefined);
+      const live = await ccOverrideDir(machine, "grok_config_dir", ".grok");
+      const tail = extra.map(shellQuote).join(" ");
+      return ["bash", "-c", GROK_RESOLVE + " " + GROK_GATE + " exec env " + GROK_UNSET_HYGIENE
+        + " GROK_HOME=" + shellQuote(live) + ' "$b"' + (tail ? " " + tail : "")];
+    }
     if (info)
       info.audit = await carryAudit(!sameMachine(machine, src)
         ? { settings: null, servers: null } : null, machine, src, undefined);
@@ -1533,12 +1719,20 @@ export function harnessAgent(app, agents) {
 
 /// The refusal sentence for a card herdr cannot launch — the single source
 /// for both UIs (the docked panel and the agent-menu submenu show the same
-/// words). Codex notes mirror cc-switch's own terminal gating: official cards
-/// follow Codex's sign-in, router-only formats need its local proxy.
+/// words). The official cards launch now (the isolation legs) except the
+/// bound refusals: a codex/grok card bound to a non-current account names
+/// the rotation-desync reason the determination refused it for, and a claude
+/// card whose bound account is not on the launch machine names that (the
+/// launch leg throws cardNote's own sentence — notOnDevice below — so the
+/// dim note and the refusal share one source). Router-only formats still
+/// need cc-switch's local proxy.
 export function cardNote(card, app = "claude") {
   const notes = {
+    claude: {
+      "not-on-device": "binds a Claude account that is not on this machine — add the account in cc-switch's auth center, or launch the card from a machine that has it.",
+    },
     codex: {
-      official: "follows Codex's own sign-in — switch to it in cc-switch, not here.",
+      "not-current": "binds an account that is not the current one — Codex refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
       router: "needs cc-switch's local router — switch there, not here.",
       "no-key": "has no API key — add one in cc-switch first.",
       "no-table": "has no route table (base_url) — fix the card in cc-switch first.",
@@ -1546,11 +1740,21 @@ export function cardNote(card, app = "claude") {
       builtin: "selects a built-in provider — switch to it in cc-switch first.",
     },
     grok: {
+      "not-current": "binds an account that is not the current one — Grok refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
       "no-key": "has no API key — add one as the grok row's api_key in cc-switch first.",
     },
   };
   return card.name + " " + ((notes[app] ?? {})[card.reason]
     || "is not an env-form API card (official or routed?) — switch to it in cc-switch, not here.");
+}
+
+/// The not-on-device refusal, thrown where the account fails to resolve on
+/// the launch machine: the card's reason carries the word and the thrown
+/// sentence IS cardNote's rendering (invariant 7 — display and refusal from
+/// one source; upstream's "isn't on this computer" semantics).
+function notOnDevice(card) {
+  card.reason = "not-on-device";
+  throw new Error(cardNote(card, "claude"));
 }
 
 // ---------------------------------------------------------------------------
@@ -2363,11 +2567,17 @@ function urlHostIsLoopback(u) {
   return hostIsLoopback(host);
 }
 
-/// The carry class of one card (pure, for the rig): "vendor" | "manager" |
-/// "pool". codex table values are TOML raw (JSON-quoted strings) — stripped
-/// here before the host test.
+/// The carry class of one card (pure, for the rig): "official" | "vendor" |
+/// "manager" | "pool". The official legs carry nothing by construction (the
+/// identity is the target machine's own login material), so they are their
+/// own class — checked BEFORE the codex launchable short-circuit: a
+/// not-current official card belongs to the rotation refusal, not the
+/// manager one (D7; audit §4's mis-carried reason). codex table values are
+/// TOML raw (JSON-quoted strings) — stripped here before the host test.
 export function crossSourceClass(card, app) {
   if (card?.kind === "pool-provider" || card?.kind === "pool-group") return "pool";
+  if (card.official === "plain" || card.official === "account-dir"
+    || card.official === "live-home" || card.official === "not-current") return "official";
   if (app === "codex") {
     if (card.launchable === false || card.reason === "router") return "manager";
     for (const [k, v] of Object.entries(card.table ?? {}))
@@ -2387,6 +2597,29 @@ export function crossSourceClass(card, app) {
   if (typeof card?.settings?.env?.ANTHROPIC_BASE_URL === "string" && urlHostIsLoopback(card.settings.env.ANTHROPIC_BASE_URL))
     return "manager";
   return "vendor";
+}
+
+/// The directory a copied session must land in so an official leg's launch
+/// finds it (the C1 seam: the placement root follows the pin — migrate.js
+/// consumes this, null means the default placement). codex live-home → the
+/// resolved live home (ccOverrideDir's expansion — sessions land where
+/// CODEX_HOME points). claude account-dir → the machine-resolved account
+/// config dir, but only where the launch PINS it: the shape-② default-slot
+/// card runs plain on the default home, so its root is null like a plain
+/// card's. An account that is not on the machine throws the same shared
+/// not-on-device sentence the launch throws — migrate refuses the placement
+/// instead of dropping a transcript into a directory nothing reads. One
+/// resolver (claudeAccountLeg) serves both this and the launch leg — the
+/// id-space logic exists once.
+export async function officialSessionRoot(card, app, machine) {
+  if (app === "codex" && card.official === "live-home")
+    return (await ccOverrideDir(machine, "codex_config_dir", ".codex")).replace(/\/+$/, "");
+  if (app === "claude" && card.official === "account-dir") {
+    const leg = await claudeAccountLeg(card, machine);
+    if (!leg) notOnDevice(card);
+    return leg.dir ?? null;
+  }
+  return null;
 }
 
 /// Validate the Connect-pool form (pure, for the rig): a null return means
@@ -2411,12 +2644,51 @@ export function validPoolProfile(p) {
 
 
 /// Providers of one machine (null: this one), cc-switch's order, current first.
+/// The official-card legs (the isolation determination,
+/// docs/codex-grok-config-isolation.research.md). Official rows carry no
+/// identity material (cc-switch seeds them with empty auth+config,
+/// providers_seed.rs:71-72) — the identity is the family's own login. claude
+/// has per-account persistent homes: a bound card launches with
+/// CLAUDE_CONFIG_DIR at the account's own dir (cc-switch's managed model —
+/// the CLI refreshes in place, no second refresher; claude_official.rs puts
+/// the account dir in the terminal env on every platform), an unbound one
+/// plain-starts on the current login. The codex/grok CLIs refresh their token
+/// in place and the token ROTATES (F9/F10): a BOUND card that is not current
+/// refuses — a launch would have to copy tokens and desync cc-switch's
+/// store↔live rotation reconciliation (F7; reuse detection can revoke the
+/// whole token family) — while unbound and current cards ride the live-home
+/// leg. The binding shape is cc-switch's own (its sqlite json_extract paths,
+/// providers.rs:69-72): meta.authBinding {source "managed_account",
+/// authProvider, accountId} with accountId = the account key
+/// "<accountUuid>:<organizationUuid>" (identity.rs:36-38) — the colon is the
+/// shape, not corruption; one segment and path-safe still (":" joins the
+/// class, "." / ".." as whole ids are rejected — layout.rs:97-120's assert
+/// semantics). The launch resolves the key to the account's local_id dir on
+/// the launch machine (claudeAccountLeg). A malformed accountId reads as not
+/// bound (the plain leg launches whatever login is live — visible, and never
+/// a path).
+function applyOfficial(card, app, meta) {
+  const b = meta && typeof meta === "object" ? meta.authBinding : null;
+  const bound = !!(b && b.source === "managed_account" && typeof b.accountId === "string"
+    && /^[\w.:-]+$/.test(b.accountId) && b.accountId !== "." && b.accountId !== "..");
+  if (app !== "claude" && bound && !card.current) {
+    card.launchable = false;
+    card.reason = "not-current";
+    card.official = "not-current";
+    return;
+  }
+  card.launchable = true;
+  card.reason = "";
+  card.official = app === "claude" ? (bound ? "account-dir" : "plain") : "live-home";
+  if (bound) card.accountId = b.accountId;
+}
+
 /// Throws when sqlite3 or the database is missing — callers show a hint row.
 export async function readProviders(machine, app = "claude") {
   const harness = HARNESS[app] ?? claudeHarness;
   const rows = await query(machine,
     "SELECT name, category, settings_config, meta, is_current FROM providers"
-    + " WHERE app_type='" + app + "' ORDER BY is_current DESC, sort_index ASC, name ASC");
+    + " WHERE app_type IN (" + (harness.appTypes ?? [app]).map(t => "'" + t + "'").join(",") + ") ORDER BY is_current DESC, sort_index ASC, name ASC");
   const commonRows = await query(machine, "SELECT value FROM settings WHERE key='common_config_" + app + "'");
   const common = commonRows[0]?.value ? parse(commonRows[0].value, null) : null;
   const commonEmpty = !common || (typeof common === "object" && Object.keys(common).length === 0);
@@ -2427,6 +2699,7 @@ export async function readProviders(machine, app = "claude") {
     // opted in (meta.commonConfigEnabled), and it wins over the provider's own.
     const merged = meta.commonConfigEnabled && !commonEmpty ? harness.mergeCommon(settings, common) : settings;
     const card = { name: String(row.name), current: Number(row.is_current) === 1, settings: merged, ...harness.classify(merged, meta, row.category) };
+    if (row.category === "official") applyOfficial(card, app, meta);
     return card;
   });
 }
