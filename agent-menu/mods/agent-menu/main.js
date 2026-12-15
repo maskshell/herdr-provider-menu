@@ -8,7 +8,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
-import { panelRows, panelSource, poolProfiles, launchArgv, launchPool, provisionState, handoffAvailable, crossSourceClass, BORROW_OK, readFailureKind, managerRefusalNote, launchAudit, auditNote, HARNESS, cardNote } from "./providers.js";
+import { panelRows, panelSource, poolProfiles, launchArgv, launchPool, provisionState, handoffAvailable, crossSourceClass, BORROW_OK, readFailureKind, managerRefusalNote, launchAudit, auditNote, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote } from "./providers.js";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
@@ -337,8 +337,29 @@ export default class AgentMenu extends View {
     if (this.dialog) return this.borrowDialog();
     const t = theme();
     const space = spaces().find(s => s.active);
-    const installed = this.agents.filter(a => a.installed);
-    const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
+    // One CLI, one row: a harness's SECONDARY agent-table entries (cursor is
+    // the compat entry of the grok family) hide only while the family's
+    // merged view is actually installed — the surviving row then wears the
+    // pick entry's face (the name, icon and run command of the entry this
+    // machine really has) and carries the providers submenu. When nothing in
+    // the family is installed, the app's own rows render as shipped: honest
+    // "not installed" hints, and a working direct launch for any entry the
+    // machine does have.
+    const secondaryOf = key => Object.entries(HARNESS_AGENTS).find(([, keys]) => keys.includes(key) && keys[0] !== key);
+    const hidden = a => {
+      const m = secondaryOf(a.key);
+      return m ? harnessAgent(m[0], this.agents)?.installed === true : false;
+    };
+    // A row is usable when its own entry is installed OR the family's merged
+    // view is (a cursor-only machine's grok row launches through the cursor
+    // entry) — the digit list and the not-installed tail split on the same
+    // predicate, so the on-screen digit hints and the keydown lookup agree.
+    const usable = a => {
+      const m = a.key in HARNESS ? harnessAgent(a.key, this.agents) : null;
+      return m ? m.installed : a.installed;
+    };
+    const installed = this.agents.filter(a => usable(a) && !hidden(a));
+    const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !usable(a) && !hidden(a)).slice(0, 2)];
     const subRows = this.note || this.providers === null || (this.providers?.length ?? 0) === 0 ? 1 : this.providers.length + (this.sections?.length ?? 0);
     const extra = this.sub ? 27 * subRows + (this.launchNote ? 44 : 0) : 0;
     return v_flex().min_h(0).w_full().h(Math.min(491, 167 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31 + extra)).bg(t.popover).p(5).text_size(12.8)
@@ -366,17 +387,22 @@ export default class AgentMenu extends View {
         }
         const agent = installed[n - 1];
         if (!agent) return;
+        // The family row launches the pick entry's command (a cursor-only
+        // machine starts `agent`, not the missing `grok`) under its name.
+        const m = agent.key in HARNESS ? harnessAgent(agent.key, this.agents) : null;
+        const launch = m?.pick ?? agent;
         closeOverlay(props().overlay);
-        run("tab.new", { name: agent.name, space: space?.id, argv: agent.run });
+        run("tab.new", { name: launch.name, space: space?.id, argv: launch.run });
       })
       .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
       .child(div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(choices.flatMap((a, i) => {
-          if (!(a.key in HARNESS) || !a.installed)
+          const m = a.key in HARNESS ? harnessAgent(a.key, this.agents) : null;
+          if (!m?.installed)
             return [this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
               () => run("tab.new", { name: a.name, space: space?.id, argv: a.run }), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)];
-          return [this.agentRow(a, i), ...(this.sub === a.key ? [this.subList()] : [])];
+          return [this.agentRow({ ...(m.pick ?? a), key: a.key }, i), ...(this.sub === a.key ? [this.subList()] : [])];
         }))
         .when(this.launchNote, el => el.child(div().id("launch-note").px(9).py(4).text_size(11.5).text_color(t.blocked).child(this.launchNote)))
         .when(this.failed || this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "Could not check installed agents" : "Checking installed agents…"))))

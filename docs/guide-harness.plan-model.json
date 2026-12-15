@@ -1,0 +1,32 @@
+{
+  "plan_model_version": "v0",
+  "artifact_type": "arch-design",
+  "authority_chain": ["docs/guide-harness.md", "docs/guide-harness.research.json", "DESIGN.md", "provider-menu/RECIPE.md", "provider-menu/mods/provider-menu/providers.js"],
+  "conflict_rule": "docs/guide-harness.md wins on harness-plane extension contracts; DESIGN.md (its §12 ADRs) wins on repo-level convention and decision records; providers.js is ground truth for line-cited facts at spec-version 1; docs/guide-harness.research.json is the fact base for external (vendor) claims — a research claim contradicted by newer vendor docs is re-researched, not argued",
+  "anchors": {
+    "positioning": {"present": true, "ref": "Positioning", "confidence": "high"},
+    "what-it-does-not-do": {"present": true, "ref": "What it does not do", "confidence": "high"},
+    "layering": {"present": true, "ref": "Layering", "confidence": "high"},
+    "key-decisions-rationale": {"present": true, "ref": "Key decisions and why — the launch invariants a leg inherits", "confidence": "high"},
+    "cross-boundary-contracts": {"present": true, "ref": "Cross-boundary contracts", "confidence": "high"},
+    "parallel-boundaries": {"present": true, "ref": "Parallel boundaries", "confidence": "high"},
+    "failure-modes": {"present": true, "ref": "Failure modes — what must never happen", "confidence": "high"},
+    "version-strategy": {"present": true, "ref": "Version strategy", "confidence": "high"}
+  },
+  "anchors_meta": {"source": "author-supplied"},
+  "items": [
+    {"item_id": "H1", "seq": 1, "depends_on": [], "dod_ref": "docs/guide-harness.md#the-fit-gate-run-before-writing-code", "title": "grok leg fit-gate spike: the experiment-open items on a real machine", "scope": "loopback http scheme acceptance; pool/model id grammar through -m; TUI-with-API-key-only behavior; subscription-vs-API-key gating at runtime; whether the unified 2.0 CLI proxies custom providers the way the Cursor-era backend did (the real criterion 2); sub-agent inheritance of custom providers on the unified 2.0 CLI; GROK_HOME scratch-home identity channel (world-axis caveat written down)", "complexity": "M", "parallel_group": "A"},
+    {"item_id": "H2", "seq": 2, "depends_on": ["H1"], "dod_ref": "docs/guide-harness.md#the-strategy-contract", "title": "grok harness leg (gated on H1's measured answers)", "scope": "HARNESS entry + classify/launch per the invariants (env identity, handoff secrets, no argv key, UNSET list, extras discipline), cardNote reasons including the auth-precedence dim rule, command-name detection accepting grok and cursor-agent, RECIPE/README/DESIGN ADR in the same commit, rig pins per the guide", "complexity": "M", "parallel_group": "A"}
+  ],
+  "odps": [
+    {"id": "odp-grok-loopback-scheme", "resolve_now": false, "resolution": "measured (H1 spike 2026-12-12): plain http://127.0.0.1 accepted on both base-URL env knobs and on config.toml base_url — loopback gateways drive the agent loop unencrypted"},
+    {"id": "odp-grok-backend-proxy", "resolve_now": false, "resolution": "measured (H1 spike 2026-12-12): direct, not proxied — loopback probes physically received the key-validation (/api-key), model-list (/models), and inference (/responses) traffic; the Cursor-era vendor-side proxy does not exist for env/config-declared endpoints"},
+    {"id": "odp-grok-id-grammar", "resolve_now": false, "resolution": "measured (H1 spike 2026-12-12): NOT pass-through — ids are validated against the fetched catalog at admission; an id absent from /models refuses at startup (the refusal names the id and offers grok login) while slash-namespaced ids are accepted; the gateway catalog must list every id its cards serve"},
+    {"id": "odp-grok-tui-key", "resolve_now": false, "resolution": "measured (H1 spike 2026-12-12): key-only starts both modes — headless passes the gate on XAI_API_KEY alone and surfaces the vendor auth error at call time; the TUI reaches startup-complete in key mode per grok's own logs (AuthManager pins the redirected auth.json path; a bad key degrades to picker-only, no login demand); screen paint unverified under a fake pty — confirm on the real-machine round"},
+    {"id": "odp-grok-gating", "resolve_now": false, "resolution": "measured (H1 spike 2026-12-12, one minimal real turn): the subscription path drives headless fully — a copied session token (cursor.com login, Premium tier) ran -p end-to-end in a scratch home (default model grok-4.7, clean envelope); grok about prints the tier and grok models lists the surface (~56 flat ids, multi-vendor: claude/gpt/gemini/composer rows ride the cursor.com subscription backend); no console.x.ai key needed on either path"},
+    {"id": "odp-grok-subagents", "resolve_now": false, "resolution": "measured (H1 spike 2026-12-12, zero real quota): inheritance HOLDS — the Task-spawned subagent's own model calls arrived at the same loopback probe with the same key and model id; its toolset drops the user-interaction tools but keeps Task (nesting available); headless Task requires --always-approve (a headless run cannot ask for approval)"},
+    {"id": "odp-grok-home-world", "resolve_now": false, "resolution": "measured (H1 spike 2026-12-12): GROK_HOME scratch home is the full world root and a complete per-launch identity channel — [model.\"<id>\"] base_url/api_backend/env_key delivers BYOK with no XAI_API_KEY and no auth.json written; sessions (cwd-keyed), agent-host daemon state, and logs all live under the scratch home; the real home stays byte-identical (size+mtime); the session-token auth-precedence trap does not exist on this channel"},
+    {"id": "odp-ccswitch-grok-cardshape", "resolve_now": false, "resolution": "deferred — DB inspection: what card shape cc-switch stores for its grokbuild AppType (DESIGN.md §11 buttons list says the AppType exists)"},
+    {"id": "odp-app-recognition-grok-names", "resolve_now": false, "resolution": "deferred — herdr-app ask (Can's repo): add grok/cursor-agent to the app's known-agents recognition; until it lands a launched terminal reports a generic program name (guide-harness.md, the two-command-names trap)"}
+  ]
+}

@@ -1,0 +1,419 @@
+{
+ "artifact": "/home/solosus/dev/ws-ai/herdr-provider-menu/docs/guide-harness.md",
+ "rounds": [
+  {
+   "round": 1,
+   "same_source_findings": 6,
+   "hetero_findings": 10,
+   "hetero_degraded": false,
+   "blockers": 0,
+   "verdict": "pass",
+   "findings": [
+    {
+     "defect_id": "F1-poolerror-citation-range",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/guide-bus.md, The bus contract (obligations checklist), line 51",
+     "evidence": "guide-bus.md:51 says \"a network bus's protocol states classify in the bus's own single source (the gateway's poolError, providers.js:1564-1585)\", but providers.js:1564-1585 is the readMgmtReply function (docstring \"Classifies the four read states of docs/arch-magpie-source.md §7\" at :1562-1566, classification body at :1570-1585); poolError starts at providers.js:1590 and only maps already-classified reasons to sentences. The named function and the cited range point at two different functions.",
+     "suggestion": "Cite readMgmtReply (providers.js:1567-1586) as the classification single source, or cite poolError (:1590-1601) if the intended referent is the sentence rendering."
+    },
+    {
+     "defect_id": "F2-gateway-state-count-stale",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-bus.md Key decisions item 3 (line 31) and obligations checklist (line 51); echoed in provider-menu/RECIPE.md line 51",
+     "evidence": "guide-bus.md:31 says \"The gateway bus sets the bar with four distinct states (unreachable / 401 / 403-non-admin / 403-ALLOW_IPS, ADR 16)\" and :51 \"the gateway archetype's is four\", but the cited code carries a fifth state: readMgmtReply returns { reason: \"no-curl\" } (providers.js:1574, curl exit 127) and poolError renders a fifth sentence (providers.js:1597-1598: \"curl is missing on this machine — the gateway view needs it the way cc-switch views need sqlite3; install curl and retry\"). The guide's own rule counts tool-missing for the SQL archetype (three = tool missing / store missing / unreadable-corrupt), so by its own accounting the gateway minimum is five; RECIPE.md:51's \"named in one sentence, four ways\" repeats the undercount. This makes adjudication claim C6's \"the guide's per-archetype minima sentence is therefore truthful\" false as to the gateway count.",
+     "suggestion": "Update both guides (and RECIPE.md:51) to five states adding curl-missing, or explicitly scope the four to protocol states and state the tool-missing state separately."
+    },
+    {
+     "defect_id": "F3-recipe-does-not-name-poolerror",
+     "severity": "warning",
+     "kind": "authority-chain-break",
+     "location": "docs/guide-bus.md, obligations checklist line 51 (\"RECIPE.md names both single sources\")",
+     "evidence": "The two single sources in that sentence are readFailureKind and poolError. A grep for poolError across the repo's RECIPE.md files returns no match; the only hit for the pattern set is agent-menu/RECIPE.md:29, which names \"(`BORROW_OK` pair memory, `managerRefusalNote`, `readFailureKind`)\" — poolError is absent, and provider-menu/RECIPE.md names neither. So the claim that RECIPE.md names both single sources is unsupported for the gateway source; adjudication claim C6's \"both single sources named in RECIPE.md\" does not fully hold.",
+     "suggestion": "Name poolError in a RECIPE.md (e.g., the Gateway view section next to the four-ways sentence) or weaken the guide's sentence to what RECIPE.md actually names."
+    },
+    {
+     "defect_id": "F4-coverage-twin-byte-identity",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/guide-harness.md Layering line 23 (\"providers.js exists byte-identical in both packages\")",
+     "evidence": "guide-harness.md:23 \"providers.js exists byte-identical in both packages; the rig's first assertion exits on drift\" — I verified the rig assertion exists (scripts/rig/test.mjs:22-25, exit 1 on twinDiff false) and spot-checked identical anchor line numbers in the agent-menu copy (readFailureKind :1342, HARNESS :1363, readCards :1489, launchable:true :2102), but byte-for-byte equality of the two 2240-line files is not verifiable with Read/Grep/Glob alone; only executing the rig grounds it.",
+     "suggestion": "Run node scripts/rig/test.mjs to convert this coverage note into a verified fact."
+    },
+    {
+     "defect_id": "F5-coverage-external-research-sources",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/guide-harness.research.json sources s1-s13; consumed by guide-harness.md The fit gate and Traps sections",
+     "evidence": "C3's guide-vs-JSON consistency is fully verified and clean (all seven fit-gate rows, the auth-precedence quote, the data-use quote, the staff reply, cursor-agent compat naming, migration command, MCP NOT FOUND, platforms all match the JSON). But the JSON's 13 fetched sources (docs.grok.com, github.com/xai-org/grok-build, cursor.com/cli, cursor.com/data-use, grok.com changelog, forum.cursor.com, devhints.io) are external and their \"fetched\": true provenance flags are self-reported; the JSON-vs-vendor-world half of C3 is not adjudicable with Read/Grep/Glob.",
+     "suggestion": "A leg with network access, or the user, re-verifies a sample of source_refs when the guide is next revised (the JSON's own staging note invites exactly this)."
+    },
+    {
+     "defect_id": "F6-coverage-verification-history",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/guide-harness.md fit-gate row 7 (line 62) and Version strategy (line 92); provider-menu/RECIPE.md line 81",
+     "evidence": "Claims like \"macOS/Linux verified (this mod's surface)\" (guide-harness.md:62), \"verified on a real machine\" (RECIPE.md:81, codex 0.172.0 resume), and \"the existing legs are verified on macOS and Linux\" (:19) are verification-history claims about past runs, not repo-state facts; they are not adjudicable from the current tree with this toolset and take no verdict.",
+     "suggestion": "None needed here; recorded so the orchestrator knows these legs of C2/C5 rest on documentary, not executable, evidence."
+    },
+    {
+     "defect_id": "het-F7-inline-argv-exception",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-harness.md Positioning and Key decisions item 2; echoed in .claude/skills/extending-provider-menu/SKILL.md The launch invariants",
+     "evidence": "guide-harness.md says \"Claude takes an inline `--settings` JSON blob (claudeHarness, providers.js:382)\" and \"The claude `--settings` inline JSON is the one argv-exposed exception, accepted in the recorded framework (DESIGN.md §6).\" The live launch at providers.js:428 plants JSON.stringify(settings) through plantSecret and the script is `claude --settings \"$s\"` / `\"$PMS\"` (providers.js:432-434). claudeArgv's inline shape is marked \"no longer a launch fallback\" (providers.js:307-310). DESIGN.md §6's landed mitigation and ADR 20 say the inline argv fallback was removed and claude settings go through plantSecret; RECIPE.md says \"Nothing rides the launch command line anywhere; the old inline fallback is gone\". guide-bus.md item 7 says credentials move \"never inline argv\". The same bullet cites ADR 20, which is the removal.",
+     "suggestion": "Drop the argv-exposed exception. Say the claude leg still uses the `--settings` JSON document, delivered only through plantSecret as `$s`/`$PMS`, and point the exception sentence at ADR 20 plus providers.js:428 rather than the superseded opening of DESIGN.md §6."
+    },
+    {
+     "defect_id": "het-F8-card-payload-shape",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-bus.md The card contract",
+     "evidence": "The contract says \"cc-switch cards (payload = the harness's identity form — claude settings JSON, codex auth+config)\" and \"launchArgv/launchPool dispatch on it (providers.js:2231/1869)\". readCards (providers.js:1490-1492) returns `{id, name, kind: \"vendor\", payload: card}` where card is the readProviders object `{name, current, settings, ...classify}` (providers.js:2210), so the identity form is payload.settings and codex launch fields (toml, table, key) are siblings on that object. The kind token \"vendor\" is never named, while \"pool-provider\" and \"pool-group\" are. launchArgv (providers.js:2231-2238) passes provider to HARNESS[app].launch and never reads kind, payload, or pool_prefix.",
+     "suggestion": "State kind \"vendor\", say payload is the readProviders card (settings nested; classify fields spread on it), and say launchPool consumes the pool card while launchArgv consumes the inner provider object."
+    },
+    {
+     "defect_id": "het-F9-readcards-launchable-restated",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-harness.md The card a strategy receives",
+     "evidence": "guide-harness.md says readCards hands over \"`{id, name, kind, payload, pool_prefix?}` with a `{launchable, reason}` classification\" and that portability \"is owned by that guide's Key decisions item 6 — this guide references, never restates\", while the same sentence restates \"env-form + machine-independent endpoint = portable; OAuth/routed = not\". guide-bus.md says \"readCards itself does not normalize a top-level launchable flag — inventing one nothing reads is the integration bug to avoid\" and that gateway rows get launchable only in panelRows (providers.js:2101-2104). poolCards (providers.js:1521-1534) returns pool-provider and pool-group objects with no launchable or reason.",
+     "suggestion": "Delete the classification and portability parentheticals. Point at guide-bus.md § The card contract and say readCards does not attach launchable; panelRows hardcodes it for pool rows only."
+    },
+    {
+     "defect_id": "het-F10-sql-kind-labels",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-bus.md Key decisions item 3 and The bus contract",
+     "evidence": "The guide says the SQL bus \"names sqlite3-missing vs database-missing vs parse-failure\" and that the minimum is \"tool missing / store missing / unreadable-corrupt\", mapped by readFailureKind (providers.js:1342-1347, three kinds). The function returns \"sqlite3\", \"nodb\", or \"other\". query() throws `\"cc-switch.db: \" + stderr` (providers.js:227), so any failure that misses the first regex is \"nodb\" because the prefix matches `/cc-switch\\.db/`, including a malformed database. A stderr containing \"no such file\" or \"not found\" is \"sqlite3\" because that alternative is tested first. parse() (providers.js:204-206) turns invalid JSON into the fallback, and query() then returns `[]` (providers.js:228), so a zero-exit bad body is a silent empty list, which the same section forbids.",
+     "suggestion": "Name the three return strings as they are, and state that \"nodb\" is every cc-switch.db-prefixed error that is not caught by the sqlite3 regex. Do not call the third bucket parse-failure unless a thrown note actually lands on \"other\"."
+    },
+    {
+     "defect_id": "het-F11-docstring-omits-nocurl",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/guide-bus.md The bus contract (obligations checklist)",
+     "evidence": "The checklist says readMgmtReply classifies the five gateway states \"(providers.js:1567-1586, whose docstring cites arch-magpie-source.md §7 as its own authority)\". The docstring above that range (providers.js:1562-1566) says \"Classifies the four read states of docs/arch-magpie-source.md §7: unreachable ... invalid-key (401), not-admin ... and allowed-ips\" and does not mention no-curl. The function body does return `{reason: \"no-curl\"}` when curl's exit is 127 (providers.js:1574), which poolError renders (providers.js:1597-1598). The cited docstring is not an authority for the fifth state.",
+     "suggestion": "Cite the function body for the five reasons, and stop calling the four-state docstring the authority. If the docstring is kept as a pointer, quote it as covering only the four protocol states."
+    },
+    {
+     "defect_id": "het-F12-schema-version-not-in-recipe",
+     "severity": "warning",
+     "kind": "authority-chain-break",
+     "location": "docs/guide-bus.md Key decisions item 1 and Version strategy",
+     "evidence": "The guide says \"RECIPE.md pins the schema version the read was verified against\" and \"Store-schema drift is maintenance duty, pinned in RECIPE.md with the version verified against.\" provider-menu/RECIPE.md has no schema version, SCHEMA_VERSION, or cc-switch database version. The only version pin in that file is the codex CLI resume form (\"matches codex 0.172.0's documented form\", RECIPE.md line 81). DESIGN.md §11 records SCHEMA_VERSION=27 on a local cc-switch clone, which is not RECIPE.md.",
+     "suggestion": "Either add the verified cc-switch schema version to RECIPE.md's read-path section, or change the guide to say the pin is not there yet and point at DESIGN.md §3's drift duty without claiming RECIPE already records the number."
+    },
+    {
+     "defect_id": "het-F13-poolstatus-cites-readmgmt",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/guide-bus.md The two archetypes, Network bus",
+     "evidence": "The guide says usage reads \"degrade gracefully when quotas are off or the server is unreachable (poolStatus; the failure/degradation gate is arch-magpie-source.md §7, which the code cites at providers.js:1564).\" providers.js:1564 is the readMgmtReply docstring line \"states of docs/arch-magpie-source.md §7: unreachable (curl could not\", which classifies admin-key read failures, not `/v1/magpie/limit`. poolStatus is providers.js:2118 and its comment (providers.js:2113-2117) says quotas off or no answer hide the usage entry, \"the §7 graceful degradation\", without citing the file at line 1564. arch-magpie-source.md is not in this corpus, so §7's text cannot be checked here either.",
+     "suggestion": "Point the usage-degradation sentence at poolStatus (providers.js:2118-2129). Keep :1564 only as the read-failure docstring cite."
+    },
+    {
+     "defect_id": "het-F14-launch-plants-catalog-file",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-harness.md Key decisions item 1",
+     "evidence": "Invariant 1 says \"the only file a launch plants is the mod's own handoff secret (invariant 3), never a harness config.\" stageCatalog (providers.js:766-771) plants `$TMPDIR/.herdr-codex-catalog-<slug>.json` before the terminal exists, and codexOverrides writes that path as model_catalog_json when staged (providers.js:874-875). RECIPE.md describes the same file. Invariant 5 describes the synthesizer as ADR 13 and does not retract the \"only file\" sentence.",
+     "suggestion": "Say the handoff file is the only credential file, and name the codex catalog staging file as the other planted file, with the ADR 13 exit condition."
+    },
+    {
+     "defect_id": "het-F15-agent-menu-recipe-absent",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/guide-bus.md The bus contract (obligations checklist)",
+     "evidence": "The checklist says \"RECIPE.md states the count and agent-menu/RECIPE.md:29 names the local sources\". provider-menu/RECIPE.md does state five gateway sentences (line 51) and three local read sentences (line 41). agent-menu/RECIPE.md is not in this corpus, so the claim that line 29 names the local sources cannot be grounded.",
+     "suggestion": "Quote the agent-menu sentence into the corpus under review, or cite only provider-menu/RECIPE.md lines that are present."
+    },
+    {
+     "defect_id": "het-F16-skill-duplicates-contracts",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": ".claude/skills/extending-provider-menu/SKILL.md",
+     "evidence": "The skill says \"This skill routes; the guides are normative. Never duplicate contract text from the guides here — cite them.\" It then restates the seven fit-gate criteria, the launch invariants including \"claude --settings inline is the accepted exception\", and the bus obligations (read-only, per-state sentences, dim reasons, portability per card, admin key never launches). That inline exception is the stale claim in guide-harness.md item 2, so the duplicated line has already drifted from providers.js:428 and ADR 20.",
+     "suggestion": "Leave the skill as pointers to the guide sections. If a mnemonic stays, it must not restate exceptions, and the inline-argv clause has to go."
+    }
+   ],
+   "dispositions": [
+    {
+     "defect_id": "F1-poolerror-citation-range",
+     "action": "fixed",
+     "note": "verified by reading providers.js:1558-1605 — the classifier is readMgmtReply (:1567-1586, docstring cites arch-magpie-source.md §7) and poolError (:1590) only renders sentences; guide-bus.md obligations bullet now cites readMgmtReply :1567-1586 + poolError :1590, and Key decisions item 3 matches."
+    },
+    {
+     "defect_id": "F2-gateway-state-count-stale",
+     "action": "fixed",
+     "note": "no-curl confirmed at providers.js:1574 with poolError's fifth sentence at :1597-1598; guide-bus.md now says five (four protocol states plus curl missing) at both :31 and :51; provider-menu/RECIPE.md:51 rewritten to five ways with the curl-missing sentence enumerated and readMgmtReply named (:1567)."
+    },
+    {
+     "defect_id": "F3-recipe-does-not-name-poolerror",
+     "action": "fixed",
+     "note": "grep confirmed poolError in no RECIPE file; the obligations sentence no longer claims RECIPE names both sources — it now states what is true (RECIPE.md states the count, agent-menu/RECIPE.md:29 names the local sources, the network classifier's authority is arch-magpie-source.md §7 cited in readMgmtReply's docstring), and provider-menu/RECIPE.md:51 now names readMgmtReply explicitly."
+    },
+    {
+     "defect_id": "F4-coverage-twin-byte-identity",
+     "action": "rejected",
+     "note": "coverage disclosure closed by execution: node scripts/rig/test.mjs ran 124/124 groups, exit 0, on 2026-12-11 (this session) — the rig's first assertion is the byte-identity pin; the fact is mechanically grounded, no artifact change needed."
+    },
+    {
+     "defect_id": "F5-coverage-external-research-sources",
+     "action": "fixed",
+     "note": "two web-claim-verifier spawns (the reconcile-moment cap): auth-precedence VERIFIED verbatim on the in-repo auth chapter (evidence/F5-authprecedence.json); unification NARROWED (evidence/F5-unification.json) — the Nov-30 unification entry is headed 2.0.5, not 2.0; the guides carry no wrong date and the research JSON's claim text was re-attributed to 2.0.5; the remaining unsampled external sources stay disclosed in the record's coverage notes."
+    },
+    {
+     "defect_id": "F6-coverage-verification-history",
+     "action": "rejected",
+     "note": "coverage disclosure accepted as the disclosure it is — verification-history claims (real-machine rounds, codex 0.172.0 resume verification) rest on REVIEW.md's documentary evidence by nature; recorded in the coverage notes, no artifact change."
+    },
+    {
+     "defect_id": "het-F7-inline-argv-exception",
+     "action": "fixed",
+     "note": "verified — providers.js:428-429 plants JSON.stringify(settings) via plantSecret and the argv carries $s/$PMS references; the inline-argv exception was removed by ADR 20 (2026-12-09). guide-harness.md Positioning rewritten (settings document via planted handoff file) and invariant 2 now states there is no argv-inline exception, with DESIGN.md §6's argv-exposure paragraph marked as the superseded historical record."
+    },
+    {
+     "defect_id": "het-F8-card-payload-shape",
+     "action": "fixed",
+     "note": "verified — readCards :1490-1492 returns kind \"vendor\" with payload = the whole readProviders card ({name, current, settings: merged, ...classify}, :2196-2215); guide-bus.md kinds bullet rewritten to the exact shape."
+    },
+    {
+     "defect_id": "het-F9-readcards-launchable-restated",
+     "action": "fixed",
+     "note": "confirmed in the guide's own text — the sentence restated the classification and the portability judgment while claiming never-restates; rewritten: the card arrives without a classification, the strategy's own classify produces {launchable, reason}, and the portability pointer keeps no summary parenthetical."
+    },
+    {
+     "defect_id": "het-F10-sql-kind-labels",
+     "action": "fixed",
+     "note": "verified — query throws cc-switch.db-prefixed errors (:227) so \"nodb\" is the catch-all for prefixed non-sqlite3 cases; both guide-bus sites now name the return strings (\"sqlite3\"/\"nodb\"/\"other\") instead of the semantic gloss with the false parse-failure bucket."
+    },
+    {
+     "defect_id": "het-F11-docstring-omits-nocurl",
+     "action": "fixed",
+     "note": "verified — the docstring :1562-1566 names only four protocol states; the obligations bullet now cites the function BODY (:1567-1586) for the five reasons and describes the docstring as the four-state pointer, no longer as the five-state authority."
+    },
+    {
+     "defect_id": "het-F12-schema-version-not-in-recipe",
+     "action": "fixed",
+     "note": "verified — RECIPE.md had no schema pin (only codex 0.172.0 at :81); added to provider-menu/RECIPE.md:41 (read verified against cc-switch schema v27, DESIGN.md §11, checked 2026-11-19 @ 6da70837 master unchanged, upstream bump = follow-up duty)."
+    },
+    {
+     "defect_id": "het-F13-poolstatus-cites-readmgmt",
+     "action": "fixed",
+     "note": "verified — :1564 is readMgmtReply's docstring (admin-read failures), not the usage path; guide-bus.md:69 now points the degradation sentence at poolStatus :2118-2129 with its own §7 comment, keeping the docstring cite scoped to read failures."
+    },
+    {
+     "defect_id": "het-F14-launch-plants-catalog-file",
+     "action": "fixed",
+     "note": "verified — stageCatalog :766-771 plants $TMPDIR/.herdr-codex-catalog-<slug>.json and codexOverrides references it as model_catalog_json; invariant 1 now says the handoff secret is the only CREDENTIAL file and names the catalog staging file as the other planted file with the ADR 13 exit condition."
+    },
+    {
+     "defect_id": "het-F15-agent-menu-recipe-absent",
+     "action": "rejected",
+     "note": "coverage disclosure — the claim is true in the repo (agent-menu/RECIPE.md:29 names BORROW_OK/managerRefusalNote/readFailureKind, verified by grep this session) but the file was absent from the round-1 corpus; agent-menu/RECIPE.md is added to the corpus for round 2 so the claim is groundable there."
+    },
+    {
+     "defect_id": "het-F16-skill-duplicates-contracts",
+     "action": "fixed",
+     "note": "confirmed — the skill restated invariants and obligations (including the now-false inline exception); SKILL.md rewritten to routing + fit-gate procedure + pointers only, with an explicit no-contract-text line; the F7 echo is gone with the restated clause."
+    }
+   ]
+  },
+  {
+   "round": 2,
+   "same_source_findings": 6,
+   "hetero_findings": 6,
+   "hetero_degraded": false,
+   "blockers": 0,
+   "verdict": "pass",
+   "findings": [
+    {
+     "defect_id": "F1-invariant3-pointer",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/guide-harness.md § Key decisions and why, item 1",
+     "evidence": "Item 1 says: \"the only credential file a launch plants is the mod's own handoff secret (invariant 3)\". But the handoff secret and its file reference are established in item 2 (\"Credentials travel through the handoff channels, never on argv (ADR 19, ADR 20): plantSecret (providers.js:168)... the recorded command line keeps only the file reference ($s/$PMS)\"); item 3 is the unrelated \"The env -u prefix guards against rc bleed (ADR 6)\". The internal cross-reference points at the wrong invariant.",
+     "suggestion": "Change \"(invariant 3)\" to \"(invariant 2)\" in item 1."
+    },
+    {
+     "defect_id": "F2-recipe53-not-cited",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "core claim C5 vs docs/guide-bus.md and docs/guide-harness.md",
+     "evidence": "C5 enumerates the guides' RECIPE citations as \"RECIPE.md:17/:53\". Grep over both guides shows the only line-specific RECIPE citations are guide-bus.md:33 (\"RECIPE.md:17\") and guide-bus.md:51 (\"agent-menu/RECIPE.md:29\"); no guide cites provider-menu/RECIPE.md:53 (that line is cited only in docs/axiomatic-design-analysis-20261204-0bf00f0.md:961, outside this set). The claim's citation inventory is wrong on the :53 member (RECIPE.md:41/:51 belong to C6 as content locations, not guide citations).",
+     "suggestion": "Correct C5's enumeration to RECIPE.md:17 plus agent-menu/RECIPE.md:29."
+    },
+    {
+     "defect_id": "F3-poolcards-attribution",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "core claim C1 vs provider-menu/mods/provider-menu/providers.js",
+     "evidence": "C1 says \"the auto/<model> spelling lives in the poolCards docstring comments at :1769-1771/:1845\". poolCards spans :1504-1536 and never mentions auto/<model>. The cited lines sit in other functions: :1770-1771 is poolLaunchEndpoint's direct-branch comment (\"a found group answers to auto/<model>, group.go:3134\") and :1843-1846 is poolModelPicker's target-selection comment (\"a found group answers to its auto/<model>\"). The line numbers are accurate; the enclosing-function attribution is not.",
+     "suggestion": "Re-attribute the comments to poolLaunchEndpoint and poolModelPicker, not poolCards."
+    },
+    {
+     "defect_id": "F4-skill-hardrules-omitted",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "core claim C7 vs .claude/skills/extending-provider-menu/SKILL.md",
+     "evidence": "C7 says the skill \"states routing, the fit-gate checklist, and pointers only\". SKILL.md also carries a \"## Hard rules for any extension round\" section (:38-44) stating rules the guides also state (twin sync :41 vs guide-harness.md:23; no-delete-the-error :44 vs guide-harness.md:81; docs-ride-same-commit :43 vs guide-harness.md:94). C7's substantive clause still holds — SKILL.md:40 defers the contracts (\"The guides' launch invariants and bus obligations are Blockers — read them, don't summarize them here\"), so no contract text is duplicated — but the \"pointers only\" inventory is incomplete.",
+     "suggestion": "Amend C7 to acknowledge the skill's hard-rules section (procedure, not contract) alongside routing/checklist/pointers."
+    },
+    {
+     "defect_id": "F5-round1-history-unverifiable",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "core claim C4, history clause",
+     "evidence": "C4's clause \"round 1 enumerated ~40 lines; its reconcile corrected three ranges, see round1 dispositions\" is a past-round/process claim: not verifiable with Read/Grep/Glob against current state, and I did not adjudicate the historical count (the round-1 records exist at workspace/cross-source-review/runs/20261211-guides-grok/round1-dispositions.json). Disclosed per ADR #21 routing, not a verdict. Note the operative current-tree part of C4 WAS verified positively: every providers.js line citation in both guides (guide-harness.md: :4-9 :13 :18 :37 :168 :142 :374 :382 :428-429 :766 :903 :1228 :1265 :1332 :1342 :1363 :1369 :1489 :1644 :1736 :1869 :2230-2232; guide-bus.md: :13 :42 :227 :1458 :1473 :1489 :1490-1492 :1562-1566 :1567-1586 :1590 :142-169 :1424 :2101-2104 :2118-2129 :2178 :2196-2215 :2231) resolves to the named identifier and content at the live tree.",
+     "suggestion": "Route the round-1 history clause to the run records channel if it needs a verdict."
+    },
+    {
+     "defect_id": "F6-research-json-external-web",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "core claim C3, underlying sources",
+     "evidence": "C3 was verified one-directionally: the guide's fit-gate answers and trap paragraphs match docs/guide-harness.research.json claim-for-claim (env surface incl. --api-key/--auth-token 2.0.9, four base-URL points, session-token-over-XAI_API_KEY precedence, -p/--single plus TUI with the TUI-with-key gap, --resume <id>/--resume=-N, MCP per-launch NOT FOUND with ACP embedder, glibc 2.28+/no musl, cursor-agent compat name and cursor-agent update --channel grok). The research JSON's own accuracy against the live external pages (s1-s13: docs.grok.com, cursor.com/cli, cursor.com/data-use, forum thread) is outside repo state and was not checked in this leg — not verifiable with Read/Grep/Glob.",
+     "suggestion": "Treat the research JSON's external facts as sourced-but-unre-verified here; a web-capable leg must re-verify them if the guide is revised."
+    },
+    {
+     "defect_id": "het-F-assignment-prefix-unset",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-harness.md Key decisions item 3",
+     "evidence": "Item 3 says the unset works because \"assignment-prefix ordering is what makes the unset effective.\" DESIGN.md §4.1 places the adopted env -u list after rc because herdr puts agent argv in the interactive shell's \"$@\" position, and it names the assignment prefix (NAME=value … claude) as the route not taken: \"赋值前缀只能 set\" — an assignment prefix can set, not unset. The guide credits the rejected mechanism with the effect the env -u prefix is there to produce.",
+     "suggestion": "Say the env -u words sit after the outer rc because argv is in \"$@\"; keep assignment-prefix as the rejected alternative that cannot unset."
+    },
+    {
+     "defect_id": "het-F-classify-input-unified-card",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-harness.md The card a strategy receives",
+     "evidence": "That section says \"your strategy's own classify produces the {launchable, reason} verdict from that card\" after naming the unified readCards shape. providers.js:2210 calls classify before any unified card exists: harness.classify(merged, meta, row.category) is spread onto the readProviders object, and readCards at :1491-1492 only then wraps that object as payload. The strategy contract two paragraphs later correctly says classify(settings, meta, category).",
+     "suggestion": "Say classify runs on the store row (settings, meta, category) inside readProviders, and the verdict rides inside the vendor payload; do not say classify reads the unified card."
+    },
+    {
+     "defect_id": "het-F-launchargv-unified-dispatch",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-bus.md The card contract",
+     "evidence": "The card contract says \"launchArgv/launchPool dispatch on it (providers.js:2231/1869)\" where \"it\" is the unified {id, name, kind, payload, pool_prefix?} shape. launchArgv at :2237 forwards its provider argument straight to harness.launch and never reads kind, payload, or pool_prefix; the object that launch consumes for a cc-switch card is the inner readProviders card (settings at the top level). launchPool at :1869 does read pool_prefix, kind, and payload. The citation pairs a function that does not dispatch on that shape with one that does.",
+     "suggestion": "Say launchPool dispatches on the unified pool card, and launchArgv dispatches the inner provider object (the vendor payload) by harness, not by the wrapper fields."
+    },
+    {
+     "defect_id": "het-F-envkey-precedence-exception",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-harness.md Traps the research surfaced",
+     "evidence": "The auth trap concludes \"On such a machine an env-key launch is NOT this card's identity\" after the session token \"takes precedence over XAI_API_KEY\". docs/guide-harness.research.json records both that session-token sentence and \"Per-model api_key/env_key under [model.<name>] 'wins over session tokens and XAI_API_KEY'.\" A per-model env_key launch remains that card's identity while a stored session exists. The standing rule drops the exception in the file it cites as its evidence.",
+     "suggestion": "Keep the XAI_API_KEY-vs-session rule, and state the research.json exception that a per-model env_key wins over the stored session token."
+    },
+    {
+     "defect_id": "het-F-every-adr-in-section-12",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-bus.md opening paragraph vs Key decisions item 6",
+     "evidence": "The opening says \"every ADR cited here lives in its §12.\" Item 6 cites ADR-10 for the mode decision and correctly records that §12 item 10 is \"安装器不拥有布局，create-once 克隆\" while the mode decision is the §4.3 passage \"2026-11-19 定，ADR-10\". The ADR-10 this guide cites does not live in §12.",
+     "suggestion": "Qualify the opening: numbered and named §12 entries live there, and the mode ADR-10 is the §4.3 decision, not §12 item 10."
+    },
+    {
+     "defect_id": "het-F-pool-leg-still-branches",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/guide-harness.md Positioning and The strategy contract",
+     "evidence": "Positioning says a new leg \"never adds dispatch branching,\" quoting the header's \"one new entry, no call-site branching.\" The strategy contract then says a gateway harness \"adds its own pool argument builder.\" launchPool at :1883 takes that builder only through if (app === \"codex\") and otherwise always calls claudeHarness.launch; readMcps at :1015 maps every app other than codex onto enabled_claude. A third harness's pool builder and MCP column are unreachable without a new app branch.",
+     "suggestion": "Keep the HARNESS-registry rule for launchArgv, and name the existing app branches a gateway or MCP-carrying leg must extend (launchPool, readMcps)."
+    }
+   ],
+   "dispositions": [
+    {
+     "defect_id": "F1-invariant3-pointer",
+     "action": "fixed",
+     "note": "true — introduced by the F14 edit in round 1; guide-harness.md item 1 now points at invariant 2 (the handoff-secret invariant)."
+    },
+    {
+     "defect_id": "F2-recipe53-not-cited",
+     "action": "fixed",
+     "note": "frame claims defect, artifact clean — grep confirmed no guide cites provider-menu/RECIPE.md:53; C5's inventory amended in the reconcile window (RECIPE.md:17 + agent-menu/RECIPE.md:29), Run log records the refresh."
+    },
+    {
+     "defect_id": "F3-poolcards-attribution",
+     "action": "fixed",
+     "note": "frame claims defect — the line numbers were accurate, the enclosing functions were not; C1 amended to poolLaunchEndpoint (:1770-1771) and poolModelPicker (:1843-1846)."
+    },
+    {
+     "defect_id": "F4-skill-hardrules-omitted",
+     "action": "fixed",
+     "note": "frame claims defect — the skill's hard-rules section is procedure, not contract, and SKILL.md:40 explicitly defers the contracts; C7's inventory amended to include it."
+    },
+    {
+     "defect_id": "F5-round1-history-unverifiable",
+     "action": "rejected",
+     "note": "coverage disclosure — the history clause is process record, routed to the run records channel (round1-dispositions.json in this run dir); the operative current-tree part of C4 verified positively (every live providers.js citation in both guides resolves to the named identifier and content)."
+    },
+    {
+     "defect_id": "F6-research-json-external-web",
+     "action": "rejected",
+     "note": "coverage disclosure — partially closed already by round 1's two web-claim-verifier spawns (auth-precedence verified verbatim, unification narrowed and the 2.0.5 attribution fixed, evidence/ dir); the remaining unsampled external sources stay disclosed in the record's coverage notes."
+    },
+    {
+     "defect_id": "het-F-assignment-prefix-unset",
+     "action": "fixed",
+     "note": "verified against DESIGN.md §4.1 — the rejected assignment-prefix route can only set; item 3 now credits the $@ position (env -u words run after the rc's exports) and names the assignment prefix as the rejected alternative."
+    },
+    {
+     "defect_id": "het-F-classify-input-unified-card",
+     "action": "fixed",
+     "note": "verified — providers.js:2210 runs classify(merged, meta, row.category) on the store row inside readProviders, before readCards wraps it; the card section now says classify runs on the store row's (settings, meta, category) and the verdict rides inside the vendor payload."
+    },
+    {
+     "defect_id": "het-F-launchargv-unified-dispatch",
+     "action": "fixed",
+     "note": "verified — launchArgv forwards its provider to harness.launch (the inner readProviders object); launchPool reads kind/payload/pool_prefix; guide-bus.md's dispatch sentence now splits the two consumers with the corrected cites."
+    },
+    {
+     "defect_id": "het-F-envkey-precedence-exception",
+     "action": "fixed",
+     "note": "verified against the research JSON's own per-model env_key sentence (wins over session tokens and XAI_API_KEY); the trap now carries the exception and notes its config surface (the GROK_HOME experiment covers it)."
+    },
+    {
+     "defect_id": "het-F-every-adr-in-section-12",
+     "action": "fixed",
+     "note": "true — the guide's own ADR-10 collision note contradicts the blanket opening sentence; the opening now carries the exception with a pointer to item 6."
+    },
+    {
+     "defect_id": "het-F-pool-leg-still-branches",
+     "action": "fixed",
+     "note": "verified — launchPool :1883 selects the pool builder by app and readMcps :1015 maps non-codex onto the claude column; positioning now scopes the registry rule to the launchArgv face and the strategy contract names the two branches a third leg extends."
+    }
+   ]
+  }
+ ],
+ "substantive_converged": true,
+ "coverage": [
+  "core-claims-coverage: 7/7",
+  "cap=7, rounds=2",
+  "intake: narrow, span 4 claim domains, cap declared 7",
+  "operator intervention: 2026-12-11 round-2 claims refresh (reconcile window, post same-family round 2): C1 auto/<model> re-attributed (poolLaunchEndpoint/poolModelPicker comments, not poolCards), C5 citation inventory corrected (RECIPE.md:17 + agent-menu/RECIPE.md:29 — :53 was never a guide citation), C7 inventory completed (the skill's process-rules section acknowledged) — round-2 same-family findings F2/F3/F4, artifact-side clean except F1's invariant pointer (fixed in the artifact).",
+  "operator intervention: 2026-12-11 round-2 claims refresh (reconcile window, before round 2 spawns): C1/C4/C6 re-pinned to the round-1 reconciled artifact text (readMgmtReply/poolError split, five gateway states, vendor-payload shape, auto/<model> location) — the round-1 claims described the pre-reconcile artifact; the run log now shows which claims text each round judged. Artifact sha256s ride the per-round build.",
+  "operator intervention: 2026-12-11 run opened: artifact pair f0f6dd2 (unreleased), tier narrow, cap 7. Authority files snapshotted at open (authority/ dir; sha256s recorded by the tool). Different-family substrate DISCLOSURE: this run's 异源 leg is the local external harness grok 2.0.15 [unified] (cursor-agent = the same binary, both present at ~/.local/bin, session-authenticated), driven headless (-p, --output-format json) in a read-only corpus copy per the maintainer's Pi-harness precedent — the hetero_doc_review.py wrapper does NOT drive this leg, so hetero-leg events are appended by the orchestrator and the wrapper's provider_runs envelope does not apply; the swap and its rationale live in the convergence-record's coverage notes. Web presence: the guides and this record land in a public repo; the corpus copy carries no secrets (guides, DESIGN.md, RECIPE.md, cited providers.js regions, the research JSON's already-public vendor claims).",
+  "run.json present — used as-is (a stale multi-session record would be coverage-disclosed here; single-session dirs never hit it)",
+  "leg counts (sidecar): same-family 2, hetero 2",
+  "transcription provenance: 0 kind remaps at this emission (the tool emits verbatim)",
+  "schema re-validated: OK"
+ ],
+ "stalemate": false,
+ "rightness": "human_confirm_required",
+ "cap": 7,
+ "core_claims": [
+  "C1: docs/guide-bus.md § The card contract matches the code: the unified shape {id, name, kind, payload, pool_prefix?} at provider-menu/mods/provider-menu/providers.js:1489; the classification location per source — cc-switch branch returns the vendor card with classification inside payload while the gateway branch's rows are launchable by construction (panelRows hardcodes launchable:true at providers.js:2096-2104) and readCards normalizes no top-level launchable flag; all three kinds exist (cc-switch vendor cards at providers.js:1490-1492 with payload = the whole readProviders card, pool-provider and pool-group pool cards — pool-group at :1531; the auto/<model> spelling lives in poolLaunchEndpoint's direct-branch comment (:1770-1771) and poolModelPicker's target-selection comment (:1843-1846)).",
+  "C2: docs/guide-harness.md's eight launch invariants each trace to code and DESIGN.md: plantSecret dual channel and NO_CHANNEL refusal (providers.js:168/:142), INFO_REQUIRED sentinel (providers.js:2230-2232), the claude UNSET list and drops recipe (DESIGN.md §4.1), the codex Neutral table and refusal vocabulary (DESIGN.md §4.6), catalog pinning via gatewayModels (providers.js:1644), mandatory truthful audit (launchAudit providers.js:1265, carryAudit :1228), shared refusal/read-failure sources (providers.js:1332/:1342), and the D7 cross-source matrix (manager-anchored refuses, pool cards re-synthesize).",
+  "C3: the fit gate's grok-build answers in docs/guide-harness.md match the sourced claims in docs/guide-harness.research.json: the per-launch env surface (XAI_API_KEY, GROK_XAI_API_BASE_URL, GROK_MODELS_BASE_URL, GROK_DEFAULT_MODEL, -m, 2.0.9's --api-key/--auth-token), four documented base-URL override points, the auth-precedence quote (session token over XAI_API_KEY), headless -p plus TUI, --resume <id>/--resume=-N, MCP per-launch NOT FOUND, platforms glibc 2.28+ no musl; and the unification fact (cursor.com/cli banner \"Cursor is now Grok Build\", 2.0.9 creating cursor-agent when free, migration cursor-agent update --channel grok).",
+  "C4: every providers.js line citation in both guides is accurate at the current tree (the set as the guides cite it at each round — round 1 enumerated ~40 lines; its reconcile corrected three ranges, see round1 dispositions — legs verify by reading the live lines, per the not-an-infallible-source rule.",
+  "C5: every DESIGN.md and RECIPE.md citation in both guides exists with matching content (§1, §2, §3, §4.1, §4.2, §4.3, §4.5, §4.6, §5.1, §6, §7, §11, §12's ADR entries 1-3, 5-6, 11-14, 16-22, RECIPE.md:17 and agent-menu/RECIPE.md:29), and the guides' ADR-10 collision note (§4.3's ADR-10 is the mode decision; §12's numbered item 10 is the installer decision) is factually correct against DESIGN.md as it stands.",
+  "C6: docs/guide-bus.md's failure-honesty obligation matches the code's actual single sources: readFailureKind carries exactly three return strings (sqlite3/nodb/other, providers.js:1342-1347) and classifies LOCAL read failures, while the gateway's five failure sentences (four protocol states plus curl missing) classify in readMgmtReply (:1567-1586) with poolError (:1590) rendering them — the revised guide's per-archetype minima sentence (SQL = the three strings, gateway = five) is therefore truthful, and provider-menu/RECIPE.md:41/:51 state the counts with the schema-v27 pin and readMgmtReply named.",
+  "C7: the stated-once discipline holds across the delivered set: guide-harness.md defers the card contract and dim rules to guide-bus.md § The card contract and the portability judgment to its Key decisions item 6 without restating them; the routing skill .claude/skills/extending-provider-menu/SKILL.md states routing, the fit-gate checklist, and one-line invariant reminders, duplicating no contract text from the guides."
+ ],
+ "authority_ref": "/home/solosus/dev/ws-ai/herdr-provider-menu/DESIGN.md"
+}

@@ -6,9 +6,9 @@
 - 也可以连接 [magpie](https://github.com/yetone/magpie) 网关。其供应商与路由组化作启动卡。
 - 会话在本机无法继续时，复制到远程机器继续。工作区随行。
 
-在 [Herdr](https://github.com/herdrdev/herdr-app) 里启动 Claude Code 与 Codex。每次启动使用 [cc-switch](https://github.com/farion1231/cc-switch) 里的一个供应商身份。终端并行运行，互不影响。全局配置保持不变。一个终端跑 DeepSeek，旁边的终端跑 Kimi，都可以。会话也可以连同工作区移到另一台机器，以另一个供应商身份恢复。面板也可以从 magpie 网关取供应商。点一张网关卡，会话即对网关启动，使用网关自己的模型目录。尚未接入网关的机器从同一次点击接入。
+在 [Herdr](https://github.com/herdrdev/herdr-app) 里启动 Claude Code、Codex 与 Grok。每次启动使用 [cc-switch](https://github.com/farion1231/cc-switch) 里的一个供应商身份。终端并行运行，互不影响。全局配置保持不变。一个终端跑 DeepSeek，旁边的终端跑 Kimi，都可以。会话也可以连同工作区移到另一台机器，以另一个供应商身份恢复。面板也可以从 magpie 网关取供应商。点一张网关卡，会话即对网关启动，使用网关自己的模型目录。尚未接入网关的机器从同一次点击接入。
 
-Claude Code 与 Codex 已在 sandbox 与真机（macOS、Linux）验证，跨机启动一并验证。网关源已在真机双 harness 验证。会话复制已在真机端到端验证。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态。[REVIEW.md](REVIEW.md) 记录验证过程。
+Claude Code 与 Codex 已在 sandbox 与真机（macOS、Linux）验证；Grok 已在 sandbox 验证，首次真机启动在下一轮验证。跨机启动一并验证。网关源已在真机双 harness 验证。会话复制已在真机端到端验证。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态。[REVIEW.md](REVIEW.md) 记录验证过程。
 
 <p><img src="agent-menu/preview.png" width="640" alt="带网关分节的 + 菜单"></p>
 
@@ -21,7 +21,7 @@ Claude Code 与 Codex 已在 sandbox 与真机（macOS、Linux）验证，跨机
 - Herdr 桌面应用。这是一个 Herdr mod，不是独立应用。
 - cc-switch（在其中配好供应商），或 magpie 网关作身份源。两者二选一，面板按机器选一个源。cc-switch 仍是编辑其供应商的唯一入口。magpie server 由你自行架设。mod 只验证你给出的 endpoint，从不配置网络。
 - 每台显示 cc-switch 菜单的机器装有 `sqlite3`；运行面板的机器装有 `curl`（网关视图经它读取）。macOS 自带 sqlite3。Linux 上执行 `sudo apt install sqlite3`。
-- CLI 本体。`claude` 与 `codex` 装在它们运行的机器上。
+- CLI 本体。`claude`、`codex` 与 `grok` 装在它们运行的机器上。
 
 ## 安装
 
