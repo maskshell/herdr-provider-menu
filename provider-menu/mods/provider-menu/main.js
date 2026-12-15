@@ -1766,7 +1766,12 @@ export default class ProviderMenu extends View {
       // runs on the panel host, so a saved profile starts bound to "" (the
       // Herdr host); the F-η replace path re-stamps it through this same
       // literal. Never a form field.
-      all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey, bound: "" };
+      // An empty launch key on a loopback-endpoint profile stores "magpie" —
+      // the gateway's own PUBLISHED placeholder (its Connect page shows it
+      // and says any value works), not a minted or invented credential
+      // (ADR 26 P5 stays honest). Beyond loopback validation already
+      // refused the empty field.
+      all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey || (isLocalGateway(profile) ? "magpie" : ""), bound: "" };
       setShared(POOLS, all);
       // The first pool flips the panel's view to it (machines with no
       // recorded choice only — a deliberate cc-switch record stands).
@@ -1797,8 +1802,8 @@ export default class ProviderMenu extends View {
         .child(field("id", "gateway id", "a short slug — lowercase letters, digits, dashes; reusing an existing id updates that profile"))
         .child(field("name", "display name (optional)", ""))
         .child(field("endpoint", "endpoint", "a bare host speaks http:// — prefix https:// (or run a tunnel) when this crosses an untrusted network"))
-        .child(field("adminKey", "admin key", "admin “any” gateway key, made once on the server — reads the gateway only"))
-        .child(field("launchKey", "launch key", "a regular enabled gateway key — launches use this, never the admin key")))
+        .child(field("adminKey", "admin key", "an admin gateway key — loopback endpoints pass with level local (magpie gateway-key admin <id> local), other machines need any — reads the gateway only"))
+        .child(field("launchKey", "launch key", "a regular enabled gateway key — launches use this, never the admin key; on a loopback endpoint (this machine) no launch key is needed — leave empty and “magpie”, the gateway's own placeholder, is stored")))
       // The local-gateway hint (C2): shown only while a gateway answers on
       // this machine's default address AND no recorded profile already speaks
       // it (the decision suppresses every loopback spelling of the address).

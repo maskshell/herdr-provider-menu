@@ -75,6 +75,7 @@ export const HOOKS = "provider-menu.hooks";
 /// API is read from there), so they are not per-machine — one pool serves
 /// every machine. Written by the panel's Connect flow; read by the source
 /// layer (docs/arch-magpie-source.md §3.1, §5).
+/// a loopback-endpoint profile may carry launchKey "magpie", the gateway's published placeholder (no launch key is needed on loopback)
 export const POOLS = "provider-menu.pools";
 
 /// shared() key for the per-machine active source ("" = this machine):
@@ -2061,7 +2062,7 @@ function poolError(reply) {
   if (reply.reason === "invalid-key")
     return "the gateway does not accept this admin key — check the profile's two keys";
   if (reply.reason === "not-admin")
-    return "reading the gateway needs an admin “any” key (magpie gateway-key admin <id> any, made once) — a plain sharing key gets this refusal";
+    return "reading the gateway needs an admin key (magpie gateway-key admin <id> local — or any, for other machines) — a plain sharing key gets this refusal";
   if (reply.reason === "allowed-ips")
     return "the gateway's Allowed addresses refused this machine — add the panel host's address to the list";
   if (reply.reason === "no-curl")
@@ -2852,8 +2853,11 @@ export async function officialLoginFact(card, app, machine, memo = null) {
 /// Validate the Connect-pool form (pure, for the rig): a null return means
 /// the profile is writable as-is, a string is the sentence the dialog shows.
 /// The pool id becomes the profile key AND the model namespace prefix, so it
-/// is a slug; the two keys are both required — admin “any” for reading the
-/// pool, the launch gateway key for launching (D2/D4).
+/// is a slug. The admin key is always required — a loopback-endpoint profile
+/// passes with admin level local, any other endpoint needs “any”. The launch
+/// key is required only beyond loopback: magpie trusts loopback peers with
+/// any token, so an empty launch key stores the gateway's published
+/// placeholder (D2/D4; ADR 28).
 export function validPoolProfile(p) {
   if (!p || typeof p !== "object") return "fill in the gateway's details";
   const id = String(p.id ?? "").trim();
@@ -2864,8 +2868,18 @@ export function validPoolProfile(p) {
   // the query onto every API URL and store the browser secret in the
   // profile. The endpoint is the gateway's own origin, never the link.
   if (endpoint.includes("?")) return "the endpoint is the gateway's own address (scheme, host, port) — not the web page's link: drop the ?k= part, that k is the browser sign-in secret";
-  if (!String(p.adminKey ?? "").trim()) return "the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <id> any)";
-  if (!String(p.launchKey ?? "").trim()) return "the launch key is required — a regular enabled gateway key (never reuse the admin key for launches)";
+  // The admin key is NEVER optional (magpie admin.go: the management API
+  // refuses keyless and plain-key callers before the peer test) — but the
+  // LEVEL splits by the class the binding feature already names: a
+  // loopback-endpoint profile's reads ride loopback peers forever (it is
+  // bound to its machine), and loopback peers pass with admin level local.
+  if (isLocalGateway(p) && !String(p.adminKey ?? "").trim()) return "the admin key is required even from this machine — an admin gateway key made once via CLI (magpie gateway-key admin <id> local)";
+  if (!isLocalGateway(p) && !String(p.adminKey ?? "").trim()) return "the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <id> any)";
+  // Beyond loopback a launch key is load-bearing (remote peers need an
+  // enabled gateway key); on a loopback-endpoint profile every launch rides
+  // a loopback peer — magpie accepts any token — so the save site stores
+  // the placeholder and this check steps aside.
+  if (!isLocalGateway(p) && !String(p.launchKey ?? "").trim()) return "the launch key is required — a regular enabled gateway key (never reuse the admin key for launches)";
   return null;
 }
 

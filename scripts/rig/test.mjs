@@ -1498,7 +1498,15 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify(wrapped));
 
   herdr.setShared(prov.POOLS, { nas: nas("gk-share") });
-  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /admin “any” key/, "a sharing key reads as not-admin (403 gateway_key_not_admin)");
+  // [LB1] D-B′ co-change (honest, reported — not a weakening): the not-admin
+  // copy retires the “any”-only spelling (an admin key at level local serves
+  // loopback), so the old /admin “any” key/ span would go permanently RED
+  // once D-B′ lands. The regex now pins the shared head + tail — "needs an
+  // admin … key" + "a plain sharing key gets this refusal", each unique to
+  // the not-admin state among poolError's four states — holding across the
+  // rewrite at equal-or-stronger discrimination; the NEW copy's exact bytes
+  // are pinned verbatim by LB1's poolError pin at the end of this rig.
+  await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /needs an admin .*key.*a plain sharing key gets this refusal/, "a sharing key reads as not-admin (403 gateway_key_not_admin)");
   herdr.setShared(prov.POOLS, { nas: nas("mk-bad") });
   await assert.rejects(() => prov.readCards("magpie", "A", "claude", "nas"), /does not accept this admin key/, "an unknown key reads as invalid (401)");
   process.env.MAGPIE_RIG_MODE = "allowed-ips";
@@ -3963,4 +3971,115 @@ async function withDeadShm(tmpdir, run) {
     ok("RF1 hardening (finding 2): the `current`-built status line is pinned positively (main.js:883) — the exact construction must exist, not merely the absence of the old literal");
   }
   ok("RF1: gateway status line follows chip selection (chip-follow fix) — the status-row read is scoped by s.id === current (protecting both consumers, the line and the usage note), the line spells `current` (never s?.id), and the chip click notifies before refreshing");
+}
+
+// [LB1] (loopback credential truth — D-B′): the Connect dialog's credential
+// rules drop to the binding feature's own least-privilege class — an admin
+// key stays required on EVERY endpoint (the gateway's admin API is never
+// keyless, not even from this machine), but on a loopback endpoint it is
+// minted at level local, because magpie trusts loopback peers with any
+// token (magpie admin.go:55-75 + research doc
+// docs/magpie-loopback-keys.research.md F1/F4). The launch key therefore
+// retires on loopback — the stored "magpie" is the gateway's published
+// placeholder, not a minted credential — while other machines still need
+// the admin “any” key and a regular enabled launch key, unchanged. RED
+// phase (at authoring time, against the pre-D-B′ source): validPoolProfile
+// required both keys unconditionally (providers.js:2867-2868), the save
+// literal stored launchKey verbatim (main.js:1769), the field hints and
+// poolError's not-admin sentence spoke “any”-only copy (main.js:1800-1801,
+// providers.js:2064) — every positive pin below is absent and every
+// negative pin's old shape is present. Twin note: the SAME edits land
+// byte-identically in agent-menu's providers.js — the rig's FIRST pin (the
+// self-sync byte-identity check at the top of this file) enforces that
+// identity, so the positive pins read provider-menu's canonical file while
+// the negative pins sweep BOTH twins (defense-in-depth against any future
+// restructuring of the sync block). The readCards not-admin pin above rode
+// this round as its one honest co-change (re-pointed to the shared head +
+// tail of the rewritten sentence); the new copy's exact bytes are pinned
+// here.
+{
+  const pvSrc = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  const twinSrc = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/providers.js"), "utf8");
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const pvLines = pvSrc.split("\n");
+  const LOCAL_ADMIN = "if (isLocalGateway(p) && !String(p.adminKey ?? \"\").trim()) return \"the admin key is required even from this machine — an admin gateway key made once via CLI (magpie gateway-key admin <id> local)\";";
+  const REMOTE_ADMIN = "if (!isLocalGateway(p) && !String(p.adminKey ?? \"\").trim()) return \"the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <id> any)\";";
+  const REMOTE_LAUNCH = "if (!isLocalGateway(p) && !String(p.launchKey ?? \"\").trim()) return \"the launch key is required — a regular enabled gateway key (never reuse the admin key for launches)\";";
+  const SAVE_LINE = "all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey || (isLocalGateway(profile) ? \"magpie\" : \"\"), bound: \"\" };";
+  const HINT_ADMIN = ".child(field(\"adminKey\", \"admin key\", \"an admin gateway key — loopback endpoints pass with level local (magpie gateway-key admin <id> local), other machines need any — reads the gateway only\"))";
+  const HINT_LAUNCH = ".child(field(\"launchKey\", \"launch key\", \"a regular enabled gateway key — launches use this, never the admin key; on a loopback endpoint (this machine) no launch key is needed — leave empty and “magpie”, the gateway's own placeholder, is stored\")))";
+  const POOLERROR_NOT_ADMIN = "return \"reading the gateway needs an admin key (magpie gateway-key admin <id> local — or any, for other machines) — a plain sharing key gets this refusal\";";
+  const OLD_UNGUARDED_ADMIN = "if (!String(p.adminKey ?? \"\").trim()) return \"the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <id> any)\";";
+  const OLD_UNGUARDED_LAUNCH = "if (!String(p.launchKey ?? \"\").trim()) return \"the launch key is required — a regular enabled gateway key (never reuse the admin key for launches)\";";
+  const OLD_SAVE_LINE = "all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey, bound: \"\" };";
+  const OLD_HINT_ADMIN = ".child(field(\"adminKey\", \"admin key\", \"admin “any” gateway key, made once on the server — reads the gateway only\"))";
+  const OLD_POOLERROR_NOT_ADMIN = "return \"reading the gateway needs an admin “any” key (magpie gateway-key admin <id> any, made once) — a plain sharing key gets this refusal\";";
+  assert.ok(pvLines.find(l => l.trim() === LOCAL_ADMIN),
+    "LB1 P2: the loopback admin refusal must exist as its own guarded line — a line trimmed to exactly the isLocalGateway(p) && adminKey guard (providers.js:2867 then); loopback is NOT a keyless pass — the admin API is never keyless (magpie admin.go:55-75) — but this machine's key is minted at level local via CLI (magpie gateway-key admin <id> local), so the “any”-only refusal no longer speaks for it");
+  ok("LB1 P2 (a): the loopback admin refusal is its own isLocalGateway-guarded line (level-local CLI copy, providers.js:2867)");
+  assert.ok(pvLines.find(l => l.trim() === REMOTE_ADMIN),
+    "LB1 P2: the OTHER-machines admin refusal must keep its own guarded line — a line trimmed to exactly the !isLocalGateway(p) && adminKey guard (providers.js:2867 then); a remote machine has no loopback trust, so the admin “any” requirement and its made-once-on-the-server copy survive verbatim there");
+  ok("LB1 P2 (b): the other-machines admin refusal keeps the !isLocalGateway-guarded line (“any” copy verbatim, providers.js:2867)");
+  assert.ok(pvLines.find(l => l.trim() === REMOTE_LAUNCH),
+    "LB1 P2: the launch-key refusal must be loopback-guarded — a line trimmed to exactly the !isLocalGateway(p) && launchKey guard (providers.js:2868 then); on a loopback endpoint the gateway serves any token from a loopback peer (magpie admin.go:55-75), so requiring a launch key there would demand a credential the gateway does not need");
+  ok("LB1 P2 (c): the launch-key refusal is loopback-guarded — optional on this machine's own endpoint, required elsewhere (providers.js:2868)");
+  assert.ok(panel.split("\n").find(l => l.trim() === SAVE_LINE),
+    "LB1 P3: the save literal must stamp the placeholder for a loopback profile's empty launch key — a line trimmed to exactly the launchKey || (isLocalGateway(profile) ? \"magpie\" : \"\") construction (main.js:1769); the stored \"magpie\" is the gateway's own published placeholder (never a minted credential), and the empty string keeps remote profiles' stored shape honest");
+  ok("LB1 P3: the save literal stamps launchKey || \"magpie\" on loopback, \"\" elsewhere (main.js:1769) — the placeholder, not a credential");
+  assert.ok(panel.split("\n").find(l => l.trim() === HINT_ADMIN),
+    "LB1 P4: the admin-key field hint must state the two-level truth — a line trimmed to exactly the new adminKey hint (main.js:1800): loopback endpoints pass with level local (magpie gateway-key admin <id> local), other machines need any; the old “any”-only copy over-asked this machine's operator");
+  ok("LB1 P4 (a): the admin-key hint speaks level-local-for-loopback / any-elsewhere (main.js:1800)");
+  assert.ok(panel.split("\n").find(l => l.trim() === HINT_LAUNCH),
+    "LB1 P4: the launch-key field hint must state the loopback exemption and the stored placeholder — a line trimmed to exactly the new launchKey hint (main.js:1801): no launch key is needed on this machine's own endpoint, and an empty field saves as \"magpie\", the gateway's published placeholder");
+  ok("LB1 P4 (b): the launch-key hint states the loopback exemption and the \"magpie\" placeholder (main.js:1801)");
+  assert.ok(pvLines.find(l => l.trim() === POOLERROR_NOT_ADMIN),
+    "LB1 P5: poolError's not-admin sentence must name the level-local mint and the any-for-other-machines fallback — a line trimmed to exactly the new return (providers.js:2064); the old “any”-only sentence sent a loopback operator to a server-side any-key mint they do not need");
+  ok("LB1 P5: poolError's not-admin sentence names gateway-key admin <id> local — or any, for other machines (providers.js:2064)");
+  assert(pvSrc.includes("admin level local, any other endpoint needs “any”"),
+    "LB1 P1: validPoolProfile's doc comment must state the truth table — the comment must contain \"admin level local, any other endpoint needs “any”\" (providers.js:2852-2856 then said both keys unconditional); the comment is the reader's map to the guarded-refusal shape the P2 pins above enforce");
+  ok("LB1 P1: validPoolProfile's doc comment states admin level local, any other endpoint needs “any” (providers.js:2852-2856)");
+  assert(pvSrc.includes("published placeholder"),
+    "LB1 P6: the /// POOLS shape doc must disclose the placeholder — the block (providers.js:73-78 then) must contain \"published placeholder\", so a reader of the stored shape knows a \"magpie\" launchKey is the gateway's published marker, not a minted secret");
+  ok("LB1 P6: the /// POOLS doc discloses the published placeholder (providers.js:73-78)");
+  assert(!pvSrc.includes(OLD_UNGUARDED_ADMIN) && !twinSrc.includes(OLD_UNGUARDED_ADMIN),
+    "LB1 negative: the old unguarded admin refusal — the unconditional !String(p.adminKey ?? \"\").trim() line (providers.js:2867 then) — must be gone from BOTH providers.js twins; its survival anywhere would keep demanding an any-key mint from this machine's own operator");
+  ok("LB1 negative (admin): the old unguarded admin refusal line is gone from both providers.js twins");
+  assert(!pvSrc.includes(OLD_UNGUARDED_LAUNCH) && !twinSrc.includes(OLD_UNGUARDED_LAUNCH),
+    "LB1 negative: the old unguarded launch refusal — the unconditional !String(p.launchKey ?? \"\").trim() line (providers.js:2868 then) — must be gone from BOTH providers.js twins; its survival would re-require a launch key the loopback gateway does not need");
+  ok("LB1 negative (launch): the old unguarded launch refusal line is gone from both providers.js twins");
+  assert(!panel.includes(OLD_SAVE_LINE),
+    "LB1 negative: the old save literal — launchKey: profile.launchKey with no placeholder fallback (main.js:1769) — must be gone from main.js; a stored empty-string launch key on a loopback profile would then read as an unfilled form forever");
+  ok("LB1 negative (save): the old verbatim-launchKey save literal is gone from main.js");
+  assert(!pvSrc.includes(OLD_POOLERROR_NOT_ADMIN) && !twinSrc.includes(OLD_POOLERROR_NOT_ADMIN),
+    "LB1 negative: the old not-admin sentence — the “any”-only poolError line (providers.js:2064) — must be gone from BOTH providers.js twins; the panel hint row shows poolError verbatim, so the stale sentence would keep misdirecting loopback operators");
+  ok("LB1 negative (poolError): the old “any”-only not-admin sentence is gone from both providers.js twins");
+  assert(!panel.includes(OLD_HINT_ADMIN),
+    "LB1 negative: the old admin-key field hint — the “any”-only, made-once-on-the-server copy (main.js:1800) — must be gone from main.js; the dialog is the operator's first instruction surface and must not teach the over-asked shape");
+  ok("LB1 negative (hint): the old “any”-only admin-key hint is gone from main.js");
+  // [LB1 behavioral] — outer-review Finding 2: the pins above are all
+  // source-literal pins; the composition "pure validator × loopback form" is
+  // never executed, so a text-preserving regression (reverting the D-B′
+  // guards while keeping every literal above byte-identical) would pass all
+  // 14 literal pins. These three execute validPoolProfile against the loopback
+  // form, importing the LIVE canonical source the way the T7 block above does
+  // (the self-sync block at the top copies provider-menu's providers.js here
+  // before any dynamic import). Honest green: the working tree already
+  // carries the converged D-B′ implementation (rig 178/0 before this
+  // sub-block), so these are GREEN-on-arrival post-review hardening pins,
+  // not a new RED cycle. No try/catch: validPoolProfile is pure and never
+  // throws for object input — every field read is String(x ?? ""), and
+  // isLocalGateway guards its own URL parse (providers.js:2861-2884,
+  // 1857-1871; read and confirmed before wiring).
+  const prov = await import("./providers.js");
+  const loopForm = { id: "loop", name: "", endpoint: "http://127.0.0.1:3425", adminKey: "k", launchKey: "" };
+  assert.equal(prov.validPoolProfile(loopForm), null,
+    "a loopback form with an empty launch key must validate — validPoolProfile's launch-key refusal is guarded by !isLocalGateway, so the pure validator × loopback form composition passes (the D-B′ relaxation); a reversion to the unconditional launch check would return the refusal string here");
+  ok("LB1 behavioral (relaxation): the loopback form with an empty launch key validates — the !isLocalGateway-guarded launch refusal steps aside (providers.js:2882)");
+  assert.match(String(prov.validPoolProfile({ ...loopForm, adminKey: "" })), /even from this machine/,
+    "the same loopback form with an empty admin key must still refuse — the admin key stays required on loopback (the admin API is never keyless), refused with the local-level sentence (admin level local); the !isLocalGateway-guarded admin line is the loopback side of the pair, not an exemption");
+  ok("LB1 behavioral (admin level local): the admin key stays required on loopback — refused with the level-local sentence (providers.js:2876)");
+  assert.match(String(prov.validPoolProfile({ ...loopForm, endpoint: "http://nas:3425" })), /the launch key is required/,
+    "the same form off loopback must still refuse without a launch key — the !isLocalGateway guard's negative side: the non-loopback launch-key requirement survives D-B′ unchanged, so the relaxation never leaks past this machine");
+  ok("LB1 behavioral (negative side): the same form off loopback still refuses without a launch key — the non-loopback requirement survives (providers.js:2882)");
+  ok("LB1: loopback credential truth (D-B′) — the admin key is required everywhere but minted at level local on loopback (magpie trusts loopback peers with any token, admin.go:55-75), the launch key retires there and the save stamps the gateway's published placeholder \"magpie\", other machines keep “any” + a regular launch key, and both doc comments state the truths; the readCards not-admin pin above rode this round as its one honest co-change");
 }
