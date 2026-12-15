@@ -431,37 +431,74 @@ export function launchSettings(provider, liveText) {
 ///   missing dir) → null: the caller refuses with the shared not-on-device
 ///   sentence — never a silent plain-start on whatever login happens to be
 ///   live.
-/// One resolver, two consumers: the launch leg pins or refuses, and
+/// One resolver, three consumers: the launch leg pins or refuses,
 /// officialSessionRoot places copied sessions under the dir the launch would
-/// pin (null there too for ② — the plain leg reads the default home).
+/// pin (null there too for ② — the plain leg reads the default home), and
+/// officialLoginFact maps the same shapes to the §7.5 presence display.
 async function claudeAccountLeg(card, machine) {
+  const s = await claudeAccountShape(card, machine, null);
+  if (!s || s.shape === "off-device") return null;
+  if (s.shape === "default-slot") return { plain: true };
+  return { dir: s.dir };
+}
+
+/// The per-machine claude_accounts.json table (null when absent/unusable).
+/// `memo` promise-memoizes the read so one panelRows refresh (one
+/// readProviders call) reads the file once for that machine's bound cards;
+/// standalone callers pass nothing and read their own.
+async function claudeAccountTable(machine, memo) {
+  if (memo && memo.table) return memo.table;
+  const read = (async () => {
+    const tableText = await readText(machine, ".cc-switch/claude_accounts.json", home() + "/.cc-switch/claude_accounts.json");
+    const table = parse(tableText ?? "", null);
+    return table && typeof table === "object" && !Array.isArray(table) ? table : null;
+  })();
+  if (memo) memo.table = read;
+  return read;
+}
+
+/// The default slot's login as upstream Slot::global_config resolves it
+/// (store.rs:51-61, Claude Code's own convention): a non-empty legacy
+/// ~/.claude/.config.json wins; otherwise the default slot's profile is
+/// ~/.claude.json at the HOME ROOT. Returns null when neither names an
+/// account, else { key: "<accountUuid>:<organizationUuid>", email } — the
+/// identity the bound shape-② test compares, and the email the §7.5
+/// plain-card fact labels with.
+async function claudeSlotLogin(machine) {
+  const legacy = await readText(machine, ".claude/.config.json", home() + "/.claude/.config.json");
+  const text = legacy != null && legacy.trim() !== ""
+    ? legacy
+    : await readText(machine, ".claude.json", home() + "/.claude.json");
+  const slot = parse(text ?? "", null);
+  const oauth = slot && typeof slot === "object" && !Array.isArray(slot) ? slot.oauthAccount : null;
+  const field = v => (typeof v === "string" ? v.trim() : "");
+  const account = oauth && typeof oauth === "object" ? field(oauth.accountUuid) : "";
+  if (!account) return null;
+  return { key: account + ":" + field(oauth.organizationUuid), email: field(oauth.email) };
+}
+
+/// The four shapes claudeAccountLeg's docstring spells out, resolved ON THE
+/// MACHINE and returned discriminated so the leg decision and the §7.5
+/// display map the same facts without re-reading: ① dir-login (dir on disk
+/// with a detectable login; email is the table entry's), ② default-slot
+/// (the account IS the default slot's identity), ③ dir-bare (dir on disk,
+/// no login, a foreign default slot), ④ off-device (no table row, invalid
+/// local_id, missing dir). The leg decisions live in claudeAccountLeg, the
+/// display map in officialLoginFact — this function decides nothing.
+async function claudeAccountShape(card, machine, memo) {
   const key = String(card.accountId ?? "");
-  const tableText = await readText(machine, ".cc-switch/claude_accounts.json", home() + "/.cc-switch/claude_accounts.json");
-  const table = parse(tableText ?? "", null);
-  const row = table && typeof table === "object" && !Array.isArray(table) ? table[key] : null;
+  const table = await claudeAccountTable(machine, memo);
+  const row = table ? table[key] : null;
   const localId = row && typeof row === "object" && !Array.isArray(row) ? row.local_id : null;
-  if (typeof localId !== "string" || !/^[0-9a-f]{32}$/.test(localId)) return null;
+  if (typeof localId !== "string" || !/^[0-9a-f]{32}$/.test(localId)) return { shape: "off-device" };
   const rel = ".cc-switch/claude-accounts/" + localId + "/config";
   const dir = (await machineHome(machine)) + "/" + rel;
-  if ((await exec("sh", ["-c", "test -d " + shellQuote(dir)], { on: machine })).code !== 0) return null;
-  if (await readText(machine, rel + "/.credentials.json", home() + "/" + rel) != null) return { dir };
-  const slotIdentity = async () => {
-    // Upstream Slot::global_config (store.rs:51-61, Claude Code's own
-    // convention): a non-empty legacy ~/.claude/.config.json wins; otherwise
-    // the default slot's profile is ~/.claude.json at the HOME ROOT.
-    const legacy = await readText(machine, ".claude/.config.json", home() + "/.claude/.config.json");
-    const text = legacy != null && legacy.trim() !== ""
-      ? legacy
-      : await readText(machine, ".claude.json", home() + "/.claude.json");
-    const slot = parse(text ?? "", null);
-    const oauth = slot && typeof slot === "object" && !Array.isArray(slot) ? slot.oauthAccount : null;
-    const field = v => (typeof v === "string" ? v.trim() : "");
-    const account = oauth && typeof oauth === "object" ? field(oauth.accountUuid) : "";
-    if (!account) return null;
-    return account + ":" + field(oauth.organizationUuid);
-  };
-  if ((await slotIdentity()) === key) return { plain: true };
-  return { dir };
+  if ((await exec("sh", ["-c", "test -d " + shellQuote(dir)], { on: machine })).code !== 0) return { shape: "off-device" };
+  const email = row && typeof row.email === "string" ? row.email.trim() : "";
+  if (await readText(machine, rel + "/.credentials.json", home() + "/" + rel) != null)
+    return { shape: "dir-login", dir, email };
+  if ((await claudeSlotLogin(machine))?.key === key) return { shape: "default-slot", email };
+  return { shape: "dir-bare", dir };
 }
 
 const claudeHarness = {
@@ -1802,16 +1839,14 @@ export function poolProfiles() {
   return p && typeof p === "object" && !Array.isArray(p) ? p : {};
 }
 
-/// Forget a pool profile (the panel's arm-to-confirm "forget" control): the
-/// profile goes, and every machine's provision record for it (MAGPIE_OK)
-/// goes with it — a re-connect starts clean instead of skipping straight to
-/// "connected" off a stale record.
-export function forgetPool(poolId) {
-  const all = shared(POOLS);
-  if (all && typeof all === "object" && !Array.isArray(all)) {
-    delete all[String(poolId)];
-    setShared(POOLS, all);
-  }
+/// The all-machine provision-memory sweep for one pool id (F-η, C3): the
+/// loop forgetPool owned, extracted so a REPLACED profile (connectDialog
+/// save with an existing id) sweeps too — the machines' remembered choices
+/// were made under the gateway that answered the id then, and a new gateway
+/// behind the same id must not inherit them. Drops the pool's record on
+/// every machine, prunes empty per-machine husks, and writes nothing when
+/// nothing matched (a no-op, never a clobber).
+export function sweepProvisionMemory(poolId) {
   const ok = shared(MAGPIE_OK);
   if (ok && typeof ok === "object" && !Array.isArray(ok)) {
     let touched = false;
@@ -1824,6 +1859,20 @@ export function forgetPool(poolId) {
     }
     if (touched) setShared(MAGPIE_OK, ok);
   }
+}
+
+/// Forget a pool profile (the panel's arm-to-confirm "forget" control): the
+/// profile goes, and every machine's provision record for it (MAGPIE_OK)
+/// goes with it — a re-connect starts clean instead of skipping straight to
+/// "connected" off a stale record. The sweep itself is sweepProvisionMemory
+/// (C3: it exists once — the replace path delegates to the same one).
+export function forgetPool(poolId) {
+  const all = shared(POOLS);
+  if (all && typeof all === "object" && !Array.isArray(all)) {
+    delete all[String(poolId)];
+    setShared(POOLS, all);
+  }
+  sweepProvisionMemory(poolId);
 }
 
 /// What each machine has: {ccswitch, magpie}. ccswitch probes the db FILE
@@ -2132,13 +2181,17 @@ export async function poolLaunchEndpoint(machine, profile, poolId) {
     // client, or a stranger on the port — the one loopback refusal in
     // magpie's guards (a locally-known expired key) cannot fire, the launch
     // key is never a local key
+    // F-α: the client notes name the LAUNCH machine's client — "the
+    // machine's" only stays when the launch is this machine's own (machine
+    // falsy); the loopback-unconfirmed note names no client, so it stands.
+    const whose = machine ? machine + "'s" : "the machine's";
     if (await localJoined(machine, id))
-      note = "the machine's client has gateway " + id + " joined but its loopback did not confirm this gateway — launching direct against " + base;
+      note = whose + " client has gateway " + id + " joined but its loopback did not confirm this gateway — launching direct against " + base;
     else {
       note = "the machine's loopback gateway did not confirm this gateway — its client may serve another gateway; launching direct against " + base;
       if (!v.reason) {
         const theirs = v.ids.map(x => x.split("/")[0]).find(p => p && p !== id);
-        if (theirs) note = "the machine's client serves gateway " + theirs + ", not " + id + " — launching direct against " + base;
+        if (theirs) note = whose + " client serves gateway " + theirs + ", not " + id + " — launching direct against " + base;
       }
     }
   }
@@ -2154,6 +2207,24 @@ export async function poolLaunchEndpoint(machine, profile, poolId) {
   // real deployment; a found group answers to auto/<model>, group.go:3134)
   return note ? { mode: "direct", endpoint: base, note, ids: p4.ids, windows: p4.windows, outputs: p4.outputs, names: p4.names, backends: p4.backends }
     : { mode: "direct", endpoint: base, ids: p4.ids, windows: p4.windows, outputs: p4.outputs, names: p4.names, backends: p4.backends };
+}
+
+/// The pool launch notice body, composed once (F-α, C1): leg sentence + pin
+/// segment + loginBacked suffix, so the panel's doPoolLaunch renders one
+/// call and keeps only its auditNote suffix. The loopback leg names the
+/// LAUNCH machine's own gateway — "<machine>'s" when the launch rides
+/// another machine, today's "this machine's" words when machine is falsy;
+/// the direct leg keeps today's wording (endpoint + w.note after an em
+/// dash). A pinned model rides as " on <model>" in place of the /model
+/// hint, and the host-quota sentence appends when info.loginBacked rose.
+/// No validity wording anywhere.
+export function poolLaunchNote(p, w, info, machine) {
+  const pinned = info?.model ? " on " + info.model
+    : " — no model pinned: /model <provider>/<model> inside the session (the gateway turns away unknown ids)";
+  return (w.mode === "loopback"
+    ? p.name + ": launched on " + (machine ? machine + "'s" : "this machine's") + " own magpie gateway"
+    : p.name + ": launched direct against " + (w.endpoint ?? "the gateway") + (w.note ? " — " + w.note : "")) + pinned
+    + (info?.loginBacked ? " — this model serves the gateway host's own login: its quota is consumed on the gateway host" : "");
 }
 
 /// Values that would break the single-quoted TOML spell (or the shell) —
@@ -2500,21 +2571,42 @@ export async function poolProvisionArgv(machine, poolId, install, launchArgv, ag
     : join)];
 }
 
+/// The family-fit display resolution of a pool row (F-β, C5 — pure, for the
+/// rig; display-only, it never gates a launch — dim-not-hide, research doc
+/// plan 6): "own" when the payload's own account backs THIS harness's
+/// family, "other" for a foreign one (vocabulary-free — any agent id the
+/// mod has no section for lands here safely), "any" when no account rides
+/// the payload or the account is plugin-backed (builtin truthy — the
+/// gateway translates, so the card is family-agnostic). WSL on the account
+/// is a display suffix (·wsl), never a fit input.
+export function poolFamilyFit(payload, app) {
+  const account = payload?.account;
+  if (!account) return "any";
+  if (account.builtin) return "any";
+  if (account.agent === app) return "own";
+  return "other";
+}
+
 /// The panel's rows for one machine+app — the source seam, one call: the
-/// incumbent cc-switch rows verbatim (byte-for-byte what readProviders
-/// returned before this round), or pool rows normalized to the same render
+/// incumbent cc-switch rows verbatim (apart from the official rows'
+/// loginFact enrichment readProviders' §7.5 post-step applies), or pool
+/// rows normalized to the same render
 /// contract ({name, current:false, launchable:true} plus the fields the
 /// launch branch reads). The pool list is harness-independent (D3): every
 /// harness section shows it, the click's app picks the leg. poolId null =
 /// the first recorded pool (the picker refines this in T5).
 export async function panelRows(machine, app, poolId = null) {
   const source = activeSource(machine, await sourceDetect(machine));
-  if (source !== "magpie") return readProviders(machine, app);
+  if (source !== "magpie") return readProviders(machine, app); // cc-switch rows — loginFact rides readProviders' §7.5 post-step
   const pool = String(poolId ?? Object.keys(poolProfiles())[0] ?? "");
   if (!pool || !poolProfiles()[pool]) return [];
   return (await readCards("magpie", machine, app, pool)).map(c => ({
     name: c.name, current: false, launchable: true, reason: "",
     kind: c.kind, pool_prefix: c.pool_prefix, payload: c.payload,
+    // F-β: the payload's own account raises the family-fit question; rows
+    // without one stay untouched (fit absent == the "any" state — no tag
+    // change, no dim), the shape the render-contract rows pin verbatim.
+    ...(c.payload?.account ? { fit: poolFamilyFit(c.payload, app) } : {}),
   }));
 }
 
@@ -2622,6 +2714,64 @@ export async function officialSessionRoot(card, app, machine) {
   return null;
 }
 
+/// The ccOverrideDir-resolved live home of one family, absolutized the way
+/// the keyed codex leg reads its files (a relative override joins the
+/// machine home; the tilde forms ccOverrideDir already expanded).
+async function officialLiveHome(machine, key, fallbackName) {
+  const dir = await ccOverrideDir(machine, key, fallbackName);
+  return (dir.startsWith("/") ? dir : (await machineHome(machine)) + "/" + dir).replace(/\/+$/, "");
+}
+
+/// The §7.5 presence-level login fact of an official card
+/// (docs/official-cards-audit.md §6), read ON THE MACHINE — cross-machine
+/// rides `machine`, like every other per-machine read. Presence only, never
+/// validity: a file on disk is not a working login (tokens expire; macOS
+/// keeps claude's credentials in the Keychain, out of probe reach; codex's
+/// Keyring store mode DELETES auth.json by design), so a missing file is
+/// the honest ceiling "unverified" — and no label here claims validity
+/// (the rig pins the vocabulary). Labels: the resolved email or "auth
+/// present" (present), "not on device" (the bound account is not on the
+/// machine), "no login on device" (this machine carries no login for the
+/// card — an empty default slot, or a bound account dir with no login in
+/// it and a foreign default slot), "login unverified". The bound claude
+/// arm maps the same shapes claudeAccountLeg decides from
+/// (claudeAccountShape — one resolver, display decisions live here); the
+/// codex arm reuses the leg's own materiality read (codexLiveLogin — the
+/// requires_openai_auth predicate); grok's auth.json is read for presence.
+/// `memo` (the readProviders refresh passes one) shares the
+/// claude_accounts.json read across that machine's bound cards. null for
+/// anything that is not an official card shape — callers render nothing.
+export async function officialLoginFact(card, app, machine, memo = null) {
+  if (app === "claude" && card?.official === "account-dir") {
+    const s = await claudeAccountShape(card, machine, memo);
+    if (s.shape === "dir-login" || s.shape === "default-slot")
+      return { state: "present", label: s.email || "auth present" };
+    // shape ③: the account's dir is on the machine but carries no login and
+    // the default slot is another account — the CLI would run its login flow
+    // there, so the honest presence fact is absence, never a validity claim
+    if (s.shape === "dir-bare") return { state: "absent", label: "no login on device" };
+    return { state: "off-device", label: "not on device" };
+  }
+  if (app === "claude" && card?.official === "plain") {
+    const slot = await claudeSlotLogin(machine);
+    return slot ? { state: "present", label: slot.email || "auth present" }
+      : { state: "absent", label: "no login on device" };
+  }
+  if (app === "codex" && (card?.official === "live-home" || card?.official === "not-current")) {
+    const live = await officialLiveHome(machine, "codex_config_dir", ".codex");
+    return (await codexLiveLogin(machine, live))
+      ? { state: "present", label: "auth present" }
+      : { state: "unverified", label: "login unverified" };
+  }
+  if (app === "grok" && card?.official === "live-home") {
+    const live = await officialLiveHome(machine, "grok_config_dir", ".grok");
+    const present = (await readTextFile(live + "/auth.json", { on: machine }).catch(() => null)) != null;
+    return present ? { state: "present", label: "auth present" }
+      : { state: "unverified", label: "login unverified" };
+  }
+  return null;
+}
+
 /// Validate the Connect-pool form (pure, for the rig): a null return means
 /// the profile is writable as-is, a string is the sentence the dialog shows.
 /// The pool id becomes the profile key AND the model namespace prefix, so it
@@ -2692,7 +2842,7 @@ export async function readProviders(machine, app = "claude") {
   const commonRows = await query(machine, "SELECT value FROM settings WHERE key='common_config_" + app + "'");
   const common = commonRows[0]?.value ? parse(commonRows[0].value, null) : null;
   const commonEmpty = !common || (typeof common === "object" && Object.keys(common).length === 0);
-  return rows.map(row => {
+  const out = rows.map(row => {
     const settings = parse(row.settings_config ?? "{}", {});
     const meta = parse(row.meta ?? "{}", {});
     // cc-switch semantics: the common config applies only when this provider
@@ -2702,6 +2852,24 @@ export async function readProviders(machine, app = "claude") {
     if (row.category === "official") applyOfficial(card, app, meta);
     return card;
   });
+  // §7.5 login-state display (docs/official-cards-audit.md §6): official
+  // rows carry the machine's presence-level login fact; panelRows'
+  // cc-switch branch serves these rows verbatim, so one refresh enriches
+  // once, with ONE claude_accounts.json read per machine shared across its
+  // bound cards (the memo). The classification is the same one the borrow
+  // gate uses. A failed fact probe degrades that row's fact only — this
+  // never sinks a read the query already reported honestly (§7 graceful
+  // degradation); the row stays byte-identical apart from the added
+  // loginFact, and non-official rows gain nothing at all.
+  const memo = {};
+  for (const card of out) {
+    if (crossSourceClass(card, app) !== "official") continue;
+    try {
+      const fact = await officialLoginFact(card, app, machine, memo);
+      if (fact) card.loginFact = fact;
+    } catch { /* display fact only — the row stays honest without it */ }
+  }
+  return out;
 }
 
 /// The launch argv for one provider on one machine: the harness strategy

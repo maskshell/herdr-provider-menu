@@ -222,14 +222,17 @@ export default class AgentMenu extends View {
 
   /// One indented submenu row (a provider). pl(33) aligns the row's text with
   /// the harness NAME above it: agent rows are px(9) + 14px icon + gap(10).
-  /// dim rows explain themselves on click instead of launching.
-  subRow(id, name, action, hint, tag = "", dim = false) {
+  /// dim rows explain themselves on click instead of launching. fact (§7.5)
+  /// is the machine's presence-level login fact label — an extra dim tag
+  /// rendered ahead of the source/current tag, empty on non-official rows.
+  subRow(id, name, action, hint, tag = "", dim = false, fact = "") {
     const t = theme();
     return h_flex().id(id).h(27).pl(33).pr(9).gap(8).rounded(7).items_center().flex_none()
       .text_size(12.3).text_color(dim ? t.dim : t.foreground)
       .when(!dim, el => el.hover(s => s.bg(t.selected)))
       .on_click((_e, cx) => action(cx))
       .child(div().flex_1().child(name))
+      .when(fact, el => el.child(div().text_size(10).text_color(t.dim).child(fact)))
       .child(div().text_size(10).text_color(t.dim).child(tag))
       .child(div().text_size(11).text_color(t.dim).child(hint));
   }
@@ -286,11 +289,22 @@ export default class AgentMenu extends View {
           rows.push(this.subRow("sub-" + i, p.name, cx => {
             this.launchNote = cardNote(p, this.sub);
             cx.notify();
-          }, n, this.src === "gateway" ? "gateway" : "cc-switch", true));
+          }, n, this.src === "gateway" ? "gateway" : "cc-switch", true, p.loginFact?.label ?? ""));
         }
+        // F-β: a foreign family-fit row dims (display only — the row still
+        // launches) and its login tag names the agent whose login backs it;
+        // an account riding WSL appends ·wsl. §7.5: the loginFact label is
+        // the extra dim tag ahead of the source/current tag.
         else rows.push(this.subRow("sub-" + i, p.name, cx => { this.launchProvider(p, cx); }, n,
-          p.kind === "pool-provider" ? (p.payload?.account ? "login" : "gateway")
-            : p.kind === "pool-group" ? "gateway" : p.current ? "current" : ""));
+          p.kind === "pool-provider"
+            ? (p.payload?.account
+              ? (p.fit === "other" && p.payload?.account?.agent
+                ? "login·" + p.payload.account.agent + (p.payload?.account?.WSL ? "·wsl" : "")
+                : "login" + (p.payload?.account?.WSL ? "·wsl" : ""))
+              : "gateway")
+            : p.kind === "pool-group" ? "gateway" : p.current ? "current" : "",
+          p.fit === "other",
+          p.loginFact?.label ?? ""));
       });
     }
     return v_flex().id("sub").children(rows);

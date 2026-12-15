@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, run, shared, setShared, window, checking, props, openOverlay, closeOverlay, knownAgents, layout, agents, panes, hc, exec } from "herdr";
-import { panelRows, panelSource, poolStatus, launchArgv, launchPool, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote, officialSessionRoot, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
+import { panelRows, panelSource, poolStatus, launchArgv, launchPool, poolLaunchNote, sweepProvisionMemory, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote, officialSessionRoot, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
 
 /// A degraded synthesis still launches — this names WHY, so the panel note
 /// reads as information, not as a failure (Pi review: probe-miss and
@@ -127,6 +127,10 @@ export default class ProviderMenu extends View {
       this.cInput.adminKey.set_masked(true);
       this.cInput.launchKey.set_masked(true);
       this.cNote = "";
+      // F-η: the replace consent arm — the id the dialog is armed to replace
+      // (set by the first save over an existing profile; keyed on the id
+      // only, a changed id re-arms). Dies with this dialog instance.
+      this.cReplaceId = null;
       this.handle = cx.focus_handle();
       this.handle.focus();
       this.cInput.id.focus();
@@ -555,11 +559,13 @@ export default class ProviderMenu extends View {
         const argv = await launchPool(p, [], space?.machine ?? null, app, info);
         run("tab.new", { name: (harnessAgent(app, this.agents)?.name ?? HARNESS[app].title) + " (" + p.name + ")", space: space?.id, argv });
         const w = info.pool ?? {};
-        const pinned = info.model ? " on " + info.model
-          : " — no model pinned: /model <provider>/<model> inside the session (the gateway turns away unknown ids)";
-        const poolNote = (w.mode === "loopback" ? p.name + ": launched on this machine's own magpie gateway"
-          : p.name + ": launched direct against " + (w.endpoint ?? "the gateway") + (w.note ? " — " + w.note : "")) + pinned
-          + (info.loginBacked ? " — this model serves the gateway host's own login: its quota is consumed on the gateway host" : "");
+        // The notice body composes ONCE in providers.js (poolLaunchNote, F-α):
+        // the leg sentence names the launch MACHINE's own gateway, the pinned
+        // model rides as " on <model>", and the loginBacked suffix — " — this
+        // model serves the gateway host's own login: its quota is consumed on the gateway host"
+        // — appends for a host-login-backed row. This site renders the
+        // composed line and nothing else.
+        const poolNote = poolLaunchNote(p, w, info, space?.machine ?? "");
         // the pool exit's audit rides the same notice line (the (b) ruling's
         // surface): auditNote names only what will not resolve, so a pool
         // launch (no path slots) adds nothing — the line exists for honesty
@@ -597,21 +603,35 @@ export default class ProviderMenu extends View {
           cx.notify();
         })
         .child(div().flex_1().child(p.name))
+        // §7.5: the machine's presence-level login fact rides official rows
+        // — ahead of the source tag, absent on non-official rows
+        .when(p.loginFact, el => el.child(div().text_size(10).text_color(t.dim).child(p.loginFact.label)))
         .child(div().text_size(10).text_color(t.dim).child("cc-switch"));
     }
     // Inert while a transfer runs (the launch guard answers the click
-    // with a sentence): dimmed, no hover — one copy at a time.
+    // with a sentence): dimmed, no hover — one copy at a time. A foreign
+    // family-fit row (F-β) wears the same dim affordance — display only,
+    // still launchable: the gateway translates for its own login-backed
+    // cards, the tag names whose login backs it.
     const lock = !!this.move?.busy;
+    const foreign = p.fit === "other";
     return h_flex().id("provider-" + app + "-" + i).h(30).pl(24).pr(9).gap(8).items_center().rounded(6)
-      .text_color(lock ? t.dim : t.foreground)
-      .when(!lock, el => el.hover(s => s.bg(t.selected)))
+      .text_color(lock || foreign ? t.dim : t.foreground)
+      .when(!lock && !foreign, el => el.hover(s => s.bg(t.selected)))
       .on_click((_e, cx) => this.launch(p, cx, app))
       .child(div().flex_1().child(p.name))
+      // §7.5: the machine's presence-level login fact rides official rows —
+      // ahead of the current tag, absent on non-official rows
+      .when(p.loginFact, el => el.child(div().text_size(10).text_color(t.dim).child(p.loginFact.label)))
       .when(p.current, el => el.child(div().text_size(10).text_color(t.dim).child("current")))
       // the management answer's account field names the host-quota leg on the
       // card face too — the same fact the launch notice renders (a row the
-      // gateway serves through its own login shows the tag)
-      .when(p.kind === "pool-provider" && p.payload?.account, el => el.child(div().text_size(10).text_color(t.dim).child("login")));
+      // gateway serves through its own login shows the tag); a foreign-fit
+      // row names the agent behind it, and an account riding WSL says so
+      .when(p.kind === "pool-provider" && p.payload?.account, el => el.child(div().text_size(10).text_color(t.dim)
+        .child(p.fit === "other" && p.payload?.account?.agent
+          ? "login·" + p.payload.account.agent + (p.payload?.account?.WSL ? "·wsl" : "")
+          : "login" + (p.payload?.account?.WSL ? "·wsl" : ""))));
   }
 
   /// One harness section: a clickable header (icon + title, count and a ▾/▸
@@ -1636,8 +1656,8 @@ export default class ProviderMenu extends View {
         .child((this.pvProvider?.name ?? "This gateway") + " is gateway " + poolId + " at " + (profile.endpoint ?? "(no endpoint)") + "."))
       .child(div().pt(8).text_size(12.3)
         .child(this.pvAction === "install"
-          ? "Install the magpie client with its official installer, then add this gateway to it. Additive by design: gateways already on a machine stay, this one just joins them. Recommended — the launch then runs on a local gateway: usage visible, failover configured."
-          : "Adding this gateway is additive — nothing on the machine changes except that this gateway joins the client's others. Recommended — the launch then runs on a local gateway: usage visible, failover configured."))
+          ? "Install the magpie client with its official installer, then add this gateway to it. Additive by design: gateways already on a machine stay, this one just joins them. Recommended — the launch after this one runs on a local gateway: usage visible, failover configured — this first launch goes direct."
+          : "Adding this gateway is additive — nothing on the machine changes except that this gateway joins the client's others. Recommended — the launch after this one runs on a local gateway: usage visible, failover configured — this first launch goes direct."))
       .when(this.pvAction === "install", el => el.child(div().pt(8).text_size(11.5).text_color(t.dim)
         .child("The terminal shows the exact command — curl -fsSL https://usemagpie.ai/install.sh | sh — and asks y/N before anything runs; canceling there installs nothing.")))
       .child(div().pt(8).text_size(11.5).text_color(t.dim)
@@ -1675,6 +1695,20 @@ export default class ProviderMenu extends View {
       const bad = validPoolProfile(profile);
       if (bad) { this.cNote = bad; cx.notify(); return; }
       const all = shared(POOLS) ?? {};
+      // F-η: replacing a profile is consented, not silent. The first save
+      // over an existing id arms (no write); the second save — same id —
+      // sweeps the replaced profile's provision memory on every machine
+      // (their remembered choices were made under the gateway that answered
+      // the id then) and then writes. A changed id re-arms for the new id.
+      const replaces = Object.prototype.hasOwnProperty.call(all, profile.id);
+      if (replaces && this.cReplaceId !== profile.id) {
+        this.cReplaceId = profile.id;
+        this.cNote = "gateway id \"" + profile.id + "\" already exists — saving replaces that profile and resets every machine's provision memory for it. Save again to replace.";
+        cx.notify();
+        return;
+      }
+      if (replaces) sweepProvisionMemory(profile.id);
+      this.cReplaceId = null;
       const first = Object.keys(all).length === 0;
       all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey };
       setShared(POOLS, all);

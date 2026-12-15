@@ -105,9 +105,9 @@ herdr-app do layout.switch '{"name":"main"}'
 
 ## magpie 网关源
 
-一台机器的供应商菜单可以来自 magpie 网关而非 cc-switch。通过面板 `＋ gateway` 录入一次。你填三项：gateway id、endpoint、server 上手建的两把 key——读网关用的 admin `any` 级 gateway key，与发起 agent 用的普通 launch gateway key。机器间的网络通路由你解决（VPN、隧道、局域网皆可），mod 只验证你给出的 endpoint。
+一台机器的供应商菜单可以来自 magpie 网关而非 cc-switch。通过面板 `＋ gateway` 录入一次。你填三项：gateway id、endpoint、server 上手建的两把 key——读网关用的 admin `any` 级 gateway key，与发起 agent 用的普通 launch gateway key。保存覆盖已存在的 gateway id 时会问两次：第一次保存给出警示（该 profile 将被替换、各机器对该 id 记住的 provision 选择将被重置），第二次才落盘。机器间的网络通路由你解决（VPN、隧道、局域网皆可），mod 只验证你给出的 endpoint。
 
-网关的 providers 与 routing groups 随即以卡的形式出现在两个面板。在没有 magpie client 的机器上点网关卡，可选「安装 client 并追加网关」，或「本次直连启动」。选择按机器记忆，卡片上的芯片可清除。
+网关的 providers 与 routing groups 随即以卡的形式出现在两个面板。宿主自身登录背书的卡带 `login` 标签，背书家族与本节不同时标签点名该 agent——这样的卡整行灰显但仍可点击。cc-switch 官方卡携带启动机的 presence 级登录态标签（解析到的账号 email、`auth present`、`no login on device`、`not on device` 或 `login unverified`）——只陈述在场事实，绝不做有效性宣称。在没有 magpie client 的机器上点网关卡，可选「安装 client 并追加网关」，或「本次直连启动」——弹窗如实说明：首次启动本身走直连，本地网关从下一次启动开始服务。选择按机器记忆，卡片上的芯片可清除。
 
 启动以目录为准。会话钉在网关自己目录里的一个模型上。`/model` 列出网关的模型，钉值在首位。会话按网关声明的上下文窗口压缩——你在 magpie 里设置的窗口原样生效。连接多个网关时，agent 菜单按网关分节。
 

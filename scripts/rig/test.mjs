@@ -2935,6 +2935,9 @@ async function withDeadShm(tmpdir, run) {
   const pvSrc = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
   const twinSrc = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/providers.js"), "utf8");
   assert(pmSrc.includes("its quota is consumed on the gateway host"), "the panel's pool notice renders the host-quota sentence for a login-backed row");
+  assert(pmSrc.includes("poolLaunchNote(p, w, info"),
+    "doPoolLaunch composes the pool notice through poolLaunchNote (the call-site linkage behind the sentence pin above)");
+  ok("doPoolLaunch → poolLaunchNote: the panel composes the pool notice through the exported body, not an inline copy");
   assert(pvSrc.includes("card.payload?.account != null") && twinSrc.includes("card.payload?.account != null"), "both twins read the management entry's account field behind the model gate");
   assert(!pvSrc.includes("auth_kind") && !twinSrc.includes("auth_kind") && !pvSrc.includes("logins") && !twinSrc.includes("logins"), "the v1 catalog path is gone from both twins (the agent-catalog never carries a marker)");
   assert(menuSrc.includes("payload?.account") && pmSrc.includes("payload?.account"), "both faces read the payload's account for the login tag");
@@ -3211,4 +3214,248 @@ async function withDeadShm(tmpdir, run) {
   assert(!unF9.includes("CODEX_HOME='" + B + "/.codex'"),
     "AC11: the default-home CODEX_HOME pin must not ride along next to the override pin (one home per launch)");
   ok("official-cards AC11: the keyed codex leg reads and pins the override-resolved home (live-text refusal + expanded CODEX_HOME)");
+}
+
+// --- audit-debts round (RED pins — docs/audit-debts-fix.blueprint.md, frozen
+// contracts AC1/AC2/AC3/AC5/AC6; AC4 is docs-only and AC7 is the twin byte
+// pin that opens this file). The exports these groups drive — poolLaunchNote,
+// sweepProvisionMemory, poolFamilyFit, officialLoginFact — do not exist yet:
+// that IS the RED. Every group sits at the END of the suite, so the
+// pre-existing pins above run first and the run stops at the first new pin.
+// The AC1 unit drives the notice composition the panel's doPoolLaunch
+// inlines today (main.js:556-562) — the words below are today's exact
+// strings except where C1's machine rule replaces them.
+
+// [AC1] (C1) poolLaunchNote(p, w, info, machine): the pool notice body,
+// composed once in providers.js — leg sentence + pin segment + loginBacked
+// suffix; the loopback leg names the launch MACHINE's own gateway.
+{
+  const prov = await import("./providers.js");
+  const P = { name: "DeepSeek" };
+  const NO_MODEL = " — no model pinned: /model <provider>/<model> inside the session (the gateway turns away unknown ids)";
+  const LOGIN_BACKED = " — this model serves the gateway host's own login: its quota is consumed on the gateway host";
+  assert.equal(typeof prov.poolLaunchNote, "function",
+    "AC1: poolLaunchNote(p, w, info, machine) must be exported from providers.js — doPoolLaunch composes the pool notice body through it (C1)");
+  assert.equal(prov.poolLaunchNote(P, { mode: "loopback", endpoint: "http://127.0.0.1:3425" }, {}, ""),
+    "DeepSeek: launched on this machine's own magpie gateway" + NO_MODEL,
+    "AC1: loopback with machine falsy keeps today's this-machine words");
+  assert.equal(prov.poolLaunchNote(P, { mode: "loopback", endpoint: "http://127.0.0.1:3425" }, {}, "B"),
+    "DeepSeek: launched on B's own magpie gateway" + NO_MODEL,
+    "AC1: loopback with machine truthy names THAT machine's own magpie gateway (F-α)");
+  assert(!prov.poolLaunchNote(P, { mode: "loopback" }, {}, "B").includes("this machine"),
+    "AC1: the named-machine loopback note carries no this-machine residue");
+  assert.equal(prov.poolLaunchNote(P, { mode: "direct", endpoint: "http://pool.rig.invalid:3425" }, {}, "B"),
+    "DeepSeek: launched direct against http://pool.rig.invalid:3425" + NO_MODEL,
+    "AC1: the direct leg's plain wording is unchanged");
+  assert.equal(prov.poolLaunchNote(P, { mode: "direct", endpoint: "http://pool.rig.invalid:3425", note: "the machine's client serves gateway zz, not nas" }, {}, "B"),
+    "DeepSeek: launched direct against http://pool.rig.invalid:3425 — the machine's client serves gateway zz, not nas" + NO_MODEL,
+    "AC1: the direct leg appends w.note after an em dash, unchanged");
+  assert.equal(prov.poolLaunchNote(P, { mode: "loopback" }, { model: "nas/deepseek/deepseek-chat" }, "B"),
+    "DeepSeek: launched on B's own magpie gateway on nas/deepseek/deepseek-chat",
+    "AC1: a pinned model rides as ' on <model>' in place of the /model hint");
+  {
+    const directPinned = prov.poolLaunchNote(P, { mode: "direct", endpoint: "http://pool.rig.invalid:3425" }, { model: "nas/deepseek/deepseek-chat" }, "B");
+    assert(directPinned.includes("launched direct against ") && directPinned.includes(" on nas/deepseek/deepseek-chat"),
+      "AC1: the direct leg composes a pinned model too — 'launched direct against ' plus ' on <model>' (the pin segment is leg-independent)");
+    ok("AC1 (C1) direct+pin variant: the direct leg rides ' on <model>' — pin-present is no longer loopback-only");
+  }
+  assert.equal(prov.poolLaunchNote(P, { mode: "loopback" }, { model: "nas/deepseek/deepseek-chat", loginBacked: true }, "B"),
+    "DeepSeek: launched on B's own magpie gateway on nas/deepseek/deepseek-chat" + LOGIN_BACKED,
+    "AC1: the loginBacked suffix rides the composed note (the host-quota sentence)");
+  ok("AC1 (C1): poolLaunchNote composes the pool notice — machine-named loopback, unchanged direct, pin/hint, loginBacked suffix");
+}
+
+// [AC2] (C2) F-ζ first-launch honesty: BOTH provision-dialog arms carry the
+// first-launch clause; the old unqualified sentence is gone from the file.
+// Leg re-resolution inside the terminal was rejected by C2 — the copy is the
+// honest surface.
+{
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const NEW = "the launch after this one runs on a local gateway: usage visible, failover configured — this first launch goes direct";
+  assert(panel.split(NEW).length - 1 === 2,
+    "AC2: both provision arms (install + join) must carry the first-launch clause, found " + (panel.split(NEW).length - 1));
+  assert(!panel.includes("the launch then runs on a local gateway"),
+    "AC2: the old unqualified 'the launch then runs on a local gateway' is gone — the first launch goes direct and the copy says so (F-ζ)");
+  ok("AC2 (C2): both provision arms carry the first-launch clause; the old unqualified sentence is gone");
+}
+
+// [AC3] (C3) F-η replace consent + memory sweep: forgetPool's MAGPIE_OK loop
+// extracted into sweepProvisionMemory(poolId) — unit-driven over a shared()
+// fixture exactly the way the forgetPool/provision-memory groups above drive
+// shared state — and connectDialog's save() sweeps the replaced id.
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  assert.equal(typeof prov.sweepProvisionMemory, "function",
+    "AC3: sweepProvisionMemory(poolId) must be exported from providers.js — forgetPool's MAGPIE_OK loop extracted (C3)");
+  const START = {
+    A: { nas: { choice: "provision", client: true }, office: "direct" },
+    B: { nas: "direct" },
+    hub: { office: { choice: "direct", client: false } },
+  };
+  const AFTER = { A: { office: "direct" }, hub: { office: { choice: "direct", client: false } } };
+  herdr.setShared(prov.MAGPIE_OK, JSON.parse(JSON.stringify(START)));
+  prov.sweepProvisionMemory("nas");
+  assert.deepEqual(herdr.shared(prov.MAGPIE_OK), AFTER,
+    "AC3: the sweep drops the pool's record on EVERY machine and prunes B's empty husk");
+  prov.sweepProvisionMemory("not-there");
+  assert.deepEqual(herdr.shared(prov.MAGPIE_OK), AFTER,
+    "AC3: sweeping an unknown id is a no-op, not a clobber");
+  // forgetPool lands the same all-machine sweep (the delegation, behaviorally)
+  herdr.setShared(prov.POOLS, {
+    nas: { name: "NAS", endpoint: "http://nas:3425", adminKey: "mk-1", launchKey: "gk-1" },
+    office: { name: "Office", endpoint: "http://office:3425", adminKey: "mk-2", launchKey: "gk-2" },
+  });
+  herdr.setShared(prov.MAGPIE_OK, JSON.parse(JSON.stringify(START)));
+  prov.forgetPool("nas");
+  assert.deepEqual(herdr.shared(prov.MAGPIE_OK), AFTER,
+    "AC3: forgetPool lands the same all-machine sweep (it delegates to sweepProvisionMemory)");
+  assert.deepEqual(Object.keys(herdr.shared(prov.POOLS)), ["office"],
+    "AC3: forgetPool still drops only the named profile");
+  herdr.setShared(prov.POOLS, {});
+  herdr.setShared(prov.MAGPIE_OK, {});
+  // source pins: the sweep call lives inside forgetPool and inside
+  // connectDialog's save; the MAGPIE_OK loop is gone from forgetPool's body.
+  const pvSrc = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  const fp = pvSrc.match(/export function forgetPool\([^)]*\) \{[\s\S]*?\n\}/);
+  assert.ok(fp, "AC3: forgetPool found in providers.js");
+  assert(fp[0].includes("sweepProvisionMemory(poolId)"),
+    "AC3: forgetPool delegates — the sweep call is in its body");
+  assert(!fp[0].includes("MAGPIE_OK") && !fp[0].includes("for (const m of"),
+    "AC3: forgetPool no longer inlines the MAGPIE_OK loop (C3: the sweep exists once)");
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const save = panel.match(/const save = cx => \{[\s\S]*?\n    \};/);
+  assert.ok(save, "AC3: connectDialog's save found in the panel source");
+  assert(save[0].includes("sweepProvisionMemory(profile.id)"),
+    "AC3: the save arms the replace and sweeps the replaced profile's provision memory (F-η)");
+  assert(panel.includes("resets every machine's provision memory"),
+    "AC3: the arm sentence is present in the dialog copy");
+  ok("AC3 (C3): sweepProvisionMemory sweeps machines + prunes husks, forgetPool delegates, save() sweeps the replaced id");
+}
+
+// [AC5] (C5) F-β family-fit rendering: poolFamilyFit(payload, app) unit +
+// the fit riding the panelRows map and both render surfaces (dim + login·
+// tag; display-only — dim never hides, cards stay launchable everywhere).
+{
+  const prov = await import("./providers.js");
+  assert.equal(typeof prov.poolFamilyFit, "function",
+    "AC5: poolFamilyFit(payload, app) must be exported from providers.js — the family-fit display resolution (C5)");
+  assert.equal(prov.poolFamilyFit({}, "claude"), "any", "AC5: no account → any (non-login cards untouched)");
+  assert.equal(prov.poolFamilyFit({ id: "deepseek" }, "claude"), "any", "AC5: an account-less payload → any");
+  assert.equal(prov.poolFamilyFit(null, "claude"), "any", "AC5: a null payload → any");
+  assert.equal(prov.poolFamilyFit({ account: { agent: "cursor", builtin: true } }, "claude"), "any",
+    "AC5: builtin truthy → any (plugin-backed is family-agnostic — the gateway translates)");
+  assert.equal(prov.poolFamilyFit({ account: { agent: "claude" } }, "claude"), "own", "AC5: agent === app → own");
+  assert.equal(prov.poolFamilyFit({ account: { agent: "copilot" } }, "claude"), "other",
+    "AC5: a foreign agent id (copilot) → other — vocabulary-free, any unknown id lands safely");
+  assert.equal(prov.poolFamilyFit({ account: { agent: "cursor", WSL: true } }, "claude"), "other",
+    "AC5: WSL does not bend the fit — a foreign agent stays other");
+  assert.equal(prov.poolFamilyFit({ account: { agent: "cursor", WSL: true } }, "cursor"), "own",
+    "AC5: WSL does not bend the fit — the matching agent stays own");
+  const pvSrc5 = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  assert(pvSrc5.includes("fit: poolFamilyFit(c.payload, app)"),
+    "AC5: the panelRows pool map carries fit: poolFamilyFit(c.payload, app)");
+  const panel5 = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  assert(panel5.includes("login·"), "AC5: the panel row's tag renders login·<agent>");
+  assert(panel5.includes("·wsl"), "AC5: the panel tag carries the ·wsl suffix when the account rides WSL");
+  assert(panel5.includes('fit === "other"'), "AC5: the panel row dims the whole row on fit other (the move-lock affordance)");
+  const menu5 = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/main.js"), "utf8");
+  assert(menu5.includes("login·") && menu5.includes("·wsl"), "AC5: the menu subrow renders the same login· tag");
+  assert(menu5.includes('p.fit === "other"'), "AC5: the menu subrow passes the dim argument for fit other");
+  ok("AC5 (C5): poolFamilyFit own/other/any pinned; panelRows carries fit; both surfaces dim + retag login·");
+}
+
+// [AC6] (C6) §7.5 login-state display: officialLoginFact(card, app, machine)
+// over the fixture homes — presence-level only. The claude bound drives ride
+// the K1/K5/K4/K2/K3 fixtures seeded above (claude_accounts.json already
+// carries the emails C6 labels with); the non-bound drive re-dresses A's
+// default-slot identity with its oauthAccount email (the seeded write above
+// re-lands fresh every run, so the extra field cannot leak into the earlier
+// pins).
+{
+  const prov = await import("./providers.js");
+  assert.equal(typeof prov.officialLoginFact, "function",
+    "AC6: officialLoginFact(card, app, machine) must be exported from providers.js — presence-level login display for official cards (C6)");
+  const labels = [];
+  const fact = async (card, app, machine) => {
+    const f = await prov.officialLoginFact(card, app, machine);
+    labels.push(f.label);
+    return f;
+  };
+  // claude bound, shape ① (the dir carries the FileStore login) → present
+  assert.deepEqual(await fact({ name: "Rig LF Real", official: "account-dir", accountId: K1 }, "claude", "A"),
+    { state: "present", label: "real@example.com" },
+    "AC6: claude bound, dir login → present, label = the table entry's email");
+  // claude bound, shape ② (the default slot IS the bound account) → present
+  assert.deepEqual(await fact({ name: "Rig LF Slot", official: "account-dir", accountId: K5 }, "claude", "A"),
+    { state: "present", label: "slot@example.com" },
+    "AC6: claude bound, default-slot identity → present with the table email");
+  // claude bound, the off-device family (missing dir / no table row / invalid key)
+  assert.deepEqual(await fact({ name: "Rig LF Nodir", official: "account-dir", accountId: K4 }, "claude", "A"),
+    { state: "off-device", label: "not on device" }, "AC6: claude bound, dir missing on the machine → off-device");
+  assert.deepEqual(await fact({ name: "Rig LF NoRow", official: "account-dir", accountId: K2 }, "claude", "A"),
+    { state: "off-device", label: "not on device" }, "AC6: claude bound, no table row → off-device");
+  assert.deepEqual(await fact({ name: "Rig LF Badid", official: "account-dir", accountId: K3 }, "claude", "A"),
+    { state: "off-device", label: "not on device" }, "AC6: claude bound, invalid local_id → off-device");
+  // claude non-bound: the machine's default-slot login (home-root + legacy precedence)
+  fs.writeFileSync(A + "/.claude.json", JSON.stringify({ oauthAccount: {
+    accountUuid: "55555555-6666-7777-8888-999999999999",
+    organizationUuid: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    email: "slot@example.com" } }));
+  assert.deepEqual(await fact({ name: "Rig LF Plain", official: "plain" }, "claude", "A"),
+    { state: "present", label: "slot@example.com" },
+    "AC6: claude non-bound, a default-slot login → present with its oauthAccount email");
+  assert.deepEqual(await fact({ name: "Rig LF Plain", official: "plain" }, "claude", "B"),
+    { state: "absent", label: "no login on device" },
+    "AC6: claude non-bound, no login on the machine → absent");
+  // codex official: auth.json at the ccOverrideDir-resolved home
+  fs.mkdirSync(B + "/.codex", { recursive: true });
+  fs.writeFileSync(B + "/.codex/auth.json", JSON.stringify({ tokens: { access_token: "at", account_id: "rig" } }));
+  fs.writeFileSync(B + "/.cc-switch/settings.json", "{}");
+  assert.deepEqual(await fact({ name: "Rig LF Cx", official: "live-home", current: true }, "codex", "B"),
+    { state: "present", label: "auth present" },
+    "AC6: codex official, auth.json at the resolved home → present (presence, never validity)");
+  const CXEMPTY = B + "/codex-lf-empty";
+  fs.rmSync(CXEMPTY, { recursive: true, force: true });
+  fs.mkdirSync(CXEMPTY, { recursive: true });
+  fs.writeFileSync(B + "/.cc-switch/settings.json", JSON.stringify({ codex_config_dir: CXEMPTY }));
+  assert.deepEqual(await fact({ name: "Rig LF Cx", official: "live-home", current: true }, "codex", "B"),
+    { state: "unverified", label: "login unverified" },
+    "AC6: codex official, no auth.json → unverified (the Keyring store deletes it by design — absence never reads as logged out)");
+  // grok official: the same presence read at its resolved home
+  const GKP = A + "/grok-lf-live", GKE = A + "/grok-lf-empty";
+  fs.rmSync(GKP, { recursive: true, force: true }); fs.rmSync(GKE, { recursive: true, force: true });
+  fs.mkdirSync(GKP, { recursive: true });
+  fs.writeFileSync(GKP + "/auth.json", "{}");
+  fs.writeFileSync(A + "/.cc-switch/settings.json", JSON.stringify({ grok_config_dir: GKP, codex_config_dir: "/rig/codex-live" }));
+  assert.deepEqual(await fact({ name: "Rig LF Gk", official: "live-home", current: true }, "grok", "A"),
+    { state: "present", label: "auth present" }, "AC6: grok official, auth.json at the resolved home → present");
+  fs.writeFileSync(A + "/.cc-switch/settings.json", JSON.stringify({ grok_config_dir: GKE, codex_config_dir: "/rig/codex-live" }));
+  assert.deepEqual(await fact({ name: "Rig LF Gk", official: "live-home", current: true }, "grok", "A"),
+    { state: "unverified", label: "login unverified" }, "AC6: grok official, no auth.json → unverified");
+  // restore the fixture homes this group re-dressed
+  fs.rmSync(CXEMPTY, { recursive: true, force: true });
+  fs.rmSync(GKP, { recursive: true, force: true }); fs.rmSync(GKE, { recursive: true, force: true });
+  fs.writeFileSync(A + "/.cc-switch/settings.json", JSON.stringify({ grok_config_dir: "/rig/grok-live", codex_config_dir: "/rig/codex-live" }));
+  fs.writeFileSync(B + "/.cc-switch/settings.json", JSON.stringify({ codex_config_dir: "~/codex-live" }));
+  // negative pins (audit §6.3): the label family claims PRESENCE only —
+  // no validity wording anywhere in what the fact renders. The scan reads
+  // each label's FIXED part only: the email surface is a fixture identity,
+  // stripped first, so a future fixture email containing "valid" cannot
+  // false-positive the fixed-vocabulary scan (the constants — auth present /
+  // not on device / no login on device / login unverified — still scan whole)
+  for (const l of labels)
+    assert(!/valid|verified login|已登录/.test(l.replace(/\S+@\S+/g, "")),
+      "AC6: no label may claim validity — offending label: " + JSON.stringify(l));
+  // source pins: the enrichment rides readProviders' §7.5 post-step (whose
+  // rows panelRows' cc-switch branch serves verbatim) and both render
+  // surfaces wear it (the twins' byte-identity is AC7's first pin)
+  const pvSrc6 = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  assert(pvSrc6.includes("card.loginFact = fact"),
+    "AC6: readProviders' §7.5 post-step enriches official rows — the assignment literal 'card.loginFact = fact' rides the official-row loop (not merely officialLoginFact's own body)");
+  const panel6 = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  assert(panel6.includes("loginFact"), "AC6: the panel row renders loginFact's label as the extra dim tag");
+  const menu6 = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/main.js"), "utf8");
+  assert(menu6.includes("loginFact"), "AC6: the menu subrow renders loginFact's label too");
+  ok("AC6 (C6): officialLoginFact presence matrix over the fixture homes; labels carry no validity claims; enrichment + render pins");
 }
