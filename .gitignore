@@ -25,3 +25,6 @@ __pycache__/
 # csr run dirs (solidforge cross-source-review) are local bookkeeping
 workspace/
 /gpui-kit.d.ts
+
+# the rig's runtime fixtures (written by test.mjs at run time)
+scripts/rig/mgmt-fixture*.json

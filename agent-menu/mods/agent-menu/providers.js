@@ -1835,9 +1835,10 @@ async function gatewayModels(machine, base, key) {
 
 /// The local client's own provider table (`magpie providers`) — the reliable
 /// joined signal on a real machine: the joined remote is listed there as
-/// "Remote magpie <id> <url>". The loopback namespace check cannot see a
-/// join (the local gateway never knows the remote's launch key), so the
-/// launch endpoint and the provision state both fall back to this.
+/// "Remote magpie <id> <url>". The loopback namespace check confirms a join
+/// exactly when the machine's gateway is daemon-resident (it serves any
+/// loopback caller), so this read is the not-resident machine's reliable
+/// signal — the launch endpoint and the provision state both fall back to it.
 /// Resolving magpie's own binary inside one exec: `command -v` alone misses
 /// a user-local install under the app's GUI environment — apps launch with
 /// the system's short PATH, and the curl installer puts magpie in
@@ -1890,8 +1891,9 @@ async function localJoined(machine, poolId) {
 }
 
 /// P2: is anything answering on that base at all? Any HTTP status proves a
-/// listener (magpie's gateway answers before auth — an unknown key still
-/// gets 401/403); a curl transport failure does not. No RAM handoff needed:
+/// listener; a curl transport failure does not (what the listener accepts —
+/// or refuses — is the namespace check's job, not this ping's). No RAM
+/// handoff needed:
 /// nothing secret rides this probe.
 async function poolPing(machine, base) {
   const r = await exec("sh", ["-c",
@@ -1920,9 +1922,12 @@ export async function poolLaunchEndpoint(machine, profile, poolId) {
       // is the CLIENT's spelling (<poolId>/ + the pool's ref — how a joined
       // remote's entries read, wg/zhipu/glm-5.3-flash on the real machine)
       return { mode: "loopback", endpoint: LOOP, ids: v.ids, windows: v.windows, outputs: v.outputs, names: v.names, backends: v.backends };
-    // a joined client whose gateway does not know this launch key (the
-    // normal real-machine shape) reads as "did not confirm" too — the
-    // launch goes direct either way (the loopback would refuse the key)
+    // magpie's gateway serves any caller from loopback (its own words:
+    // "accepts anything"), so a daemon-resident joined client confirms right
+    // here; what falls through is the gateway not running, another gateway's
+    // client, or a stranger on the port — the one loopback refusal in
+    // magpie's guards (a locally-known expired key) cannot fire, the launch
+    // key is never a local key
     if (await localJoined(machine, id))
       note = "the machine's client has gateway " + id + " joined but its loopback did not confirm this gateway — launching direct against " + base;
     else {
@@ -2053,6 +2058,13 @@ export async function launchPool(card, extra = [], machine = null, app = "claude
   const picker = await poolModelPicker(String(card.pool_prefix), card, where);
   const model = (picker && picker.pinned) || null;
   if (info) info.model = model;
+  // the row's identity lands on the gateway host: name the leg. The fact's
+  // source is the MANAGEMENT answer's account field (the declaration magpie's
+  // own page renders), riding the card payload verbatim — the agent-side
+  // catalog carries no marker at all. The shipped model gate stays: without a
+  // pinned model the notice says "/model inside the session", and "this
+  // model serves…" must not dangle.
+  if (info && model && card.payload?.account != null) info.loginBacked = true;
   const rc = await rcMode(machine);
   if (app === "codex") {
     // the codex pool leg's own audit (the (b) ruling — no exit skips it):
@@ -2157,8 +2169,9 @@ export async function provisionState(machine, poolId) {
   // the client's own provider table is the join ledger — it lists the
   // joined remote whether or not the client's gateway is running right
   // now (a headless box between reboots is still joined); the loopback
-  // namespace check cannot see a join at all (the local gateway never
-  // knows the REMOTE's launch key)
+  // namespace check above already confirms a daemon-resident client (the
+  // gateway serves any loopback caller), so this read is the not-resident
+  // one's
   if (!connected && client) connected = await localJoined(machine, String(poolId));
   return { reachable: true, client, connected, action: !client ? "install" : connected ? "none" : "join" };
 }
@@ -2248,20 +2261,33 @@ export async function poolProvisionArgv(machine, poolId, install, launchArgv, ag
     // re-joining an already-joined gateway is SUCCESS when magpie says the
     // key matches (the exact real-machine second-run wording); anything
     // else keeps the honest failure with magpie's own words shown
-    + "case \"$out\" in *\"already added\"*) echo \"already joined — the gateway is on this machine's client with this key; nothing to change\"" + startLine + " ;; "
+    + "case \"$out\" in *\"already added\"*) echo \"already joined — the gateway is on this machine's client with this key; nothing to change\" ;; "
     // the arm keys on magpie's own refusal wording — magpie only emits it
     // when the presented key EQUALS the stored one (the sameProvider-gated
     // branch of provider.Add — "<name> is already added with that key (<id>)"), so
     // a key-mismatch re-add cannot read as success today; a magpie wording
     // change would flip this arm
-    + "*) [ $st -eq 0 ] && echo \"added gateway " + shellQuote(String(poolId)) + "\"" + startLine
-    + " || { echo \"$out\"; echo \"join failed (exit $st) — check the address and gateway id\"; } ;; esac";
+    + "*) [ $st -eq 0 ] && echo \"added gateway " + shellQuote(String(poolId)) + "\""
+    + " || { echo \"$out\"; echo \"join failed (exit $st) — check the address and gateway id\"; exit \"$st\"; } ;; esac"
+    // the resident arm (research v3): the machine's own gateway, resident as
+    // a user service, serves the joined pool from loopback — the gateway
+    // accepts any caller there (gateway.go:54, "accepts anything"), so once
+    // the daemon answers, launches take the loopback leg on the next click.
+    // Consent-gated like the installer, best-effort: magpie's own words on
+    // failure, the direct leg unchanged, the launch still runs. A failed join
+    // exits above — the offer (and the agent) belong to a joined machine only.
+    + "; echo 'Will run: magpie daemon install (the official service install: the gateway runs as a user service — from boot or login, restarted when it stops; an already-installed service is rewritten and restarted; launches here then reach the gateway through this machine)'"
+    + "; printf 'Run it? [y/N] '; read -r ans; "
+    + "case \"$ans\" in y|Y) out=$(magpie daemon install 2>&1); st=$?; echo \"$out\"; "
+    + "[ $st -eq 0 ] && echo 'the magpie gateway now runs as a user service on this machine — launches here reach the gateway through it' "
+    + "|| echo \"daemon install failed (exit $st) — the gateway is not resident; launches go straight to the gateway address (start it later with: magpie daemon start)\" "
+    + ";; *) echo 'Skipped — no service was installed; launches go straight to the gateway address.' ;; esac" + startLine;
   // the install gate (this round): the exact command prints in the terminal
   // and asks y/N before anything runs — before this, the first thing the
   // person saw was the installer's own sudo password prompt. Canceling
   // exits here and the head's trap removes the planted key: nothing was
-  // installed, nothing added. The join-only variant needs no gate (a local
-  // spell that already announces itself).
+  // installed, nothing added. The join-only variant carries one gate of its
+  // own — the resident offer below the join.
   const gate = "echo 'Will run: curl -fsSL https://usemagpie.ai/install.sh | sh (the official magpie installer; it may ask for your password)'; "
     + "printf 'Run it? [y/N] '; read -r ans; "
     + "case \"$ans\" in y|Y) ;; *) echo 'Canceled — nothing ran, nothing was installed or added.'; exit 0 ;; esac; ";

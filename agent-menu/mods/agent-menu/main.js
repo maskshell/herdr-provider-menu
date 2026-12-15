@@ -284,7 +284,8 @@ export default class AgentMenu extends View {
           }, n, this.src === "gateway" ? "gateway" : "cc-switch", true));
         }
         else rows.push(this.subRow("sub-" + i, p.name, cx => { this.launchProvider(p, cx); }, n,
-          p.kind === "pool-provider" || p.kind === "pool-group" ? "gateway" : p.current ? "current" : ""));
+          p.kind === "pool-provider" ? (p.payload?.account ? "login" : "gateway")
+            : p.kind === "pool-group" ? "gateway" : p.current ? "current" : ""));
       });
     }
     return v_flex().id("sub").children(rows);

@@ -548,7 +548,8 @@ export default class ProviderMenu extends View {
         const pinned = info.model ? " on " + info.model
           : " — no model pinned: /model <provider>/<model> inside the session (the gateway turns away unknown ids)";
         const poolNote = (w.mode === "loopback" ? p.name + ": launched on this machine's own magpie gateway"
-          : p.name + ": launched direct against " + (w.endpoint ?? "the gateway") + (w.note ? " — " + w.note : "")) + pinned;
+          : p.name + ": launched direct against " + (w.endpoint ?? "the gateway") + (w.note ? " — " + w.note : "")) + pinned
+          + (info.loginBacked ? " — this model serves the gateway host's own login: its quota is consumed on the gateway host" : "");
         // the pool exit's audit rides the same notice line (the (b) ruling's
         // surface): auditNote names only what will not resolve, so a pool
         // launch (no path slots) adds nothing — the line exists for honesty
@@ -596,7 +597,11 @@ export default class ProviderMenu extends View {
       .when(!lock, el => el.hover(s => s.bg(t.selected)))
       .on_click((_e, cx) => this.launch(p, cx, app))
       .child(div().flex_1().child(p.name))
-      .when(p.current, el => el.child(div().text_size(10).text_color(t.dim).child("current")));
+      .when(p.current, el => el.child(div().text_size(10).text_color(t.dim).child("current")))
+      // the management answer's account field names the host-quota leg on the
+      // card face too — the same fact the launch notice renders (a row the
+      // gateway serves through its own login shows the tag)
+      .when(p.kind === "pool-provider" && p.payload?.account, el => el.child(div().text_size(10).text_color(t.dim).child("login")));
   }
 
   /// One harness section: a clickable header (icon + title, count and a ▾/▸

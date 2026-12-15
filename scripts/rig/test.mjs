@@ -1316,7 +1316,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
       // ({providers: [...], presets, …} / {groups: [...], models, …})
       providers: {
         providers: [
-          { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"] },
+          { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"], account: {agent: "cursor", user: "rig@example.com", plan: "pro"} },
           { id: "relay", name: "My Relay", models: ["relay/gpt-5.5"] },
         ],
         presets: [], excluded: [], plugins: [], movable: [], noNew: [],
@@ -1353,7 +1353,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert.deepEqual(cards.map(c => c.kind), ["pool-provider", "pool-provider", "pool-group"], "kinds follow each card's origin (D3)");
   assert.deepEqual(cards.map(c => c.name), ["DeepSeek", "My Relay", "Office"], "display names ride the server's");
   assert(cards.every(c => c.pool_prefix === "nas"), "pool_prefix names the pool namespace");
-  assert.deepEqual(cards[0].payload, { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"] }, "payload IS the server object, untouched");
+  assert.deepEqual(cards[0].payload, { id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"], account: {agent: "cursor", user: "rig@example.com", plan: "pro"} }, "payload IS the server object, untouched (account rides it verbatim)");
   assert(cards.every(c => c.model === undefined), "cards carry no model — the launch pins from the gateway's catalog");
   ok("poolCards: providers + routing groups cast to the unified shape");
 
@@ -1422,7 +1422,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
   delete process.env.MAGPIE_RIG_MODE;
   herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
-  const poolCard = { id: "nas/deepseek", name: "DeepSeek", kind: "pool-provider", payload: { id: "deepseek" }, pool_prefix: "nas" };
+  const poolCard = { id: "nas/deepseek", name: "DeepSeek", kind: "pool-provider", payload: { id: "deepseek", account: {agent: "cursor", user: "rig@example.com", plan: "pro"} }, pool_prefix: "nas" };
   const settingsOf = async argv => { // read-then-rm: the rig never runs the launch (N6)
     const m = String(argv[argv.length - 1]).match(/cat '([^']+)'/);
     assert.ok(m, "the payload rides a RAM file: " + String(argv[argv.length - 1]).slice(0, 120));
@@ -1645,7 +1645,7 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   assert(/Will run: curl -fsSL https:\/\/usemagpie\.ai\/install\.sh \| sh/.test(both), "the exact install command is printed in the terminal");
   assert(both.indexOf("Run it? [y/N]") !== -1 && both.indexOf("Run it? [y/N]") < both.indexOf("| sh; st="), "the y/N gate precedes the execution");
   const joinOnly = (await prov.poolProvisionArgv("A", "nas", false)).join(" ");
-  assert(!joinOnly.includes("read -r"), "the join-only terminal needs no gate (a local spell that already announces itself)");
+  assert(!joinOnly.includes("install.sh") && joinOnly.includes("Will run: magpie daemon install"), "the join-only terminal's only gate is the resident offer (no installer)");
   const bm = both.match(/f='([^']+)'/);
   assert.ok(bm, "the combined script reads the key after the installer");
   assert.equal(await herdr.readTextFile(bm[1]), "gk-1");
@@ -1683,13 +1683,108 @@ INSERT INTO mcp_servers VALUES ('chat', '${JSON.stringify({ command: "python", a
   const addedIdx = chained.indexOf("added gateway");
   assert(addedIdx > -1 && chained.indexOf("starting Claude Code…", addedIdx) > -1 && chained.indexOf("exec env A=", addedIdx) > -1, "the fresh-add arm starts the agent");
   const failedIdx = chained.indexOf("join failed");
-  assert(failedIdx > -1 && chained.indexOf("exec env A=", failedIdx) === -1, "the failure arm starts nothing");
+  assert(failedIdx > -1 && chained.indexOf('exit "$st"', failedIdx) > -1 && chained.indexOf('exit "$st"', failedIdx) < chained.indexOf("exec env A=", failedIdx), "the failure arm exits before the launch leg");
   assert(chained.includes("lf='/rig/launch-file'") && chained.includes('trap \'rm -f "$f" "$lf"\' EXIT INT TERM'), "the trap sweeps both handoff files");
   assert(chained.indexOf("lf='") < chained.indexOf("trap '"), "the sweep var arms before the trap");
   await assert.rejects(() => prov.poolProvisionArgv("A", "nas", false, ["claude"]), "a malformed launch leg refuses honestly");
   const plain = (await prov.poolProvisionArgv("A", "nas", false)).join(" ");
   assert(!plain.includes("exec env A="), "no launch leg -> the terminal stays provision-only");
   ok("provision terminal: the launch leg chains, success arms start the agent, failures do not");
+
+  // the resident arm (research v3): after a successful join the terminal
+  // offers magpie's own daemon install — the machine's gateway then serves
+  // the joined pool from loopback (it accepts any caller there), and the
+  // mod's launches take the loopback leg when it answers
+  const res = (await prov.poolProvisionArgv("A", "nas", false, leg, "Claude Code")).join(" ");
+  assert(/Will run: magpie daemon install/.test(res), "the exact daemon command is printed in the terminal");
+  assert(res.includes("magpie daemon install 2>&1"), "the official spell runs verbatim");
+  const gates = (str) => str.split("Run it? [y/N]").length - 1;
+  assert(gates(res) === 1, "the join-only terminal's single gate is the resident offer");
+  const resGate = res.indexOf("Will run: magpie daemon install");
+  const joinSpell = res.indexOf("remote-magpie");
+  assert(resGate > joinSpell, "the resident offer follows the join (the gateway starts serving the joined config)");
+  const startIdx = res.indexOf("starting Claude Code…");
+  assert(resGate < startIdx && res.indexOf("magpie daemon install 2>&1") < startIdx, "the launch leg comes after the resident arm");
+  assert(res.includes("not resident"), "a failed daemon install says so and never blocks the launch");
+  assert(res.includes("Skipped"), "declining the offer skips only the service");
+  const failedIdx2 = res.indexOf("join failed");
+  assert(failedIdx2 > -1 && res.indexOf('exit "$st"', failedIdx2) > -1 && res.indexOf('exit "$st"', failedIdx2) < res.indexOf("Will run: magpie daemon install"), "a failed join exits before the offer (it offers nothing, starts nothing)");
+  assert(res.includes('exit "$st"') && res.indexOf('exit "$st"', failedIdx2) < res.indexOf("exec env A=", failedIdx2), "the failure arm exits before the resident offer");
+  const resBoth = (await prov.poolProvisionArgv("A", "nas", true)).join(" ");
+  assert(resBoth.indexOf("install.sh | sh") < resBoth.indexOf("remote-magpie") && resBoth.indexOf("remote-magpie") < resBoth.indexOf("Will run: magpie daemon install"), "install, then join, then the resident offer");
+  assert(gates(resBoth) === 2, "the install terminal gates both the installer and the resident offer");
+  const resBothLeg = (await prov.poolProvisionArgv("A", "nas", true, leg, "Claude Code")).join(" ");
+  assert(resBothLeg.indexOf("install.sh | sh") < resBothLeg.indexOf("remote-magpie") && resBothLeg.indexOf("remote-magpie") < resBothLeg.indexOf("Will run: magpie daemon install") && resBothLeg.indexOf("Will run: magpie daemon install") < resBothLeg.indexOf("starting Claude Code…"), "the full order install < join < resident < launch holds end-to-end (outer N3)");
+  // the loopback fact (source pins): the twins tell the truth about the
+  // gateway's serve — it accepts any caller from loopback, so the join's key
+  // lives only upstream and no key registration belongs in the spell
+  const pvSrc2 = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  const twinSrc2 = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/providers.js"), "utf8");
+  assert(pvSrc2.includes("accepts anything") && twinSrc2.includes("accepts anything"), "the twins state the gateway's real serve (any caller on loopback)");
+  assert(!pvSrc2.includes("the loopback would refuse the key") && !twinSrc2.includes("the loopback would refuse the key"), "the D4-era key-refusal claim is gone");
+  assert(!pvSrc2.includes("never knows the REMOTE's launch key") && !twinSrc2.includes("never knows the REMOTE's launch key"), "the false provisionState rationale is gone");
+  assert(!pvSrc2.includes("never knows the remote's launch key") && !twinSrc2.includes("never knows the remote's launch key"), "the lowercase localJoined twin of the false rationale is gone too (outer W1)");
+  assert(!pvSrc2.includes("still gets 401/403") && !twinSrc2.includes("still gets 401/403"), "the poolPing 401/403 claim is gone (loopback serves any token)");
+  assert(!pvSrc2.includes("gateway-key add") && !twinSrc2.includes("gateway-key add"), "no key registration in the provision spell");
+  ok("resident arm: official daemon install offer, consent-gated, never blocks the launch; the loopback fact told honestly");
+
+  // the runtime leg (outer W3): the composed script under fake binaries —
+  // the static pins tell text order, this tells what actually runs. The
+  // vacuity class this closes: the pre-round failure pin asserted text
+  // order while a failed join still started the agent at runtime (the
+  // reviewer's pre-round probe measured exit 0 + a started agent).
+  {
+    const { spawnSync } = await import("node:child_process");
+    const BIN = ROOT + "/rvbin", LOG = ROOT + "/rv-magpie.log", MARK = ROOT + "/rv-claude.log";
+    fs.rmSync(BIN, { recursive: true, force: true }); fs.rmSync(LOG, { force: true }); fs.rmSync(MARK, { force: true });
+    fs.mkdirSync(BIN, { recursive: true });
+    fs.writeFileSync(BIN + "/curl", "#!/bin/sh\necho 'echo installer-ran'\n", { mode: 0o755 });
+    fs.writeFileSync(BIN + "/claude", `#!/bin/sh\necho "CLAUDE-RAN A=$A" >> ${MARK}\n`, { mode: 0o755 });
+    const fakeMagpie = (joinFail, daemonFail) => fs.writeFileSync(BIN + "/magpie", `#!/bin/sh
+echo "CALL: $*" >> ${LOG}
+case "$1 $2" in
+  "provider add") ${joinFail ? "echo boom; exit 3" : "echo added; exit 0"} ;;
+  "daemon install") ${daemonFail ? "echo refused; exit 7" : "echo installed; exit 0"} ;;
+esac
+exit 99
+`, { mode: 0o755 });
+    const runScript = async (install, input) => {
+      const argv = await prov.poolProvisionArgv("A", "nas", install, leg, "Claude Code");
+      const jm = argv[2].match(/f='([^']+)'/);
+      const r = spawnSync("bash", [argv[1], argv[2]], { input, env: { ...process.env, PATH: BIN + path.delimiter + process.env.PATH }, encoding: "utf8" });
+      return { r, joinFile: jm ? jm[1] : null };
+    };
+    // S1: join failure — exits with the join's code, no offer, no start, sweep
+    {
+      fakeMagpie(true, false);
+      const lf = ROOT + "/rv-launch";
+      fs.writeFileSync(lf, "LK-1");
+      const legRv = ["bash", "-c", `s="$(cat '${lf}')"; [ -n "$s" ] || exit 1; rm -f '${lf}'; exec env A="$s" claude`];
+      const argv = await prov.poolProvisionArgv("A", "nas", false, legRv, "Claude Code");
+      const jm = argv[2].match(/f='([^']+)'/);
+      const r = spawnSync("bash", [argv[1], argv[2]], { input: "y\n", env: { ...process.env, PATH: BIN + path.delimiter + process.env.PATH }, encoding: "utf8" });
+      assert.equal(r.status, 3, "the join failure exits with the join's code");
+      assert(r.stdout.includes("join failed (exit 3)") && !r.stdout.includes("Will run: magpie daemon install"), "the failure names itself and the offer never prints");
+      assert(!fs.existsSync(MARK), "the agent never starts on a failed join (the bug the old pin hid)");
+      assert(!fs.existsSync(lf) && (!jm || !fs.existsSync(jm[1])), "both handoffs swept");
+      assert(!fs.readFileSync(LOG, "utf8").includes("daemon install"), "the daemon is never consulted after a failed join");
+    }
+    // S3: daemon install failure — best effort, the launch still runs
+    {
+      fakeMagpie(false, true);
+      const lf3 = ROOT + "/rv-launch";
+      fs.writeFileSync(lf3, "LK-1");
+      const legRv3 = ["bash", "-c", `s="$(cat '${lf3}')"; [ -n "$s" ] || exit 1; rm -f '${lf3}'; exec env A="$s" claude`];
+      const argv3 = await prov.poolProvisionArgv("A", "nas", false, legRv3, "Claude Code");
+      const r = spawnSync("bash", [argv3[1], argv3[2]], { input: "y\n", env: { ...process.env, PATH: BIN + path.delimiter + process.env.PATH }, encoding: "utf8" });
+      fs.rmSync(lf3, { force: true });
+      assert.equal(r.status, 0, "a daemon failure does not fail the provision");
+      assert(r.stdout.includes("daemon install failed (exit 7)") && r.stdout.includes("magpie daemon start"), "the failure names the consequence and the manual path");
+      assert(fs.existsSync(MARK), "the launch still runs");
+    }
+    fs.rmSync(BIN, { recursive: true, force: true }); fs.rmSync(LOG, { force: true }); fs.rmSync(MARK, { force: true });
+    ok("provision runtime: join failure starts nothing, daemon failure never blocks the launch");
+  }
 
   // consent memory + master switch policy
   herdr.setShared(prov.MAGPIE_OK, {});
@@ -2654,14 +2749,14 @@ async function withDeadShm(tmpdir, run) {
       client: [{ id: "nas/deepseek/deepseek-chat", context_window: 131072, max_output_tokens: 16384, display_name: "DeepSeek Chat", api_types: ["responses", "chat_completions"] }, "nas/deepseek/deepseek-reasoner", { id: "nas/auto/daily", display_name: "Daily" }],
     },
     routes: {
-      providers: { providers: [{ id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"] }] },
+      providers: { providers: [{ id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"], account: {agent: "cursor", user: "rig@example.com", plan: "pro"} }] },
       "routing-groups": { groups: [{ id: "office", name: "Office", ref: "auto/daily", members: [] }] },
     },
   }));
   process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
   delete process.env.MAGPIE_RIG_MODE;
   herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
-  const poolCard = { id: "nas/deepseek", name: "DeepSeek", kind: "pool-provider", payload: { id: "deepseek" }, pool_prefix: "nas" };
+  const poolCard = { id: "nas/deepseek", name: "DeepSeek", kind: "pool-provider", payload: { id: "deepseek", account: {agent: "cursor", user: "rig@example.com", plan: "pro"} }, pool_prefix: "nas" };
   const infoP = {};
   process.env.MAGPIE_RIG_MODE = "client-catalog";
   const poolArgv = await prov.launchPool(poolCard, [], "A", "grok", infoP);
@@ -2674,6 +2769,52 @@ async function withDeadShm(tmpdir, run) {
   assert(poolScript.includes('api_backend = "responses"'), "the advertisement leads: api_types listing responses pins grok's native protocol");
   assert(poolScript.includes("context_window = 131072") && poolScript.includes("max_completion_tokens = 16384"), "the catalog's context and output valves ride the config");
   assert(!poolScript.includes("GROK_XAI_API_BASE_URL="), "the config path drops the env override");
+  // auth-kind A2 round: the launch names the host-quota leg from the MANAGEMENT
+  // answer's account field (the declaration magpie's own UI renders) — the card
+  // payload already carries it; the agent-catalog never carries a marker at all
+  assert.equal(infoP.loginBacked, true, "a pool-provider card whose management entry carries account raises info.loginBacked (behind the shipped model gate)");
+  {
+    // absence-safe: a routing-group card carries no account — no flag
+    const groupCard = { id: "nas/group/office", name: "Office", kind: "pool-group", payload: { id: "office" }, pool_prefix: "nas" };
+    const infoG = {};
+    await prov.launchPool(groupCard, [], "A", "grok", infoG);
+    assert.equal(infoG.loginBacked, undefined, "a routing-group card carries no account → no loginBacked (groups are untagged, staged)");
+  }
+  {
+    // absence-safe: a keyed pool-provider row (payload without account) — no flag
+    const keyedCard = { ...poolCard, payload: { id: "deepseek" } };
+    const infoK = {};
+    await prov.launchPool(keyedCard, [], "A", "grok", infoK);
+    assert.equal(infoK.loginBacked, undefined, "a pool-provider card whose management entry carries no account raises no loginBacked");
+  }
+  {
+    // the model gate: with the catalog carrying none of the card's models the
+    // picker pins nothing — the flag must NOT rise (the notice would dangle on
+    // "this model serves…" with no model to name)
+    fs.writeFileSync(ROOT + "/mgmt-fixture-nomodel.json", JSON.stringify({
+      adminKey: "mk-rig",
+      plainKeys: ["gk-share"],
+      models: { pool: [], client: [] },
+      routes: {
+        providers: { providers: [{ id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"], account: {agent: "cursor", user: "rig@example.com", plan: "pro"} }] },
+        "routing-groups": { groups: [] },
+      },
+    }));
+    process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture-nomodel.json";
+    const infoM = {};
+    await prov.launchPool(poolCard, [], "A", "grok", infoM);
+    assert.equal(infoM.model, null, "an empty catalog pins no model");
+    assert.equal(infoM.loginBacked, undefined, "without a pinned model the account field raises no loginBacked (the model gate holds)");
+    process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
+  }
+  const pmSrc = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const pvSrc = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  const twinSrc = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/providers.js"), "utf8");
+  assert(pmSrc.includes("its quota is consumed on the gateway host"), "the panel's pool notice renders the host-quota sentence for a login-backed row");
+  assert(pvSrc.includes("card.payload?.account != null") && twinSrc.includes("card.payload?.account != null"), "both twins read the management entry's account field behind the model gate");
+  assert(!pvSrc.includes("auth_kind") && !twinSrc.includes("auth_kind") && !pvSrc.includes("logins") && !twinSrc.includes("logins"), "the v1 catalog path is gone from both twins (the agent-catalog never carries a marker)");
+  assert(menuSrc.includes("payload?.account") && pmSrc.includes("payload?.account"), "both faces read the payload's account for the login tag");
+  assert(!pmSrc.includes("account.user") && !menuSrc.includes("account.user"), "the identity material (account.user) never enters a render path");
   assert(poolScript.includes("'-m' 'nas/deepseek/deepseek-chat'"), "the pin is the catalog-spelled id (admission validates against it)");
   assert(!poolScript.includes("gk-1"), "the launch key value never appears in the argv");
   assert(!JSON.stringify(poolArgv).includes("mk-rig"), "the admin key never appears anywhere in the launch");
