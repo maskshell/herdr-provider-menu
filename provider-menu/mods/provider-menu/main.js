@@ -1802,7 +1802,7 @@ export default class ProviderMenu extends View {
         .child(field("id", "gateway id", "a short slug — lowercase letters, digits, dashes; reusing an existing id updates that profile"))
         .child(field("name", "display name (optional)", ""))
         .child(field("endpoint", "endpoint", "a bare host speaks http:// — prefix https:// (or run a tunnel) when this crosses an untrusted network"))
-        .child(field("adminKey", "admin key", "an admin gateway key — loopback endpoints pass with level local (magpie gateway-key admin <id> local), other machines need any — reads the gateway only"))
+        .child(field("adminKey", "admin key", "an admin gateway key — loopback endpoints pass with level local (magpie gateway-key admin <key-name> local), other machines need any — <key-name> is the name you gave the key when minting it; reads the gateway only"))
         .child(field("launchKey", "launch key", "a regular enabled gateway key — launches use this, never the admin key; on a loopback endpoint (this machine) no launch key is needed — leave empty and “magpie”, the gateway's own placeholder, is stored")))
       // The local-gateway hint (C2): shown only while a gateway answers on
       // this machine's default address AND no recorded profile already speaks

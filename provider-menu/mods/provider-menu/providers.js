@@ -2062,7 +2062,7 @@ function poolError(reply) {
   if (reply.reason === "invalid-key")
     return "the gateway does not accept this admin key — check the profile's two keys";
   if (reply.reason === "not-admin")
-    return "reading the gateway needs an admin key (magpie gateway-key admin <id> local — or any, for other machines) — a plain sharing key gets this refusal";
+    return "reading the gateway needs an admin key (magpie gateway-key admin <key-name> local — or any, for other machines) — a plain sharing key gets this refusal";
   if (reply.reason === "allowed-ips")
     return "the gateway's Allowed addresses refused this machine — add the panel host's address to the list";
   if (reply.reason === "no-curl")
@@ -2873,8 +2873,8 @@ export function validPoolProfile(p) {
   // LEVEL splits by the class the binding feature already names: a
   // loopback-endpoint profile's reads ride loopback peers forever (it is
   // bound to its machine), and loopback peers pass with admin level local.
-  if (isLocalGateway(p) && !String(p.adminKey ?? "").trim()) return "the admin key is required even from this machine — an admin gateway key made once via CLI (magpie gateway-key admin <id> local)";
-  if (!isLocalGateway(p) && !String(p.adminKey ?? "").trim()) return "the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <id> any)";
+  if (isLocalGateway(p) && !String(p.adminKey ?? "").trim()) return "the admin key is required even from this machine — an admin gateway key made once via CLI (magpie gateway-key admin <key-name> local — the name you gave the key when minting it)";
+  if (!isLocalGateway(p) && !String(p.adminKey ?? "").trim()) return "the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <key-name> any)";
   // Beyond loopback a launch key is load-bearing (remote peers need an
   // enabled gateway key); on a loopback-endpoint profile every launch rides
   // a loopback peer — magpie accepts any token — so the save site stores

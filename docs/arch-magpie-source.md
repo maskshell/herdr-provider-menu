@@ -88,10 +88,10 @@ provider-menu 新增 magpie 作为与 cc-switch **二选一**的 provider 源（
 ## 7. 失败模式与降级
 
 - Management API 401（key 无效）→ 池视图空态 + 提示「粘贴的 key 不被接受——核对 profile 两把 key」
-- 403-a（错误体 `gateway_key_not_admin`）→ 提示「读池需 admin `any` 级 key（`magpie gateway-key admin <id> any` 手建一次）——普通分享 key 即得此错」
+- 403-a（错误体 `gateway_key_not_admin`）→ 提示「读池需 admin key——管理 API 永不 keyless 放行（本机 loopback 也不豁免），普通分享 key 同得此错；loopback endpoint 铸 `local` 级、其余 endpoint 铸 `any`（`magpie gateway-key admin <key-name> local`——或 `any`，其他机器；`<key-name>` 即铸 key 时起的名字）」
 - 403-b（ALLOW_IPS 地址拒绝）→ 提示「server 的 Allowed addresses 拒绝了本机——把面板宿主机地址加白」
 - 不可达（面板宿主机 → server）→ 提示「面板机器需可达 server（你的网络解决）」
-- launch key 无 `quotas` 许可 → 状态行优雅降级隐藏用量入口，RECIPE 写明 `magpie gateway-key quotas <id> on` 开启
+- launch key 无 `quotas` 许可 → 状态行优雅降级隐藏用量入口，RECIPE 写明 `magpie gateway-key quotas <key-name> on` 开启
 - 启动时 P2 应答但池核验失败 → 落直连 + 提示点名两池 id
 - P4 目标机不可达 → D6 提示句
 - 安装失败（目标机无 curl/网络不通 usemagpie.ai/平台不支持）→ 如实点名，建议手动安装后重试（安装永远可跳过，走直连）

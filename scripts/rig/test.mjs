@@ -4002,20 +4002,21 @@ async function withDeadShm(tmpdir, run) {
   const twinSrc = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/providers.js"), "utf8");
   const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
   const pvLines = pvSrc.split("\n");
-  const LOCAL_ADMIN = "if (isLocalGateway(p) && !String(p.adminKey ?? \"\").trim()) return \"the admin key is required even from this machine — an admin gateway key made once via CLI (magpie gateway-key admin <id> local)\";";
-  const REMOTE_ADMIN = "if (!isLocalGateway(p) && !String(p.adminKey ?? \"\").trim()) return \"the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <id> any)\";";
+  // [LB1-KN] co-change (outer round): the CLI recipe placeholder <id> renamed <key-name> — it names the key minted earlier, not the connect dialog's gateway id; strings below are the new copy (RED until the copy lands).
+  const LOCAL_ADMIN = "if (isLocalGateway(p) && !String(p.adminKey ?? \"\").trim()) return \"the admin key is required even from this machine — an admin gateway key made once via CLI (magpie gateway-key admin <key-name> local — the name you gave the key when minting it)\";";
+  const REMOTE_ADMIN = "if (!isLocalGateway(p) && !String(p.adminKey ?? \"\").trim()) return \"the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <key-name> any)\";";
   const REMOTE_LAUNCH = "if (!isLocalGateway(p) && !String(p.launchKey ?? \"\").trim()) return \"the launch key is required — a regular enabled gateway key (never reuse the admin key for launches)\";";
   const SAVE_LINE = "all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey || (isLocalGateway(profile) ? \"magpie\" : \"\"), bound: \"\" };";
-  const HINT_ADMIN = ".child(field(\"adminKey\", \"admin key\", \"an admin gateway key — loopback endpoints pass with level local (magpie gateway-key admin <id> local), other machines need any — reads the gateway only\"))";
+  const HINT_ADMIN = ".child(field(\"adminKey\", \"admin key\", \"an admin gateway key — loopback endpoints pass with level local (magpie gateway-key admin <key-name> local), other machines need any — <key-name> is the name you gave the key when minting it; reads the gateway only\"))";
   const HINT_LAUNCH = ".child(field(\"launchKey\", \"launch key\", \"a regular enabled gateway key — launches use this, never the admin key; on a loopback endpoint (this machine) no launch key is needed — leave empty and “magpie”, the gateway's own placeholder, is stored\")))";
-  const POOLERROR_NOT_ADMIN = "return \"reading the gateway needs an admin key (magpie gateway-key admin <id> local — or any, for other machines) — a plain sharing key gets this refusal\";";
+  const POOLERROR_NOT_ADMIN = "return \"reading the gateway needs an admin key (magpie gateway-key admin <key-name> local — or any, for other machines) — a plain sharing key gets this refusal\";";
   const OLD_UNGUARDED_ADMIN = "if (!String(p.adminKey ?? \"\").trim()) return \"the admin key is required — an admin “any” gateway key, made once on the server (magpie gateway-key admin <id> any)\";";
   const OLD_UNGUARDED_LAUNCH = "if (!String(p.launchKey ?? \"\").trim()) return \"the launch key is required — a regular enabled gateway key (never reuse the admin key for launches)\";";
   const OLD_SAVE_LINE = "all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey, bound: \"\" };";
   const OLD_HINT_ADMIN = ".child(field(\"adminKey\", \"admin key\", \"admin “any” gateway key, made once on the server — reads the gateway only\"))";
   const OLD_POOLERROR_NOT_ADMIN = "return \"reading the gateway needs an admin “any” key (magpie gateway-key admin <id> any, made once) — a plain sharing key gets this refusal\";";
   assert.ok(pvLines.find(l => l.trim() === LOCAL_ADMIN),
-    "LB1 P2: the loopback admin refusal must exist as its own guarded line — a line trimmed to exactly the isLocalGateway(p) && adminKey guard (providers.js:2867 then); loopback is NOT a keyless pass — the admin API is never keyless (magpie admin.go:55-75) — but this machine's key is minted at level local via CLI (magpie gateway-key admin <id> local), so the “any”-only refusal no longer speaks for it");
+    "LB1 P2: the loopback admin refusal must exist as its own guarded line — a line trimmed to exactly the isLocalGateway(p) && adminKey guard (providers.js:2867 then); loopback is NOT a keyless pass — the admin API is never keyless (magpie admin.go:55-75) — but this machine's key is minted at level local via CLI (magpie gateway-key admin <key-name> local), so the “any”-only refusal no longer speaks for it");
   ok("LB1 P2 (a): the loopback admin refusal is its own isLocalGateway-guarded line (level-local CLI copy, providers.js:2867)");
   assert.ok(pvLines.find(l => l.trim() === REMOTE_ADMIN),
     "LB1 P2: the OTHER-machines admin refusal must keep its own guarded line — a line trimmed to exactly the !isLocalGateway(p) && adminKey guard (providers.js:2867 then); a remote machine has no loopback trust, so the admin “any” requirement and its made-once-on-the-server copy survive verbatim there");
@@ -4027,14 +4028,14 @@ async function withDeadShm(tmpdir, run) {
     "LB1 P3: the save literal must stamp the placeholder for a loopback profile's empty launch key — a line trimmed to exactly the launchKey || (isLocalGateway(profile) ? \"magpie\" : \"\") construction (main.js:1769); the stored \"magpie\" is the gateway's own published placeholder (never a minted credential), and the empty string keeps remote profiles' stored shape honest");
   ok("LB1 P3: the save literal stamps launchKey || \"magpie\" on loopback, \"\" elsewhere (main.js:1769) — the placeholder, not a credential");
   assert.ok(panel.split("\n").find(l => l.trim() === HINT_ADMIN),
-    "LB1 P4: the admin-key field hint must state the two-level truth — a line trimmed to exactly the new adminKey hint (main.js:1800): loopback endpoints pass with level local (magpie gateway-key admin <id> local), other machines need any; the old “any”-only copy over-asked this machine's operator");
+    "LB1 P4: the admin-key field hint must state the two-level truth — a line trimmed to exactly the new adminKey hint (main.js:1800): loopback endpoints pass with level local (magpie gateway-key admin <key-name> local), other machines need any; the old “any”-only copy over-asked this machine's operator");
   ok("LB1 P4 (a): the admin-key hint speaks level-local-for-loopback / any-elsewhere (main.js:1800)");
   assert.ok(panel.split("\n").find(l => l.trim() === HINT_LAUNCH),
     "LB1 P4: the launch-key field hint must state the loopback exemption and the stored placeholder — a line trimmed to exactly the new launchKey hint (main.js:1801): no launch key is needed on this machine's own endpoint, and an empty field saves as \"magpie\", the gateway's published placeholder");
   ok("LB1 P4 (b): the launch-key hint states the loopback exemption and the \"magpie\" placeholder (main.js:1801)");
   assert.ok(pvLines.find(l => l.trim() === POOLERROR_NOT_ADMIN),
     "LB1 P5: poolError's not-admin sentence must name the level-local mint and the any-for-other-machines fallback — a line trimmed to exactly the new return (providers.js:2064); the old “any”-only sentence sent a loopback operator to a server-side any-key mint they do not need");
-  ok("LB1 P5: poolError's not-admin sentence names gateway-key admin <id> local — or any, for other machines (providers.js:2064)");
+  ok("LB1 P5: poolError's not-admin sentence names gateway-key admin <key-name> local — or any, for other machines (providers.js:2064)");
   assert(pvSrc.includes("admin level local, any other endpoint needs “any”"),
     "LB1 P1: validPoolProfile's doc comment must state the truth table — the comment must contain \"admin level local, any other endpoint needs “any”\" (providers.js:2852-2856 then said both keys unconditional); the comment is the reader's map to the guarded-refusal shape the P2 pins above enforce");
   ok("LB1 P1: validPoolProfile's doc comment states admin level local, any other endpoint needs “any” (providers.js:2852-2856)");
