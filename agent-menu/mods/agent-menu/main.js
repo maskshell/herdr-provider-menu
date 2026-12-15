@@ -97,6 +97,7 @@ export default class AgentMenu extends View {
     this.providers = null;
     this.note = "";
     this.launchNote = "";
+    this.src = null;  // "gateway" | "cc-switch" once the read knows its source
     cx.notify();
     cx.spawn(async cx => {
       try {
@@ -105,7 +106,10 @@ export default class AgentMenu extends View {
         // would hide the rest. One pool — or a cc-switch source — keeps
         // today's flat shape. A pool that fails to read renders one
         // unavailable row under its own header instead of sinking the menu.
-        if (await panelSource(machine) === "magpie") {
+        const src = await panelSource(machine);
+        this.src = src === "magpie" ? "gateway" : "cc-switch";
+        cx.notify();
+        if (src === "magpie") {
           const pools = Object.entries(poolProfiles());
           if (pools.length >= 2) {
             const flat = [];
@@ -233,21 +237,37 @@ export default class AgentMenu extends View {
   subList() {
     const t = theme();
     const rows = [];
+    // Source-aware honesty: a gateway read's failure sentence already names
+    // the address, machine and detail (poolError) — render it verbatim; the
+    // cc-switch kinds keep their mapped hints. User-visible copy says
+    // gateway, never pool (ADR 18).
     if (this.note) {
-      const kind = readFailureKind(this.note);
-      const hint = kind === "sqlite3" ? "sqlite3 is missing on this machine"
-        : kind === "nodb" ? "no cc-switch.db here (add a provider in cc-switch first)"
-        : "could not read cc-switch";
-      rows.push(h_flex().id("sub-error").h(27).pl(33).pr(9).items_center().flex_none()
-        .text_size(12.3).text_color(t.dim).child(hint));
+      if (this.src !== "cc-switch") {
+        rows.push(h_flex().id("sub-error").h(27).pl(33).pr(9).items_center().flex_none()
+          .text_size(12.3).text_color(t.dim).child(this.note));
+      }
+      else {
+        const kind = readFailureKind(this.note);
+        const hint = kind === "sqlite3" ? "sqlite3 is missing on this machine"
+          : kind === "nodb" ? "no cc-switch.db here (add a provider in cc-switch first)"
+          : "could not read cc-switch";
+        rows.push(h_flex().id("sub-error").h(27).pl(33).pr(9).items_center().flex_none()
+          .text_size(12.3).text_color(t.dim).child(hint));
+      }
     }
     else if (this.providers === null) {
+      const loading = this.src === "gateway" ? "Reading gateway providers…"
+        : this.src === "cc-switch" ? "Reading cc-switch…"
+        : "Reading providers…";
       rows.push(h_flex().id("sub-loading").h(27).pl(33).pr(9).items_center().flex_none()
-        .text_size(12.3).text_color(t.dim).child("Reading cc-switch…"));
+        .text_size(12.3).text_color(t.dim).child(loading));
     }
     else if (this.providers.length === 0) {
+      const empty = this.src === "gateway"
+        ? "No providers on the gateway yet — add one in the gateway's panel, then reopen"
+        : "No providers in cc-switch yet — add one there, then reopen";
       rows.push(h_flex().id("sub-empty").h(27).pl(33).pr(9).items_center().flex_none()
-        .text_size(12.3).text_color(t.dim).child("No providers in cc-switch yet — add one there, then reopen"));
+        .text_size(12.3).text_color(t.dim).child(empty));
     }
     else {
       const headAt = {};
@@ -261,7 +281,7 @@ export default class AgentMenu extends View {
           rows.push(this.subRow("sub-" + i, p.name, cx => {
             this.launchNote = cardNote(p, this.sub);
             cx.notify();
-          }, n, "cc-switch", true));
+          }, n, this.src === "gateway" ? "gateway" : "cc-switch", true));
         }
         else rows.push(this.subRow("sub-" + i, p.name, cx => { this.launchProvider(p, cx); }, n,
           p.kind === "pool-provider" || p.kind === "pool-group" ? "gateway" : p.current ? "current" : ""));

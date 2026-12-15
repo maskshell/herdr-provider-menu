@@ -2638,6 +2638,12 @@ async function withDeadShm(tmpdir, run) {
   assert(menuSrc.includes("{ ...(m.pick ?? a), key: a.key }"), "the family row wears the pick entry's face — the name, icon and run command of the entry the machine actually has (Cursor on a cursor-only machine)");
   assert(menuSrc.includes("const launch = m?.pick ?? agent;"), "the digit launches the pick entry's command (agent, not a missing grok)");
   assert(!menuSrc.includes("x.key === m[1][0]"), "the entry-presence suppression is gone (it hid a working cursor row on machines the probe misses)");
+  // source-aware submenu honesty: the panel's source choice names the loading, failure and empty faces
+  assert(menuSrc.includes('this.src = src === "magpie" ? "gateway" : "cc-switch"'), "the submenu knows which source it is reading before the first row renders");
+  assert(menuSrc.includes('"Reading gateway providers…"') && menuSrc.includes('"Reading providers…"'), "the loading line names the gateway when reading one, and stays neutral until the source resolves");
+  assert(menuSrc.includes("text_size(12.3).text_color(t.dim).child(this.note)"), "a gateway read failure renders its own sentence verbatim (it already names address, machine and detail)");
+  assert(menuSrc.includes("No providers on the gateway yet"), "the gateway empty state points at the gateway's panel, not cc-switch");
+  assert(menuSrc.includes('this.src === "gateway" ? "gateway" : "cc-switch", true'), "even a dim row's tag rides the source");
 
   // AC-5: pool launch (the magpie fixture from the claude pool pins, app="grok")
   fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
