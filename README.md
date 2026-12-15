@@ -6,9 +6,9 @@
 - Or connect a [magpie](https://github.com/yetone/magpie) gateway. Its providers and routing groups become launch cards.
 - Copy a session to a remote machine when it cannot continue locally. The workspace goes with it.
 
-Start Claude Code, Codex, and Grok in [Herdr](https://github.com/herdrdev/herdr-app). Each start uses one provider identity from [cc-switch](https://github.com/farion1231/cc-switch). Terminals run side by side. They do not affect each other. The global configuration stays untouched. One terminal can run DeepSeek. The terminal next to it can run Kimi. A session can also move to another machine with its workspace and resume there under another provider. You can also take providers from a magpie gateway. A click on a gateway card starts the session against the gateway. The session uses the gateway's own model catalog. Machines that are not on the gateway yet can join from the same click.
+Start Claude Code, Codex, Grok, and Pi in [Herdr](https://github.com/herdrdev/herdr-app). Each start uses one provider identity from [cc-switch](https://github.com/farion1231/cc-switch). Terminals run side by side. They do not affect each other. The global configuration stays untouched. One terminal can run DeepSeek. The terminal next to it can run Kimi. A session can also move to another machine with its workspace and resume there under another provider. You can also take providers from a magpie gateway. A click on a gateway card starts the session against the gateway. The session uses the gateway's own model catalog. Machines that are not on the gateway yet can join from the same click.
 
-Claude Code and Codex are verified in the sandbox and on real machines (macOS and Linux). Grok is verified in the sandbox; its first real-machine launches are the next verification round. Cross-machine launches are verified too. The gateway source is verified on real machines, for both harnesses. Session copies are verified end to end on real machines. Windows is not supported yet. [DESIGN.md](DESIGN.md) explains how the mod works, its decisions, and its security posture. [REVIEW.md](REVIEW.md) records the verification.
+Claude Code and Codex are verified in the sandbox and on real machines (macOS and Linux). Grok is verified in the sandbox; its first real-machine launches are the next verification round. Pi is verified in the sandbox rig and against a local HTTP probe with the real Pi 1.10.0 CLI; its first real-machine launches are the next verification round. Cross-machine launches are verified too. The gateway source is verified on real machines, for Claude Code and Codex. Session copies are verified end to end on real machines. Windows is not supported yet. [DESIGN.md](DESIGN.md) explains how the mod works, its decisions, and its security posture. [REVIEW.md](REVIEW.md) records the verification.
 
 <p><img src="agent-menu/preview.png" width="640" alt="The + menu with gateway sections"></p>
 
@@ -21,7 +21,7 @@ The repo holds two packages. Each is listed on herdr.dev/mods with its own recip
 - Herdr, the desktop app. This is a Herdr mod, not a standalone app.
 - cc-switch with providers in it, or a magpie gateway as the identity source. The two are alternatives. The panel picks one source per machine. cc-switch stays the only place to edit its providers. You set up the magpie server on your side. The mod verifies the endpoint you give it. It never configures networks.
 - `sqlite3` on each machine that shows a cc-switch menu. `curl` on the machine that runs the panel (gateway views read through it). macOS ships sqlite3. On Linux, run `sudo apt install sqlite3`.
-- The CLIs themselves. Install `claude`, `codex`, and `grok` on the machines where they run.
+- The CLIs themselves. Install `claude`, `codex`, `grok`, and `pi` on the machines where they run.
 
 ## Install
 
@@ -32,7 +32,7 @@ git clone --branch v0.9.0 --depth 1 https://github.com/maskshell/herdr-provider-
 sh scripts/p1-install.sh    # mods in, a main clone named after you built, the panel docked (idempotent)
 ```
 
-Then quit Herdr completely and open it again. The tab bar `+` opens the menu. The Claude Code and Codex rows expand into the cc-switch providers of that machine. Each entry is one explicit identity. The digit key on a row still starts the CLI as-is.
+Then quit Herdr completely and open it again. The tab bar `+` opens the menu. The harness rows (Claude Code, Codex, Grok, Pi) expand into the cc-switch providers of that machine. Each entry is one explicit identity. The digit key on a row still starts the CLI as-is.
 
 Installing from herdr.dev/mods instead of a checkout works too. Copy each package's `mods/*` into `~/.config/herdr-app/mods/`. The recipe files describe the extra steps: the `+` wiring and the panel's layout block.
 
@@ -44,7 +44,7 @@ The panel docks into personal layouts at 280px. It gives:
 - A close ✕ in the header and a "Providers" pill in the tab bar. The panel hides and comes back. The state survives restarts. A key does the same (`alt-p`; `cmd-shift-b` on macOS — `alt` is the option key there and ⌥P types π).
 - An `args` row per machine: persistent extra launch parameters, for example `--allow-dangerously-skip-permissions`. The mod adds no permission flag of its own; user flags enter only through this row.
 - An `rc profile` row per machine: launches run through the shell profile, so shell aliases and functions apply. Off by default.
-- An `mcp` row per machine: cross-machine launches also carry the MCP servers cc-switch has enabled here for that agent. Claude and Codex keep their own sets. `only mine` makes the session use just the carried set. Same-machine launches never carry.
+- An `mcp` row per machine: cross-machine launches also carry the MCP servers cc-switch has enabled here for that agent. Claude, Codex, and Pi keep their own sets. `only mine` makes the session use just the carried set (for Pi, a trusted project's `.pi/mcp.json` is still Pi's own to load). Same-machine launches never carry. A Pi launch also seeds the target's own live MCP servers into its scratch agent dir, so the target's set survives the scratch world.
 - A `hooks` row: by default, a cross-machine launch strips the card's own hooks from the settings blob. Turn it on to carry them as-is.
 - A carry path audit on every cross-machine launch. It never blocks a launch. Carried paths are checked on both machines. Missing ones are named before the launch. Env values appear as key names only, never values.
 - A `COPY SESSION  STAGE ›` row at the bottom: stage the focused Claude Code or Codex session. Then copy its workspace to another machine and resume there under any provider of that harness.
@@ -55,7 +55,7 @@ Codex providers also launch on machines whose live config keeps a cc-switch cata
 
 `p1-install.sh` installs both packages. It docks a `provider-menu-panel` block into every personal layout. It builds your own clone of Herdr's shipped `main` layout (`main-<username>`). The tab bar becomes the package's fork: `provider-menu-tabs` on the 0.1.20+ shape, `my-tabs` on the older shape. Re-runs treat the clone as yours. Your edits survive. The script names any factory drift it finds. The same toggle is bound to a key (`alt-p`; `cmd-shift-b` on macOS) in every layout that carries the panel. Want the menu only? Delete the block from your layout, or press the key. The full install contract is in [provider-menu/RECIPE.md](provider-menu/RECIPE.md).
 
-The rc mode turns a launch into a command string under `bash -[l]ic`. The profile runs first. Aliases and functions both apply. A plain launch runs the argv directly, without a shell parse. Aliases never expand there. Parameters and dynamic environment variables can live in the profile instead of this mod. Both forms work:
+The rc mode turns a Claude Code or Codex launch into a command string under `bash -[l]ic`. The profile runs first. Aliases and functions both apply. (Grok and Pi resolve their absolute binary in the pane's own shell and spawn no inner login shell, so rc mode leaves them unchanged.) A plain launch runs the argv directly, without a shell parse. Aliases never expand there. Parameters and dynamic environment variables can live in the profile instead of this mod. Both forms work:
 
 ```sh
 alias claude='workspaceFolder="$(pwd)" command claude --dangerously-skip-permissions'
@@ -117,10 +117,11 @@ Full details: [provider-menu/RECIPE.md](provider-menu/RECIPE.md), the gateway vi
 
 - Windows is not supported as the GUI machine or as a launch target yet. The launch commands use `env`, `bash`, and `/dev/shm`. A launch from a Windows space shows an explanation dialog. A Windows machine works as a cc-switch database source. Reading its cc-switch.db only needs sqlite3 there.
 - Router-only formats still work only through cc-switch itself: they appear grey, with the reason, and the mod never launches them. cc-switch's official account cards do launch — a bound card starts on its own account directory where the machine has that account, and refuses with an honest note where it does not.
-- The mod never adds a permission flag such as `--dangerously-skip-permissions` by itself; user flags enter a launch only through the recorded `args` row. The argv does carry a few mod-built words: the migration-resume argv, the gateway codex overrides, and the codex card's config.toml overrides.
+- The mod never adds a permission flag such as `--dangerously-skip-permissions` by itself; user flags enter a launch only through the recorded `args` row. The argv does carry a few mod-built words: the migration-resume argv, the gateway codex overrides, the codex card's config.toml overrides, and the grok/pi scratch-config launch words.
 - Credentials reach the CLI through a handoff file, never the command line. The file is 0600. It sits under `/dev/shm` where the machine has it, otherwise in a per-user temp directory (macOS). The terminal removes it as soon as it reads it. The recorded command keeps only the file's path. A first cross-machine launch onto a machine without a RAM channel asks for confirmation, per machine pair. DESIGN.md §6 has the details.
 - Environment keys that exist only in the live settings file (`~/.claude/settings.json`) are blocked on each launch. Put tuning keys such as `CLAUDE_CODE_*` on each provider in cc-switch, not only in the live file.
-- Carried MCP definitions can hold tokens in their env. They travel the same handoff as credentials. The definitions stay on the launched process's command line for its lifetime. On the target, the carried set merges with the machine's own set. On the same name, the carried one wins for that session.
+- Carried MCP definitions can hold tokens in their env. They travel the same handoff as credentials. For Claude Code and Codex the definitions stay on the launched process's command line for its lifetime, with no record kept; for Pi they sit in the 0600 scratch `mcp.json` inside the scratch agent dir under `$TMPDIR` (which outlives the terminal with its sessions, until the OS cleans temp). On the target, the carried set merges with the machine's own set. On the same name, the carried one wins for that session.
+- Pi launches in a fresh scratch agent directory (`PI_CODING_AGENT_DIR` under `$TMPDIR`): the card's `models.json` provider node lives there with the key as an environment reference, sessions land there, and the live `~/.pi/agent` extensions, skills, prompts, themes, `AGENTS.md`, and settings are not loaded. MCP servers are seeded from the target's live `mcp.json` / carried set. A stable per-identity directory is a later phase.
 - A session copy writes the workspace's files to the target machine's disk, `.env` files and credentials included. The staged pack and the placed transcript are written 0600. The confirm dialog names the rest before the run. File contents are briefly visible in the receiving machine's process list while the copy runs.
 - On a headless machine, the database is your job. `scripts/seed-cc-switch-db.py` is a verification tool, not a provisioning path.
 

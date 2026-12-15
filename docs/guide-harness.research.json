@@ -1,7 +1,7 @@
 {
   "artifact": "docs/guide-harness.md",
-  "as_of": "2026-12-11",
-  "note": "Two researcher legs merged (xAI Grok Build CLI fit; Cursor/cursor-agent fit). Cursor leg's decisive finding: cursor-agent is no longer an independent product — Grok Build 2.0 (2026-11-30) unified the two terminal surfaces, so both legs assess one harness. Provenance tags: official-spec = vendor documentation/spec; vendor-doc = vendor product page; blog = forum post or third-party cheatsheet (verified-date noted).",
+  "as_of": "2026-12-15",
+  "note": "Two researcher legs merged (xAI Grok Build CLI fit; Cursor/cursor-agent fit). Cursor leg's decisive finding: cursor-agent is no longer an independent product — Grok Build 2.0 (2026-11-30) unified the two terminal surfaces, so both legs assess one harness. Provenance tags: official-spec = vendor documentation/spec; vendor-doc = vendor product page; blog = forum post or third-party cheatsheet (verified-date noted). Pi leg added 2026-12-15: Pi 1.10.0 shipped docs/dist plus the H-pi zero-quota spike and cc-switch Pi source (claims appended; sources s15-s18).",
   "claims": [
     {
       "text": "Grok Build is xAI's official terminal coding agent, the `grok` command (repo self-description: coding agent harness and TUI; artifact xai-grok-pager shipped as grok), announced 2026-05-25 in early beta for SuperGrok / X Premium Plus subscribers; the docs overview says sign-in 'or an API key' — the announcement-vs-docs gating ambiguity is quoted, not adjudicated.",
@@ -115,6 +115,69 @@
       "source_refs": [
         "s14x"
       ]
+    },
+    {
+      "text": "Pi (the coding agent CLI of @earendil-works/pi-coding-agent, version 1.10.0 inspected 2026-12-15) takes a per-launch identity surface through the agent config directory: --agent-dir <dir> or PI_CODING_AGENT_DIR moves settings, auth, models, resources and the default session storage for one invocation (docs/cli.md:100-101; docs/environment-variables.md:81; docs/configuration.md:9); --provider <name> --model <pattern> pins provider+model (docs/cli.md:65-68); models.json defines custom providers with baseUrl, api, apiKey ($NAME/${NAME} env interpolation, literal, or !command) and models[] (docs/models.md:45-65; docs/models-configuration.md:11-22,29-57).",
+      "source_refs": [
+        "s15",
+        "s16"
+      ]
+    },
+    {
+      "text": "Pi credential precedence is documented: runtime --api-key first, then a stored auth.json credential, then an apiKey from models.json, then provider environment variables or ambient cloud credentials (docs/models.md:23). A scratch PI_CODING_AGENT_DIR carries no stored credential (its auth.json is an empty {} pi initializes on startup), so the models.json apiKey env reference wins — measured with a decoy OPENAI_API_KEY in the environment (H-pi spike 2026-12-15).",
+      "source_refs": [
+        "s15",
+        "s17"
+      ]
+    },
+    {
+      "text": "Pi headless (-p/--print, --mode json|rpc) and interactive TUI both start from argv without a browser login when a key env is set (docs/cli.md:32,47-50); measured on Linux x64: headless -p returned the probe reply with exit 0, the TUI under a pty reached terminal-control-sequence startup and stayed alive until timeout (H-pi spike 2026-12-15).",
+      "source_refs": [
+        "s15",
+        "s17"
+      ]
+    },
+    {
+      "text": "Pi model ids are arbitrary strings in a custom provider's models[].id (docs/models-configuration.md:32); --model accepts exact IDs, provider/id and :<thinking>, and the resolver checks raw exact ids before splitting on provider prefixes (docs/cli.md:67-68; dist/core/model-resolver.js:61-75,155-180). Measured: --provider herdr --model nas/deepseek/deepseek-chat sent the slash-namespaced id verbatim and --list-models listed the scratch models with their declared context/output.",
+      "source_refs": [
+        "s15",
+        "s16",
+        "s17"
+      ]
+    },
+    {
+      "text": "Pi resume by id from argv: -r/--resume picker, --session <path|id>, --session-id <id>, --continue, --fork (docs/cli.md:89-111); sessions live under <agent-dir>/sessions/, overridable by --session-dir/PI_CODING_AGENT_SESSION_DIR (docs/sessions.md:66). A fresh scratch agent dir is an ephemeral world; a stable per-identity dir is owed to the migration leg.",
+      "source_refs": [
+        "s15"
+      ]
+    },
+    {
+      "text": "Pi has a per-launch MCP surface: global MCP servers live in <agent-dir>/mcp.json with the mcpServers shape shared by other clients, loaded by loadMcpConfig via join(options.agentDir, 'mcp.json') (docs/configuration.md:15; dist/extensions/mcp/config.js:4-6,104-107; docs/mcp.md:119-123); measured pi --agent-dir <scratch> mcp list --json listed the server sourced from <scratch>/mcp.json. cc-switch carries the enabled_pi flag in mcp_servers and syncs Pi's user-level mcp.json (schema.rs:109; dao/mcp.rs:79; mcp/pi.rs:54-55,160).",
+      "source_refs": [
+        "s15",
+        "s16",
+        "s17",
+        "s18"
+      ]
+    },
+    {
+      "text": "Pi has no built-in sandbox and asks for project trust on project-protected resources (.pi/settings.json, .pi/mcp.json, .pi/extensions|skills|prompts|themes, SYSTEM.md); defaultProjectTrust defaults to ask, print/JSON/RPC modes skip protected resources under ask, and --approve/--no-approve override (docs/security.md:7,27-82). The mod adds no approval flags (ADR 5).",
+      "source_refs": [
+        "s15"
+      ]
+    },
+    {
+      "text": "Pi platforms: installers for macOS, Linux and Windows, Node.js 22.19 or newer (docs/quickstart.md:9,19; README.md:43). The managed install launcher is ~/.pi/agent/bin/pi (reads install/current-version, prepends ~/.local/share/pi-node/current/bin, execs releases/<v>/node_modules/.bin/pi) with a ~/.local/bin/pi symlink (measured layout 2026-12-15).",
+      "source_refs": [
+        "s15",
+        "s17"
+      ]
+    },
+    {
+      "text": "cc-switch's Pi app is additive with no local proxy/routing (app_config.rs:428-434); it adapts Pi's native files, managing explicit models.json providers only (pi_config/mod.rs:1-4), stores each provider node verbatim as the row's settings_config (services/provider/pi.rs:226-261), validates a non-empty provider key and object config (pi_config/mod.rs:248-258), and resolves a provider URL from provider baseUrl or first model baseUrl (pi_config/mod.rs:260-280).",
+      "source_refs": [
+        "s18"
+      ]
     }
   ],
   "sources": [
@@ -215,6 +278,34 @@
       "provenance": "codebase-local",
       "url": "DESIGN.md §11",
       "title": "herdr-provider-menu DESIGN.md evidence index (cc-switch terminal_launch.rs facts)"
+    },
+    {
+      "source_id": "s15",
+      "fetched": true,
+      "provenance": "official-spec",
+      "url": "~/.pi/agent/install/releases/1.10.0/node_modules/@earendil-works/pi-coding-agent/docs/",
+      "title": "Pi coding agent 1.10.0 shipped documentation (cli.md, configuration.md, environment-variables.md, models.md, models-configuration.md, mcp.md, security.md, sessions.md, quickstart.md, README.md)"
+    },
+    {
+      "source_id": "s16",
+      "fetched": true,
+      "provenance": "official-spec",
+      "url": "~/.pi/agent/install/releases/1.10.0/node_modules/@earendil-works/pi-coding-agent/dist/",
+      "title": "Pi coding agent 1.10.0 shipped distribution source (core/resolve-config-value.js, core/model-resolver.js, core/provider-composer.js, extensions/mcp/config.js, cli/agent-dir-arg.js)"
+    },
+    {
+      "source_id": "s17",
+      "fetched": true,
+      "provenance": "codebase-local",
+      "url": "docs/pi-coding-agent.research.md § H-pi spike",
+      "title": "H-pi zero-quota spike measurement, 2026-12-15 (local HTTP probe, dummy keys, Linux x64, Pi 1.10.0)"
+    },
+    {
+      "source_id": "s18",
+      "fetched": true,
+      "provenance": "codebase-local",
+      "url": "~/dev/ws-ai/cc-switch @ 3f1e6f309c6e",
+      "title": "cc-switch Pi backend source (app_config.rs, pi_config/mod.rs, services/provider/pi.rs, mcp/pi.rs, database/schema.rs)"
     }
   ],
   "cost_ledger": {
@@ -226,7 +317,7 @@
     "used": {
       "tokens": 62500,
       "calls": 32,
-      "sources": 14
+      "sources": 18
     },
     "note": "two researcher legs (Grok: 44k tokens/15 calls/8 sources; Cursor: 18.5k/17/9), merged; overlapping URLs deduped to 14 entries"
   },

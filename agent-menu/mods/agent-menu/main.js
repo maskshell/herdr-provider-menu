@@ -365,6 +365,8 @@ export default class AgentMenu extends View {
         .child((this.bProvider?.name ?? "This provider") + " comes from " + name(this.bSrc) + "'s database. The launch runs on " + name(this.bDst) + "."))
       .child(div().pt(8).text_size(12.3)
         .child("The target machine has no RAM channel, so the credential (and any carried MCP definitions) travels via a transient per-user file on " + name(this.bDst) + ": the file is 0600 and is removed as soon as the terminal reads it. The recorded command keeps only the file's path — but until the read, the credential briefly sits in that machine's temp directory."))
+      .when(this.bApp === "pi", el => el.child(div().pt(6).text_size(11.5).text_color(t.dim)
+        .child("For Pi, the credential and carried MCP definitions are written into 0600 files in its per-launch scratch agent directory under $TMPDIR; that directory outlives the terminal with its sessions until the OS cleans temp.")))
       .child(div().pt(8).text_size(11.5).text_color(t.dim)
         .child("To keep a credential off a machine, launch from that machine's own database instead."))
       .when(this.bCross, el => el.child(div().pt(8).text_size(12.3).text_color(t.foreground)

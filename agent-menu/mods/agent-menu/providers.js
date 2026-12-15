@@ -278,17 +278,24 @@ async function readText(machine, rel, abs) {
 /// "~" is the machine home, a "~/"-prefixed value joins it, anything else
 /// (relative or absolute) passes verbatim — the pin must not quote a literal
 /// "~/…" that no shell then expands (F4).
-async function ccOverrideDir(machine, key, fallbackName) {
+async function ccSettingsRaw(machine, key) {
   const text = await readText(machine, ".cc-switch/settings.json", home() + "/.cc-switch/settings.json");
   const v = text ? parse(text, null) : null;
-  if (v && typeof v === "object" && typeof v[key] === "string" && v[key].trim() !== "") {
-    const raw = v[key].trim();
-    if (raw === "~") return machineHome(machine);
-    if (raw.startsWith("~/"))
-      return (await machineHome(machine))
-        + raw.slice(1).split("/").filter(c => c !== "").map(c => "/" + c).join("");
-    return raw;
-  }
+  if (v && typeof v === "object" && typeof v[key] === "string" && v[key].trim() !== "") return v[key].trim();
+  return null;
+}
+
+async function expandOverridePath(machine, raw) {
+  if (raw === "~") return machineHome(machine);
+  if (raw.startsWith("~/") || raw.startsWith("~\\"))
+    return (await machineHome(machine))
+      + raw.slice(2).replace(/^[\\/]+/, "").split(/[\\/]+/).filter(c => c !== "").map(c => "/" + c).join("");
+  return raw;
+}
+
+async function ccOverrideDir(machine, key, fallbackName) {
+  const raw = await ccSettingsRaw(machine, key);
+  if (raw !== null) return expandOverridePath(machine, raw);
   return (await machineHome(machine)) + "/" + fallbackName;
 }
 
@@ -1360,6 +1367,288 @@ const grokHarness = {
 };
 
 // ---------------------------------------------------------------------------
+// Pi strategy (H3). Pi's identity surface is the per-launch agent config
+// directory (--agent-dir / PI_CODING_AGENT_DIR, docs/pi-coding-agent.research.md):
+// a fresh mktemp-dir scratch agent dir gets a generated models.json defining
+// one custom provider ("herdr"), so the card's endpoint, wire api and model
+// list never touch the real ~/.pi/agent and no stored auth.json can outrank
+// the card's key (pi's credential precedence is --api-key > auth.json >
+// models.json apiKey > provider env vars; the scratch dir carries no stored
+// credential — its auth.json is an empty {} — and the models.json apiKey is
+// the env reference "$HERDR_PI_KEY",
+// so the planted key wins over every ambient provider key — measured with a
+// decoy OPENAI_API_KEY, 2026-12-15). cc-switch stores a Pi card as its
+// models.json provider node (settings_config = {name?, baseUrl, apiKey, api,
+// models, headers?, compat?, …}, services/provider/pi.rs); the card node is
+// copied into the scratch models.json verbatim except a literal apiKey, which
+// becomes the "$HERDR_PI_KEY" reference planted through the handoff. A
+// reference apiKey ($NAME / ${NAME} / !command) stays verbatim: pi resolves
+// it on the target at request time (its documented syntax) and the mod never
+// sees a secret to plant.
+
+/// Env names that would redirect pi to another identity; unset per launch
+/// before the assignments. PI_CODING_AGENT_DIR is the agent-dir pin itself
+/// (the scratch dir overrides any rc export); PI_CODING_AGENT_SESSION_DIR
+/// would point sessions outside the scratch world; HERDR_PI_KEY is the
+/// mod's own planted-key channel (cleared so an ambient value cannot bleed
+/// before the assignment). Provider API-key env vars are NOT cleared: the
+/// models.json apiKey sits above them in pi's documented precedence (measured
+/// with a decoy OPENAI_API_KEY) and clearing them would break cards whose
+/// documented $NAME key reference names one of those variables.
+export const PI_UNSET = ["PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "HERDR_PI_KEY"];
+
+/// The scratch-agent-dir pattern, deliberately unquoted like grok's TMPDIR
+/// spec: a TMPDIR with whitespace makes mktemp fail and the launch dies
+/// loudly at the guard (never an empty PI_CODING_AGENT_DIR — that would fall
+/// back to the real ~/.pi/agent and its stored credentials).
+const PI_HOME_TMP = '${TMPDIR:-/tmp}/herdr-pi-home.XXXXXXXXXXXX';
+
+/// The provider key the scratch models.json registers the card's node under
+/// (a custom id, so no built-in provider env var or catalog entry can claim
+/// the selected model; --provider/--model pin it explicitly).
+const PI_PROVIDER = "herdr";
+
+/// The scratch provider's apiKey value for a literal card key: pi interpolates
+/// $NAME from the process environment at request time (docs/models.md); the
+/// planted key reaches the process as HERDR_PI_KEY and never lands in the
+/// scratch models.json (the handoff itself is RAM, or the transient 0600 temp
+/// file on no-RAM machines — ADR 20).
+const PI_KEY_REF = "$HERDR_PI_KEY";
+
+const PI_UNSET_HYGIENE = PI_UNSET.map(u => "-u " + shellQuote(u)).join(" ");
+
+/// Resolve the pi command in the pane's own shell (PATH first, then the
+/// installer's ~/.local/bin symlink, then the managed install's
+/// ~/.pi/agent/bin launcher) and exec the absolute path — the GUI PATH is
+/// short, and the binary's own launcher resolves the managed node runtime.
+const PI_RESOLVE = 'b=$(command -v pi 2>/dev/null) || true; [ -x "$b" ] || b=$HOME/.local/bin/pi; '
+  + '[ -x "$b" ] || b=$HOME/.pi/agent/bin/pi; '
+  + '[ -x "$b" ] || { echo \'pi is not installed — looked in PATH, ~/.local/bin, and ~/.pi/agent/bin\'; exit 1; };';
+
+/// Mirror pi's documented config-value syntax (dist/core/resolve-config-value.js):
+/// a leading "!" is a shell command; an unescaped $NAME or ${NAME} is an env
+/// template ("$$" and "$!" escape a literal $ and !). Anything else is the
+/// credential itself and travels the handoff. Returns "command" | "env" |
+/// "literal" | "none".
+function piKeyKind(value) {
+  const s = typeof value === "string" ? value : "";
+  if (!s) return "none";
+  if (s.startsWith("!")) return "command";
+  let i = 0;
+  while (i < s.length) {
+    const d = s.indexOf("$", i);
+    if (d < 0) break;
+    const n = s[d + 1];
+    if (n === "$" || n === "!") { i = d + 2; continue; }
+    if (n === "{") {
+      const end = s.indexOf("}", d + 2);
+      if (end >= 0) {
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(s.slice(d + 2, end))) return "env";
+        i = end + 1; continue;
+      }
+      i = d + 1; continue;
+    }
+    if (/^[A-Za-z_][A-Za-z0-9_]*/.test(s.slice(d + 1))) return "env";
+    i = d + 1;
+  }
+  return "literal";
+}
+
+/// Decode pi's literal escapes ("$$" → "$", "$!" → "!") for a value already
+/// classified literal: pi applies them when resolving models.json, and a
+/// planted env value is never re-parsed — the handoff must carry the resolved
+/// form.
+function piLiteralValue(value) {
+  return String(value).replace(/\$([$!])/g, "$1");
+}
+
+/// Rewrite literal provider/model header values to env references (pi's
+/// models.json resolves header values like apiKey) and return the extra
+/// [name, value] handoff assignments; a literal header secret therefore
+/// never lands in the persistent scratch models.json. Reference headers
+/// ($NAME / !command) stay verbatim for pi to resolve on the target.
+function piScrubHeaderSecrets(node) {
+  const out = [];
+  let n = 0;
+  const scrub = headers => {
+    if (!headers || typeof headers !== "object" || Array.isArray(headers)) return;
+    for (const [k, v] of Object.entries(headers)) {
+      if (typeof v !== "string" || v === "" || piKeyKind(v) !== "literal") continue;
+      const name = "HERDR_PI_HDR_" + n++;
+      headers[k] = "$" + name;
+      out.push([name, piLiteralValue(v)]);
+    }
+  };
+  scrub(node.headers);
+  if (Array.isArray(node.models))
+    for (const m of node.models) if (m && typeof m === "object" && !Array.isArray(m)) scrub(m.headers);
+  return out;
+}
+
+/// One Pi card's provider-node facts (cc-switch stores the models.json
+/// provider node verbatim in settings_config). A custom model needs a baseUrl
+/// and an api at provider or model level, and a model list with at least one
+/// id (pi's models.json schema; cc-switch's own provider_base_url reads the
+/// same slots). Pure — classify and launch share it.
+function piCardParts(settings) {
+  const s = settings && typeof settings === "object" && !Array.isArray(settings) ? settings : {};
+  const rawModels = Array.isArray(s.models) ? s.models : null;
+  const modelsOk = Array.isArray(rawModels) && rawModels.length > 0
+    && rawModels.every(m => m && typeof m === "object" && !Array.isArray(m)
+      && typeof m.id === "string" && m.id.trim() !== "");
+  const models = modelsOk ? rawModels : [];
+  const key = typeof s.apiKey === "string" ? s.apiKey : "";
+  const hasBase = (typeof s.baseUrl === "string" && s.baseUrl.trim() !== "")
+    || (modelsOk && models.every(m => typeof m.baseUrl === "string" && m.baseUrl.trim() !== ""));
+  const hasApi = (typeof s.api === "string" && s.api.trim() !== "")
+    || (modelsOk && models.every(m => typeof m.api === "string" && m.api.trim() !== ""));
+  return { s, models, key, hasKey: key.trim() !== "", hasBase, hasApi };
+}
+
+function classifyPi(settings) {
+  const p = piCardParts(settings);
+  if (!p.hasKey) return { launchable: false, reason: "no-key" };
+  if (!p.models.length) return { launchable: false, reason: "no-model" };
+  if (!p.hasBase) return { launchable: false, reason: "no-table" };
+  if (!p.hasApi) return { launchable: false, reason: "no-api" };
+  return { launchable: true, reason: "" };
+}
+
+/// The target machine's live Pi agent dir (cc-switch's pi_config_dir override
+/// when set, else ~/.pi/agent — the same resolution cc-switch's own
+/// pi_config::get_pi_agent_dir uses; officialLiveHome absolutizes the
+/// override like upstream's resolve_override_path).
+async function piLiveHome(machine) {
+  // cc-switch's pi_config::get_pi_agent_dir order: settings override
+  // (pi_config_dir) → PI_CODING_AGENT_DIR env on the machine → ~/.pi/agent.
+  // The env step is read on the target machine itself (a local read would
+  // see the panel host's env, not the machine that will run pi).
+  const raw = await ccSettingsRaw(machine, "pi_config_dir");
+  if (raw !== null) return expandOverridePath(machine, raw);
+  let envRaw = "";
+  try {
+    const r = await exec("sh", ["-c", 'printf %s "${PI_CODING_AGENT_DIR:-}"'], { on: machine, timeout: 5000 });
+    if (r.code === 0) envRaw = (r.stdout ?? "").trim();
+  } catch { envRaw = ""; }
+  if (envRaw) return expandOverridePath(machine, envRaw);
+  return (await machineHome(machine)) + "/.pi/agent";
+}
+
+/// The launch for one scratch-world identity: a fresh scratch agent dir holds
+/// models.json (and mcp.json when the target's own set + the carried set
+/// is non-empty); the config documents ride the handoff, never argv. The
+/// key (when literal) rides the handoff into $PI_KEY and the env assignment
+/// HERDR_PI_KEY="$PI_KEY" — if key is null the node's own apiKey reference
+/// ($NAME / !command) is left for pi to resolve on the target.
+async function piLaunch(machine, node, key, model, extra, rc, mcp, extraAssignments = []) {
+  // The scratch agent dir replaces the live world's mcp.json: seed it with
+  // the launch machine's own live servers (read here, ride the handoff) and
+  // layer the carried enabled_pi set when mcpContext supplied one (same
+  // name → carried wins; only mine drops the target's own set). The result
+  // matches the live-config semantics claude/codex get for free.
+  const live = await piLiveHome(machine);
+  const liveText = await readText(machine, live + "/mcp.json", live + "/mcp.json");
+  const liveDoc = liveText ? parse(liveText, null) : null;
+  const liveServers = liveDoc && typeof liveDoc === "object" && liveDoc.mcpServers
+    && typeof liveDoc.mcpServers === "object" && !Array.isArray(liveDoc.mcpServers) ? liveDoc.mcpServers : {};
+  const servers = mcp ? (mcp.only ? { ...mcp.servers } : { ...liveServers, ...mcp.servers }) : liveServers;
+  const mcpDoc = Object.keys(servers).length ? JSON.stringify({ mcpServers: servers }) : null;
+  const modelsDoc = JSON.stringify({ providers: { [PI_PROVIDER]: node } });
+  const assignments = [["PMD", modelsDoc]];
+  if (mcpDoc) assignments.push(["PMJ", mcpDoc]);
+  if (key) assignments.push(["PI_KEY", String(key)]);
+  for (const a of extraAssignments) assignments.push(a);
+  const headerEnv = extraAssignments.map(([name]) => ' ' + name + '="$' + name + '"').join("");
+  const tail = extra.map(shellQuote).join(" ");
+  const writes = 'printf \'%s\' "$PMD" > "$h/models.json" && chmod 600 "$h/models.json" || { echo \'pi models write failed — relaunch from the menu\'; exit 1; }; '
+    + (mcpDoc ? 'printf \'%s\' "$PMJ" > "$h/mcp.json" && chmod 600 "$h/mcp.json" || { echo \'pi mcp write failed — relaunch from the menu\'; exit 1; }; ' : "");
+  const body = PI_RESOLVE
+    + ' h="$(mktemp -d ' + PI_HOME_TMP + ')" || { echo \'pi scratch home failed (TMPDIR?) — relaunch from the menu\'; exit 1; }; '
+    + writes
+    + 'exec env ' + PI_UNSET_HYGIENE + ' PI_CODING_AGENT_DIR="$h"'
+    + (key ? ' HERDR_PI_KEY="$PI_KEY"' : "")
+    + headerEnv
+    + ' "$b" --provider ' + shellQuote(PI_PROVIDER) + ' --model ' + shellQuote(model)
+    + (tail ? " " + tail : "");
+  return handoffSourced(machine, assignments, "PMD", body);
+}
+
+/// The pool leg's synthetic provider node: the gateway endpoint gains the
+/// OpenAI-compatible /v1 suffix; the wire api follows the gateway's own
+/// per-model api_types advertisement (chat_completions → pi's
+/// openai-completions — the default/most-tested surface — else responses →
+/// openai-responses, else anthropic_messages → anthropic-messages; nothing
+/// advertised falls to openai-completions, pi's standard compatible default).
+/// The catalog row's declared window/output cap ride models.json; undeclared
+/// fields are omitted so pi's own model defaults apply (no invented valves).
+function piPoolNode(endpoint, model, where) {
+  const origin = String(endpoint).trim().replace(/\/+$/, "").replace(/\/v1$/, "");
+  const adv = Array.isArray(where?.backends?.[model]) ? where.backends[model] : [];
+  const api = adv.includes("chat_completions") ? "openai-completions"
+    : adv.includes("responses") ? "openai-responses"
+    : adv.includes("anthropic_messages") ? "anthropic-messages"
+    : "openai-completions";
+  // The OpenAI-compatible wire apis append /chat/completions or /responses to
+  // baseUrl, so they need the /v1 suffix; Pi's anthropic client uses the
+  // Anthropic SDK, which appends /v1/messages to baseURL itself — a /v1
+  // suffix there would double to /v1/v1/messages.
+  const baseUrl = api === "anthropic-messages" ? origin : origin + "/v1";
+  const m = { id: model };
+  const name = where?.names?.[model];
+  if (typeof name === "string" && name.trim()) m.name = name.trim();
+  const win = Number(where?.windows?.[model]);
+  if (Number.isFinite(win) && win > 0) m.contextWindow = win;
+  const out = Number(where?.outputs?.[model]);
+  if (Number.isFinite(out) && out > 0) m.maxTokens = out;
+  return { baseUrl, api, apiKey: PI_KEY_REF, models: [m] };
+}
+
+const piHarness = {
+  /// Tab/section title for the UIs (panel header, new-tab name).
+  title: "Pi",
+  appTypes: ["pi"],
+
+  /// The common-config merge for pi: JSON objects, deep, common wins
+  /// (the claude/grok shape — pi rows are models.json JSON nodes).
+  mergeCommon(settings, common) { return deepMerge(settings, common); },
+
+  classify(settings, meta, category) {
+    // Official rows never reach the key test: readProviders routes the
+    // whole official category through the post-step.
+    return classifyPi(settings);
+  },
+
+  /// The Pi launch leg. Official rows run on the live agent dir (no scratch:
+  /// the identity is pi's own stored login); vendor cards launch through a
+  /// fresh scratch agent dir with the card's provider node copied into
+  /// models.json. No permission flags ever ride the mod-built words (ADR 5);
+  /// extras stay the person's own recorded args.
+  async launch(card, machine, extra, rc, mcp, src, info = null) {
+    if (card.official === "not-current" || card.official === "live-home") {
+      if (card.official === "not-current")
+        throw new Error(cardNote({ name: card.name, reason: "not-current" }, "pi"));
+      if (info) info.audit = await carryAudit(!sameMachine(machine, src) ? { settings: null, servers: null } : null, machine, src, undefined);
+      const live = await piLiveHome(machine);
+      const tail = extra.map(shellQuote).join(" ");
+      return ["bash", "-c", PI_RESOLVE + " exec env " + PI_UNSET_HYGIENE
+        + " PI_CODING_AGENT_DIR=" + shellQuote(live) + ' "$b"' + (tail ? " " + tail : "")];
+    }
+    if (info) info.audit = await carryAudit(!sameMachine(machine, src)
+      ? { settings: null, servers: mcp ? mcp.servers : null } : null, machine, src, undefined);
+    const s = card.settings ?? {};
+    const parts = piCardParts(s);
+    const check = classifyPi(s);
+    if (!check.launchable) throw new Error(cardNote({ name: card.name, reason: check.reason }, "pi"));
+    const kind = piKeyKind(parts.key);
+    const node = JSON.parse(JSON.stringify(s));
+    if (kind === "literal") node.apiKey = PI_KEY_REF;
+    const headerAssignments = piScrubHeaderSecrets(node);
+    return piLaunch(machine, node, kind === "literal" ? piLiteralValue(parts.key) : null,
+      String(parts.models[0].id), extra, rc, mcp, headerAssignments);
+  },
+};
+
+// ---------------------------------------------------------------------------
 // MCP carry (T11). cc-switch keeps one shared mcp_servers pool with
 // per-harness enable flags; the carry projects the same subset cc-switch
 // itself writes into the source machine's live config. Claude takes the
@@ -1376,8 +1665,11 @@ export async function readMcps(machine, app = "claude") {
   // config-file only, the ACP embedder the one per-session path) — it never
   // carries a set, whatever the target's switch says. The honest shape is
   // the empty set, not a claude-column read grok could not consume.
+  // pi HAS a per-launch MCP surface: its user-level <agent-dir>/mcp.json is
+  // read from the per-launch scratch agent dir (fit gate criterion 6), so
+  // the enabled_pi subset is a real carried set.
   if (app === "grok") return {};
-  const col = app === "codex" ? "enabled_codex" : "enabled_claude";
+  const col = app === "codex" ? "enabled_codex" : app === "pi" ? "enabled_pi" : "enabled_claude";
   let rows = [];
   try {
     rows = await query(machine,
@@ -1630,10 +1922,10 @@ function claudeAuditPayload(settings, mcp) {
 export async function launchAudit(provider, machine, src, app) {
   if (sameMachine(machine, src)) return null;
   const mcp = await mcpContext(machine, src, app);
-  if (app === "codex" || app === "grok")
-    // grok rides the codex shape (its launch audit carries {settings:null,
-    // servers:null} — no hooks field, no MCP set ever) so the borrow line
-    // matches what the launch will actually say for the third leg too
+  if (app === "codex" || app === "grok" || app === "pi")
+    // grok/pi ride the codex shape (no hooks field; grok carries no MCP set,
+    // pi carries its enabled_pi subset) so the borrow line matches what the
+    // launch will actually say for every leg
     return carryAudit({ settings: null, servers: mcp ? mcp.servers : null }, machine, src, undefined);
   const settings = JSON.parse(JSON.stringify(provider.settings ?? {}));
   const state = hooksState(machine, src, Boolean((shared(HOOKS) ?? {})[machine ?? ""]));
@@ -1728,7 +2020,7 @@ export function mcpPreviewWords(count, finds, on) {
 // ---------------------------------------------------------------------------
 // Registry + dispatch.
 
-export const HARNESS = { claude: claudeHarness, codex: codexHarness, grok: grokHarness };
+export const HARNESS = { claude: claudeHarness, codex: codexHarness, grok: grokHarness, pi: piHarness };
 
 /// The app agent-table entries each harness unifies. herdr's agent table is
 /// the single fact for availability and names — the mod never probes agents
@@ -1736,7 +2028,7 @@ export const HARNESS = { claude: claudeHarness, codex: codexHarness, grok: grokH
 /// unification: cursor-agent is the compat command name and the cursor
 /// entry's `agent` word is the same binary family), so the grok harness
 /// consumes their union instead of judging the command again.
-export const HARNESS_AGENTS = { claude: ["claude"], codex: ["codex"], grok: ["grok", "cursor"] };
+export const HARNESS_AGENTS = { claude: ["claude"], codex: ["codex"], grok: ["grok", "cursor"], pi: ["pi"] };
 
 /// The merged view of one harness over the app's knownAgents list: installed
 /// when ANY mapped entry is installed; the name is the first INSTALLED mapped
@@ -1780,6 +2072,13 @@ export function cardNote(card, app = "claude") {
     grok: {
       "not-current": "binds an account that is not the current one — Grok refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
       "no-key": "has no API key — add one as the grok row's api_key in cc-switch first.",
+    },
+    pi: {
+      "not-current": "binds an account that is not the current one — Pi refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
+      "no-key": "has no API key — add one to the Pi provider in cc-switch first.",
+      "no-table": "has no base URL — add one to the Pi provider in cc-switch first.",
+      "no-model": "has no model list — add models to the Pi provider in cc-switch first.",
+      "no-api": "names no wire protocol (api) — add one to the Pi provider in cc-switch first.",
     },
   };
   return card.name + " " + ((notes[app] ?? {})[card.reason]
@@ -2428,6 +2727,17 @@ export async function launchPool(card, extra = [], machine = null, app = "claude
     if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
     return grokLaunch(machine, profile.launchKey, where.endpoint, model, extra, rc, where);
   }
+  if (app === "pi") {
+    // the pi pool leg: same key discipline and src="" audit convention as
+    // the codex/grok ones. No model pinned → no model can be defined or
+    // selected in the scratch models.json (an unpinned pi launch has no
+    // provider default to fall back on), so refuse honestly instead of
+    // spawning a session that dies on its first message.
+    if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
+    if (!model)
+      throw new Error("could not pin a model from the gateway catalog — the gateway listed no model for this card; check the gateway in the panel and retry");
+    return piLaunch(machine, piPoolNode(where.endpoint, model, where), String(profile.launchKey ?? ""), model, extra, rc, null);
+  }
   // the unknown-id valves: CLAUDE_CODE_MAX_CONTEXT_TOKENS is the client's
   // own remedy for a model id it does not know (the launch ⚠ + a hard-coded
   // 1m assumption) — with it set, the unknown id stays
@@ -2585,7 +2895,8 @@ export async function poolProvisionArgv(machine, poolId, install, launchArgv, ag
   }
   let sweep = "";
   if (launch) {
-    const lm = launch.match(/^s="\$\(cat '([^']+)'/);
+    const lm = launch.match(/^s="\$\(cat '([^']+)'/)
+      || launch.match(/^\[ -f '([^']+)' \] \|\|/);
     if (!lm) throw new Error("the launch leg lost its handoff file — retry from the menu");
     sweep = "lf=" + shellQuote(lm[1]) + "; ";
   }
@@ -2764,6 +3075,16 @@ export function crossSourceClass(card, app) {
       return "manager";
     return "vendor";
   }
+  if (app === "pi") {
+    // the Pi provider node's endpoint slots (provider-level baseUrl and
+    // per-model baseUrl overrides): a loopback endpoint is manager-anchored
+    // exactly like grok's base_url / codex's route table (D7)
+    const s = card?.settings ?? {};
+    const urls = [typeof s.baseUrl === "string" ? s.baseUrl : ""]
+      .concat(Array.isArray(s.models) ? s.models.map(m => typeof m?.baseUrl === "string" ? m.baseUrl : "") : []);
+    if (urls.some(u => u && urlHostIsLoopback(u))) return "manager";
+    return "vendor";
+  }
   if (typeof card?.settings?.env?.ANTHROPIC_BASE_URL === "string" && urlHostIsLoopback(card.settings.env.ANTHROPIC_BASE_URL))
     return "manager";
   return "vendor";
@@ -2841,9 +3162,19 @@ export async function officialLoginFact(card, app, machine, memo = null) {
       ? { state: "present", label: "auth present" }
       : { state: "unverified", label: "login unverified" };
   }
-  if (app === "grok" && card?.official === "live-home") {
+  if (app === "grok" && (card?.official === "live-home" || card?.official === "not-current")) {
     const live = await officialLiveHome(machine, "grok_config_dir", ".grok");
     const present = (await readTextFile(live + "/auth.json", { on: machine }).catch(() => null)) != null;
+    return present ? { state: "present", label: "auth present" }
+      : { state: "unverified", label: "login unverified" };
+  }
+  if (app === "pi" && (card?.official === "live-home" || card?.official === "not-current")) {
+    // pi creates an empty {} auth.json on startup; a login is present only
+    // when the file parses to an object carrying at least one credential
+    const live = await officialLiveHome(machine, "pi_config_dir", ".pi/agent");
+    const text = await readText(machine, live + "/auth.json", live + "/auth.json");
+    const auth = text ? parse(text, null) : null;
+    const present = !!auth && typeof auth === "object" && !Array.isArray(auth) && Object.keys(auth).length > 0;
     return present ? { state: "present", label: "auth present" }
       : { state: "unverified", label: "login unverified" };
   }

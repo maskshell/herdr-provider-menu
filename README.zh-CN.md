@@ -6,9 +6,9 @@
 - 也可以连接 [magpie](https://github.com/yetone/magpie) 网关。其供应商与路由组化作启动卡。
 - 会话在本机无法继续时，复制到远程机器继续。工作区随行。
 
-在 [Herdr](https://github.com/herdrdev/herdr-app) 里启动 Claude Code、Codex 与 Grok。每次启动使用 [cc-switch](https://github.com/farion1231/cc-switch) 里的一个供应商身份。终端并行运行，互不影响。全局配置保持不变。一个终端跑 DeepSeek，旁边的终端跑 Kimi，都可以。会话也可以连同工作区移到另一台机器，以另一个供应商身份恢复。面板也可以从 magpie 网关取供应商。点一张网关卡，会话即对网关启动，使用网关自己的模型目录。尚未接入网关的机器从同一次点击接入。
+在 [Herdr](https://github.com/herdrdev/herdr-app) 里启动 Claude Code、Codex、Grok 与 Pi。每次启动使用 [cc-switch](https://github.com/farion1231/cc-switch) 里的一个供应商身份。终端并行运行，互不影响。全局配置保持不变。一个终端跑 DeepSeek，旁边的终端跑 Kimi，都可以。会话也可以连同工作区移到另一台机器，以另一个供应商身份恢复。面板也可以从 magpie 网关取供应商。点一张网关卡，会话即对网关启动，使用网关自己的模型目录。尚未接入网关的机器从同一次点击接入。
 
-Claude Code 与 Codex 已在 sandbox 与真机（macOS、Linux）验证；Grok 已在 sandbox 验证，首次真机启动在下一轮验证。跨机启动一并验证。网关源已在真机双 harness 验证。会话复制已在真机端到端验证。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态。[REVIEW.md](REVIEW.md) 记录验证过程。
+Claude Code 与 Codex 已在 sandbox 与真机（macOS、Linux）验证；Grok 已在 sandbox 验证，首次真机启动在下一轮验证；Pi 已在 sandbox rig 与真实 Pi 1.10.0 CLI 的本地 HTTP 探针上验证，首次真机启动在下一轮验证。跨机启动一并验证。网关源已在真机（Claude Code 与 Codex）验证。会话复制已在真机端到端验证。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态。[REVIEW.md](REVIEW.md) 记录验证过程。
 
 <p><img src="agent-menu/preview.png" width="640" alt="带网关分节的 + 菜单"></p>
 
@@ -21,7 +21,7 @@ Claude Code 与 Codex 已在 sandbox 与真机（macOS、Linux）验证；Grok �
 - Herdr 桌面应用。这是一个 Herdr mod，不是独立应用。
 - cc-switch（在其中配好供应商），或 magpie 网关作身份源。两者二选一，面板按机器选一个源。cc-switch 仍是编辑其供应商的唯一入口。magpie server 由你自行架设。mod 只验证你给出的 endpoint，从不配置网络。
 - 每台显示 cc-switch 菜单的机器装有 `sqlite3`；运行面板的机器装有 `curl`（网关视图经它读取）。macOS 自带 sqlite3。Linux 上执行 `sudo apt install sqlite3`。
-- CLI 本体。`claude`、`codex` 与 `grok` 装在它们运行的机器上。
+- CLI 本体。`claude`、`codex`、`grok` 与 `pi` 装在它们运行的机器上。
 
 ## 安装
 
@@ -32,7 +32,7 @@ git clone --branch v0.9.0 --depth 1 https://github.com/maskshell/herdr-provider-
 sh scripts/p1-install.sh    # 装入 mod、生成以你命名的 main 克隆、停靠面板(幂等)
 ```
 
-然后完全退出 Herdr 并重开。标签栏 `+` 打开菜单。Claude Code 行与 Codex 行各自展开该机的 cc-switch 供应商。每一条是一个显式身份。行上的数字键仍按原样启动 CLI。
+然后完全退出 Herdr 并重开。标签栏 `+` 打开菜单。各 harness 行（Claude Code、Codex、Grok、Pi）各自展开该机的 cc-switch 供应商。每一条是一个显式身份。行上的数字键仍按原样启动 CLI。
 
 不经 checkout、直接从 herdr.dev/mods 安装也可以。把各包的 `mods/*` 复制进 `~/.config/herdr-app/mods/`。配方文件说明了额外步骤：`+` 按钮的接线和面板的布局块。
 
@@ -44,7 +44,7 @@ sh scripts/p1-install.sh    # 装入 mod、生成以你命名的 main 克隆、�
 - 头部的关闭 ✕ 与 tab 栏的 “Providers” 重开钮。面板可收起、可复原，状态重启后保留。键位同样可开合（`alt-p`；macOS 为 `cmd-shift-b`——那里的 alt 是 option 键，⌥P 会打出 π）。
 - 每机一个 `args` 行：持久附加启动参数，例如 `--allow-dangerously-skip-permissions`。本 mod 不自加权限旗标；用户旗标只经这一行进入。
 - 每机一个 `rc profile` 行：启动经 shell profile 运行，shell 的 alias 与 function 因此生效。默认关闭。
-- 每机一个 `mcp` 行：跨机启动时把本机为该 agent 勾选的 cc-switch MCP 一并带去。Claude 与 Codex 各自一个集合。`only mine` 让该会话只用携带集。同机启动不带。
+- 每机一个 `mcp` 行：跨机启动时把本机为该 agent 勾选的 cc-switch MCP 一并带去。Claude、Codex 与 Pi 各自一个集合。`only mine` 让该会话只用携带集（对 Pi 而言，已信任项目的 `.pi/mcp.json` 仍由 Pi 自己加载）。同机启动不带。Pi 启动还会把目标机自己的 live MCP 服务器种进其 scratch agent dir，使目标机自有集合在 scratch 世界中继续生效。
 - `hooks` 行：默认，跨机启动会把卡片自带的 hooks 从 settings blob 里剥掉。打开则照带。
 - 每次跨机启动都带一次携带路径体检。体检不阻断启动。携带的路径在两台机器上做检查。目标机缺失的会在启动前点名。env 只报键名，永不显示值。
 - 面板最底一行 `COPY SESSION  STAGE ›`：暂存聚焦中的 Claude Code 或 Codex 会话。然后把工作区复制到另一台机器，以该 harness 中任意供应商身份恢复。
@@ -55,7 +55,7 @@ Codex 供应商也能在 live 配置带有 cc-switch 目录指针的机器上启
 
 `p1-install.sh` 一并安装两个包。它在每个个人布局里停靠一个 `provider-menu-panel` 块，并克隆 Herdr 自带的 `main` 布局（`main-<用户名>`）。tab 栏换成包内分叉：0.1.20+ 的 sheet 形态用 `provider-menu-tabs`，更早形态用 `my-tabs`。重跑把克隆视为你的文件，改动保留。出厂漂移会被点名。同一个开合命令绑在键位上（`alt-p`；macOS 为 `cmd-shift-b`），绑进面板停靠的每个布局。只想要菜单？从布局里删掉该块，或按该键。完整安装契约见 [provider-menu/RECIPE.md](provider-menu/RECIPE.md)。
 
-rc 模式把启动改为经 `bash -[l]ic` 执行的命令串。profile 先运行，alias 与 function 都会生效。普通启动不经 shell 解析，alias 从不展开。参数与动态环境变量因此可以放进 profile，而不必依赖本 mod。两种写法都可以：
+rc 模式把 Claude Code 或 Codex 的启动改为经 `bash -[l]ic` 执行的命令串。profile 先运行，alias 与 function 都会生效。（Grok 与 Pi 在 pane 自己的 shell 中解析绝对路径二进制、不套内层 login shell，故 rc 模式对它们不改变启动。）普通启动不经 shell 解析，alias 从不展开。参数与动态环境变量因此可以放进 profile，而不必依赖本 mod。两种写法都可以：
 
 ```sh
 alias claude='workspaceFolder="$(pwd)" command claude --allow-dangerously-skip-permissions'
@@ -117,10 +117,11 @@ herdr-app do layout.switch '{"name":"main"}'
 
 - Windows 暂不支持作为 GUI 机或启动目标。启动命令使用 `env`、`bash` 与 `/dev/shm`。从 Windows space 启动会显示解释弹窗。Windows 机器可以作为数据库源，读取它的 cc-switch.db 只需要 sqlite3。
 - 需要本地路由的格式仍只能经 cc-switch 本身运行：它们灰显并注明原因，本 mod 不启动它们。cc-switch 的官方账号卡可以启动——机器上有该账号时，绑定的卡以它自己的账号目录启动；机器上没有时，以一句如实的提示拒绝。
-- 本 mod 不自加 `--dangerously-skip-permissions` 等权限旗标；用户旗标只经记录的 `args` 行进入启动。mod 自建的 argv 词有：迁移恢复 argv、网关 codex 目录覆写、codex 卡 config.toml 覆写。
+- 本 mod 不自加 `--dangerously-skip-permissions` 等权限旗标；用户旗标只经记录的 `args` 行进入启动。mod 自建的 argv 词有：迁移恢复 argv、网关 codex 目录覆写、codex 卡 config.toml 覆写，以及 grok/pi 的 scratch 配置启动词。
 - 凭据经交接文件送达 CLI，绝不走命令行。文件为 0600。有 `/dev/shm` 的机器在 `/dev/shm` 下；没有的（macOS）用按用户的临时目录，终端一读即删。被记录的启动命令只含文件路径。向无 RAM 通道机器的跨机首次启动会按机器对弹窗确认。细节见 DESIGN.md §6。
 - 仅存在于 live 设置文件（`~/.claude/settings.json`）里的环境变量键会被逐次启动挡掉。`CLAUDE_CODE_*` 等调优键应配在各供应商上（cc-switch 里），而不是只写在 live 文件里。
-- 携带的 MCP 定义 env 里可含 token。它们与凭据走同一交接。定义在启动进程存活期间停留在其命令行上。在目标机上，携带集与该机自有定义合并；同名时携带的定义在该会话胜出。
+- 携带的 MCP 定义 env 里可含 token。它们与凭据走同一交接。Claude Code 与 Codex 的定义在启动进程存活期间停留在其命令行上，不留记录；Pi 的定义则落在 `$TMPDIR` 下 scratch agent dir 内 0600 的 `mcp.json` 中（与 session 一样在终端退出后留存到系统清理临时目录）。在目标机上，携带集与该机自有定义合并；同名时携带的定义在该会话胜出。
+- Pi 在每发新建的 scratch agent 目录（`$TMPDIR` 下的 `PI_CODING_AGENT_DIR`）中启动：卡片的 `models.json` provider 节点写在那里，key 以环境引用形式出现，会话落在那里，live `~/.pi/agent` 的 extensions、skills、prompts、themes、`AGENTS.md` 与 settings 不加载。MCP 服务器经目标机 live `mcp.json` 种子/携带集进入。按身份稳定的目录留待后续阶段。
 - 会话复制把工作区文件写到目标机磁盘，含 `.env` 与凭据。暂存包与落盘的会话记录按 0600 写入，其余由确认弹窗在运行前写明。复制运行期间，文件内容会短暂出现在接收机的进程列表里。
 - 无头机上，数据库由你自行解决。`scripts/seed-cc-switch-db.py` 是验证工具，不是建库方式。
 

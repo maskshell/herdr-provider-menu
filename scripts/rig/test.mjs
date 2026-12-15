@@ -2763,7 +2763,7 @@ async function withDeadShm(tmpdir, run) {
   // the app agent-table unification: grok and cursor entries are ONE CLI
   // (the 2.0 compat name); availability and names ride herdr's table —
   // the mod never probes agents itself
-  assert.deepEqual(prov.HARNESS_AGENTS, { claude: ["claude"], codex: ["codex"], grok: ["grok", "cursor"] }, "each harness names the app agent entries it unifies");
+  assert.deepEqual(prov.HARNESS_AGENTS, { claude: ["claude"], codex: ["codex"], grok: ["grok", "cursor"], pi: ["pi"] }, "each harness names the app agent entries it unifies");
   const A = (key, installed, name) => ({ key, installed, name, run: [key], icon: "i", tint: true });
   const gT = A("grok", true, "Grok"), gF = A("grok", false, "Grok"), cT = A("cursor", true, "Cursor"), cF = A("cursor", false, "Cursor");
   assert.deepEqual(prov.harnessAgent("grok", [gT, cT]), { installed: true, name: "Grok", pick: gT }, "both entries installed → the harness-first name and entry");
@@ -2969,6 +2969,380 @@ async function withDeadShm(tmpdir, run) {
   fs.rmSync(ROOT + "/mgmt-fixture.json", { force: true });
   delete process.env.MAGPIE_RIG_MODE;
   ok("grok leg pool: same duality, launch-key-only handoff, catalog pin, no claude valves, src audit");
+}
+
+// --- pi harness leg (H3): registry, classify, scratch agent-dir launch
+// shape, handoff models.json, live MCP seed + cross-machine enabled_pi carry,
+// pool launch, official live-home leg, cardNote, honest empty state. Every
+// shape pins a 1.10.0-verified fact (docs/pi-coding-agent.research.md).
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  const readPlanted = async (script) => {
+    const m = String(script).match(/\. '([^']+)'/);
+    assert.ok(m, "the launch carries a planted handoff file");
+    const text = await herdr.readTextFile(m[1]);
+    fs.rmSync(m[1], { force: true });
+    return text;
+  };
+
+  // AC-1: the registry carries the fourth leg; the app-table mapping names pi
+  assert.equal(prov.HARNESS.pi?.title, "Pi", "the HARNESS registry carries pi");
+
+  // AC-2: classify verdicts — the Pi provider node is cc-switch's models.json node
+  const cls = s => prov.HARNESS.pi.classify(s, {}, null);
+  const node = { baseUrl: "https://pi.example/v1", api: "openai-completions", apiKey: "sk-pi", models: [{ id: "m1" }, { id: "m2" }] };
+  assert.deepEqual(cls(node), { launchable: true, reason: "" }, "a keyed Pi provider node launches");
+  assert.deepEqual(cls({ ...node, baseUrl: "", api: "", models: [{ id: "m1", baseUrl: "https://m.example/v1", api: "openai-responses" }] }),
+    { launchable: true, reason: "" }, "model-level baseUrl and api satisfy the provider node");
+  assert.deepEqual(cls({}), { launchable: false, reason: "no-key" }, "a keyless Pi card dims with no-key");
+  assert.deepEqual(cls({ ...node, apiKey: "   " }), { launchable: false, reason: "no-key" }, "a blank key is no key");
+  assert.deepEqual(cls({ ...node, baseUrl: "" }), { launchable: false, reason: "no-table" }, "no baseUrl anywhere dims with no-table");
+  assert.deepEqual(cls({ ...node, models: [] }), { launchable: false, reason: "no-model" }, "no models dims with no-model");
+  assert.deepEqual(cls({ ...node, api: "" }), { launchable: false, reason: "no-api" }, "no wire protocol dims with no-api");
+  assert.deepEqual(cls({ ...node, apiKey: "$MY_PI_KEY" }), { launchable: true, reason: "" }, "a $ENV key reference launches (pi resolves it at request time)");
+  assert.deepEqual(cls({ ...node, apiKey: "!pass show pi" }), { launchable: true, reason: "" }, "a !command key reference launches (pi runs it at request time)");
+
+  // AC-3: cross-source class — a loopback endpoint is manager-anchored
+  assert.equal(prov.crossSourceClass({ kind: "vendor", launchable: true, settings: { ...node, baseUrl: "http://127.0.0.1:3425/v1" } }, "pi"), "manager", "a loopback-baseUrl Pi row classifies manager (invariant 8, D7)");
+  assert.equal(prov.crossSourceClass({ kind: "vendor", launchable: true, settings: { ...node, baseUrl: "https://pi.example/v1", models: [{ id: "m1", baseUrl: "http://localhost:3425/v1" }] } }, "pi"), "manager", "a loopback model-level baseUrl classifies manager");
+  assert.equal(prov.crossSourceClass({ kind: "vendor", launchable: true, settings: node }, "pi"), "vendor", "a public-endpoint Pi row stays vendor");
+
+  // AC-4: vendor launch shape — fresh scratch agent dir, handoff models.json,
+  // env-interpolated key, resolved absolute binary, PATTERN env -u hygiene
+  const card = {
+    name: "Rig Pi",
+    settings: {
+      name: "Rig Pi",
+      baseUrl: "http://127.0.0.1:3999/v1",
+      api: "openai-completions",
+      apiKey: "sk-rig-pi",
+      headers: { "X-Custom": "1" },
+      compat: { supportsUsageInStreaming: false },
+      models: [
+        { id: "nas/deepseek/deepseek-chat", name: "DeepSeek Chat", contextWindow: 131072, maxTokens: 16384 },
+        { id: "plain-model" },
+      ],
+    },
+  };
+  const info = {};
+  const argv = await prov.launchArgv(card, [], "A", "pi", "A", info);
+  const script = String(argv[argv.length - 1]);
+  assert.equal(argv[0], "bash"); assert.equal(argv[1], "-c");
+  assert(!JSON.stringify(argv).includes("sk-rig-pi"), "the key value never appears in the recorded argv");
+  assert(script.includes("command -v pi") && script.includes("$HOME/.local/bin/pi") && script.includes("$HOME/.pi/agent/bin/pi"),
+    "the launch resolves pi itself (PATH, ~/.local/bin, then the managed-install ~/.pi/agent/bin)");
+  assert(script.includes("pi is not installed"), "the resolution dies loudly when no pi resolves");
+  assert(script.includes('h="$(mktemp -d') && script.includes("herdr-pi-home") && script.includes("scratch home failed"),
+    "the launch pins a fresh per-launch scratch agent dir (mktemp fail dies loudly)");
+  assert(script.includes('printf \'%s\' "$PMD" > "$h/models.json"') && script.includes('chmod 600 "$h/models.json"') && script.includes("pi models write failed"),
+    "models.json lands in the scratch agent dir from the handoff variable (0600)");
+  assert(script.includes('PI_CODING_AGENT_DIR="$h"'), "PI_CODING_AGENT_DIR pins the scratch agent dir (the real ~/.pi/agent is never touched)");
+  assert(!script.includes("PI_CODING_AGENT_DIR='" + A + "/.pi/agent'"), "the scratch launch never points PI_CODING_AGENT_DIR at the live agent dir");
+  assert(script.includes("HERDR_PI_KEY=\"$PI_KEY\""), "the planted key rides the handoff variable into HERDR_PI_KEY (never a value on the recorded line)");
+  assert(script.includes("--provider 'herdr' --model 'nas/deepseek/deepseek-chat'"),
+    "the scratch provider pins the first card model through --provider/--model");
+  assert.deepEqual(prov.PI_UNSET, ["PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "HERDR_PI_KEY"],
+    "PI_UNSET is the exact identity-variable list (agent/session dir + the mod's own key channel)");
+  for (const u of prov.PI_UNSET) {
+    assert(script.includes("-u '" + u + "'"), "env -u clears " + u + " (the exported guard list, walked in full)");
+  }
+  assert(!script.includes("-u 'OPENAI_API_KEY'") && !script.includes("-u 'ANTHROPIC_API_KEY'"),
+    "provider credential env vars are NOT unset (models.json apiKey wins above them; clearing them breaks $NAME reference cards)");
+  assert(script.indexOf("-u 'PI_CODING_AGENT_DIR'") > -1 && script.indexOf("-u 'PI_CODING_AGENT_DIR'") < script.indexOf('PI_CODING_AGENT_DIR="$h"'),
+    "unsets precede the scratch-dir assignment (both tokens must exist for the order to mean anything)");
+  assert(info.audit, "the vendor launch fills the audit");
+  const laudit = await prov.launchAudit(card, "B", "A", "pi");
+  assert(laudit && Array.isArray(laudit.findings) && !("hooks" in laudit), "the pi borrow line rides the codex audit shape (no hooks field)");
+  const planted = await readPlanted(script);
+  assert(planted.includes("PI_KEY='sk-rig-pi'"), "the planted handoff holds the literal key assignment");
+  const pmd = planted.split("\n").find(l => l.startsWith("PMD=")) ?? "";
+  assert(pmd.includes('"apiKey":"$HERDR_PI_KEY"'), "models.json holds the env reference, never the literal key");
+  assert(!pmd.includes("sk-rig-pi"), "no literal key value lands in the models.json assignment");
+  assert(pmd.includes('"baseUrl":"http://127.0.0.1:3999/v1"') && pmd.includes('"api":"openai-completions"')
+    && pmd.includes('"id":"nas/deepseek/deepseek-chat"') && pmd.includes('"id":"plain-model"')
+    && pmd.includes('"contextWindow":131072') && pmd.includes('"maxTokens":16384')
+    && pmd.includes('"X-Custom":"$HERDR_PI_HDR_0"') && pmd.includes('"compat":{"supportsUsageInStreaming":false}'),
+    "the scratch provider node keeps the card's endpoint, api, models and compat; literal header values are scrubbed to env references");
+  assert(planted.includes("HERDR_PI_HDR_0='1'") && script.includes('HERDR_PI_HDR_0="$HERDR_PI_HDR_0"'),
+    "literal header values ride the handoff into the process env (never literal in scratch models.json)");
+  assert(!pmd.includes('"X-Custom":"1"'), "a literal header value never lands in the scratch models.json");
+  // reference keys: pi's documented $NAME / !command forms stay verbatim, no plant
+  {
+    const refCard = { name: "Rig Pi Ref", settings: { baseUrl: "https://ref.example/v1", api: "openai-completions", apiKey: "$MY_PI_KEY", models: [{ id: "m1" }] } };
+    const refArgv = await prov.launchArgv(refCard, [], "A", "pi", "A", {});
+    const refScript = String(refArgv[refArgv.length - 1]);
+    const refPlanted = await readPlanted(refScript);
+    assert(refPlanted.includes('"apiKey":"$MY_PI_KEY"'), "a $ENV key reference rides the models.json verbatim (pi resolves it at request time)");
+    assert(!refPlanted.includes("PI_KEY='") && !refScript.includes('HERDR_PI_KEY="$PI_KEY"'), "a reference key plants no secret");
+    assert(refScript.includes("-u 'HERDR_PI_KEY'"), "the hygiene still clears an ambient HERDR_PI_KEY");
+    const cmdCard = { name: "Rig Pi Cmd", settings: { ...refCard.settings, apiKey: "!echo secret-from-cmd" } };
+    const cmdArgv = await prov.launchArgv(cmdCard, [], "A", "pi", "A", {});
+    const cmdPlanted = await readPlanted(String(cmdArgv[cmdArgv.length - 1]));
+    assert(cmdPlanted.includes('"apiKey":"!echo secret-from-cmd"'), "a !command key reference rides the models.json verbatim (pi runs it at request time)");
+    const openRefCard = { name: "Rig Pi OpenRef", settings: { ...refCard.settings, apiKey: "$OPENAI_API_KEY" } };
+    const openRefArgv = await prov.launchArgv(openRefCard, [], "A", "pi", "A", {});
+    const openRefScript = String(openRefArgv[openRefArgv.length - 1]);
+    const openRefPlanted = await readPlanted(openRefScript);
+    assert(openRefPlanted.includes('"apiKey":"$OPENAI_API_KEY"') && !openRefScript.includes("-u 'OPENAI_API_KEY'"),
+      "a $OPENAI_API_KEY reference card stays launchable: the provider env var is not unset and the reference rides verbatim");
+    const escCard = { name: "Rig Pi Esc", settings: { ...refCard.settings, apiKey: "sk-$$x$!y" } };
+    const escArgv = await prov.launchArgv(escCard, [], "A", "pi", "A", {});
+    const escPlanted = await readPlanted(String(escArgv[escArgv.length - 1]));
+    assert(escPlanted.includes("PI_KEY='sk-$x!y'"), "pi's literal escapes ($$ / $!) are decoded before planting (the env value is not re-parsed by pi)");
+    const hdrCard = { name: "Rig Pi Hdr", settings: {
+      baseUrl: "https://hdr.example/v1", api: "openai-completions", apiKey: "sk-hdr-key",
+      headers: { "X-Api-Key": "hdr-provider-secret" },
+      models: [{ id: "hm", headers: { Authorization: "Bearer model-hdr-secret" } }],
+    } };
+    const hdrArgv = await prov.launchArgv(hdrCard, [], "A", "pi", "A", {});
+    const hdrScript = String(hdrArgv[hdrArgv.length - 1]);
+    const hdrPlanted = await readPlanted(hdrScript);
+    const hdrPmd = hdrPlanted.split("\n").find(l => l.startsWith("PMD=")) ?? "";
+    assert(hdrPmd.includes('"X-Api-Key":"$HERDR_PI_HDR_0"') && hdrPmd.includes('"Authorization":"$HERDR_PI_HDR_1"'),
+      "provider and model literal headers become env references in the scratch models.json");
+    assert(!hdrPmd.includes("hdr-provider-secret") && !hdrPmd.includes("model-hdr-secret"),
+      "no literal header secret lands in the scratch models.json");
+    assert(hdrPlanted.includes("HERDR_PI_HDR_0='hdr-provider-secret'") && hdrPlanted.includes("HERDR_PI_HDR_1='Bearer model-hdr-secret'"),
+      "both header secret values ride the handoff");
+    assert(hdrScript.includes('HERDR_PI_HDR_0="$HERDR_PI_HDR_0"') && hdrScript.includes('HERDR_PI_HDR_1="$HERDR_PI_HDR_1"'),
+      "the exec env passes both header values by variable reference");
+  }
+  // rc mode never wraps pi in an inner login shell (the resolved path is absolute)
+  herdr.setShared(prov.RC, { A: true });
+  const rcArgv = await prov.launchArgv(card, [], "A", "pi", "A", {});
+  const rcScript = String(rcArgv[rcArgv.length - 1]);
+  assert(!/bash -l?ic /.test(rcScript) && rcScript.includes('PI_CODING_AGENT_DIR="$h"'), "rc mode keeps the scratch-home pin and spawns no inner login shell");
+  herdr.setShared(prov.RC, {});
+  // extras still append after the pinned model
+  const extraArgv = await prov.launchArgv(card, ["--thinking", "high"], "A", "pi", "A", {});
+  const extraScript = String(extraArgv[extraArgv.length - 1]);
+  assert(extraScript.includes("'--thinking' 'high'") && extraScript.indexOf("'--thinking'") > extraScript.indexOf("--model 'nas/deepseek/deepseek-chat'"),
+    "recorded extra args append after the model pin");
+
+  // AC-5: cardNote words
+  assert(prov.cardNote({ name: "Nokey", reason: "no-key" }, "pi").includes("no API key"), "the no-key sentence renders for pi");
+  assert(prov.cardNote({ name: "Notable", reason: "no-table" }, "pi").includes("base URL"), "the no-table sentence renders for pi");
+  assert(prov.cardNote({ name: "Nomodel", reason: "no-model" }, "pi").includes("model list"), "the no-model sentence renders for pi");
+  assert(prov.cardNote({ name: "Noapi", reason: "no-api" }, "pi").includes("wire protocol"), "the no-api sentence renders for pi");
+  assert(prov.cardNote({ name: "Bound", reason: "not-current" }, "pi").includes("rotation"), "the not-current sentence names the rotation reason");
+  assert(prov.cardNote({ name: "Odd", reason: "mystery" }, "pi").includes("not an env-form API card"), "unknown reasons keep the shared fallback sentence");
+
+  // AC-6: official leg — live-home pins cc-switch's live agent dir (its
+  // override expands like resolve_override_path), not-current refuses loudly
+  {
+    const offInfo = {};
+    const offArgv = await prov.launchArgv({ name: "Pi Official", official: "live-home", settings: {} }, [], "A", "pi", "A", offInfo);
+    const offScript = String(offArgv[offArgv.length - 1]);
+    assert(!offScript.includes("mktemp") && !offScript.includes("$PMD"), "the official leg builds no scratch home and plants no config");
+    assert(offScript.includes("PI_CODING_AGENT_DIR='" + A + "/.pi/agent'"), "the official leg pins the default live agent dir");
+    assert(offScript.includes("command -v pi") && offScript.includes('"$b"'), "the official leg resolves the binary the same way");
+    assert(offScript.includes('exec env') && offScript.includes("-u 'PI_CODING_AGENT_DIR'"), "the official leg clears the identity vars before pinning the live dir");
+    assert(offInfo.audit, "the official launch fills the audit");
+    await assert.rejects(() => prov.launchArgv({ name: "Pi Bound", official: "not-current", settings: {} }, [], "A", "pi", "A", {}), /rotation/, "the launch seam refuses a not-current official card on the rotation sentence");
+
+    const settingsPath = A + "/.cc-switch/settings.json";
+    const oldSettings = fs.readFileSync(settingsPath, "utf8");
+    fs.writeFileSync(settingsPath, JSON.stringify({ ...JSON.parse(oldSettings), pi_config_dir: "/rig/pi-live" }));
+    const overrideArgv = await prov.launchArgv({ name: "Pi Official", official: "live-home", settings: {} }, [], "A", "pi", "A", {});
+    assert(String(overrideArgv[2]).includes("PI_CODING_AGENT_DIR='/rig/pi-live'"), "cc-switch's pi_config_dir override pins the live agent dir");
+    fs.writeFileSync(settingsPath, oldSettings);
+    {
+      const oldEnv = process.env.PI_CODING_AGENT_DIR;
+      process.env.PI_CODING_AGENT_DIR = "/rig/pi-env-live";
+      const envArgv = await prov.launchArgv({ name: "Pi Official", official: "live-home", settings: {} }, [], "A", "pi", "A", {});
+      assert(String(envArgv[2]).includes("PI_CODING_AGENT_DIR='/rig/pi-env-live'"),
+        "with no settings override, PI_CODING_AGENT_DIR on the target resolves the live agent dir (cc-switch's second step)");
+      if (oldEnv === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = oldEnv;
+    }
+
+    fs.mkdirSync(A + "/.pi/agent", { recursive: true });
+    fs.writeFileSync(A + "/.pi/agent/auth.json", "{}");
+    assert.equal((await prov.officialLoginFact({ official: "live-home" }, "pi", "A")).state, "unverified", "an empty auth.json reads login unverified");
+    fs.writeFileSync(A + "/.pi/agent/auth.json", JSON.stringify({ deepseek: { type: "api_key", key: "k" } }));
+    const fact = await prov.officialLoginFact({ official: "live-home" }, "pi", "A");
+    assert.equal(fact.state, "present"); assert.equal(fact.label, "auth present");
+  }
+
+  // AC-7: readProviders reads app_type pi rows through the generic path;
+  // classify reasons go dim; a machine with no pi rows reads an honest empty list
+  {
+    const seedSql = [
+      "INSERT INTO providers (name, category, settings_config, meta, is_current, sort_index, app_type) VALUES ('Rig Pi Card', 'custom', '" + JSON.stringify({ ...node, apiKey: "sk-pi-rig" }).replace(/'/g, "''") + "', '{}', 0, 20, 'pi');",
+      "INSERT INTO providers (name, category, settings_config, meta, is_current, sort_index, app_type) VALUES ('Rig Pi Keyless', 'custom', '{\"baseUrl\":\"https://x.example/v1\",\"api\":\"openai-completions\",\"models\":[{\"id\":\"m\"}]}', '{}', 0, 21, 'pi');",
+    ].join("\n");
+    const r = spawnSync("sqlite3", [A + "/.cc-switch/cc-switch.db", seedSql]);
+    assert.equal(r.status, 0, "pi rows seed: " + r.stderr);
+    const rows = await prov.readProviders("A", "pi");
+    const good = rows.find(c => c.name === "Rig Pi Card");
+    const bad = rows.find(c => c.name === "Rig Pi Keyless");
+    assert(good && good.launchable === true && good.settings.models.length === 2, "a keyed app_type='pi' row reads launchable with its provider node intact");
+    assert(bad && bad.launchable === false && bad.reason === "no-key", "a keyless pi row dims with no-key");
+    const none = await prov.readProviders("B", "pi");
+    assert.deepEqual(none, [], "a machine with no pi rows reads an honest empty list");
+  }
+
+  // AC-8: MCP per-launch — readMcps reads cc-switch's enabled_pi column; the
+  // scratch world is seeded with the target's live mcp.json; a cross-machine
+  // carry merges the enabled_pi set (carried wins) and `only mine` drops the
+  // target's own set; definitions ride the handoff, never argv
+  {
+    const alter = spawnSync("sqlite3", [A + "/.cc-switch/cc-switch.db", "ALTER TABLE mcp_servers ADD COLUMN enabled_pi INTEGER NOT NULL DEFAULT 0;"]);
+    assert.equal(alter.status, 0, "mcp_servers gains the enabled_pi fixture column: " + alter.stderr);
+    const piMcpCfg = { command: "node", args: ["~/servers/pi-fs.js"], env: { TOKEN: "tok-rig-pi-mcp" } };
+    const ins = spawnSync("sqlite3", [A + "/.cc-switch/cc-switch.db",
+      "INSERT INTO mcp_servers (name, server_config, enabled_pi) VALUES ('pi-fs', '" + JSON.stringify(piMcpCfg).replace(/'/g, "''") + "', 1);"]);
+    assert.equal(ins.status, 0, "pi mcp row seeds: " + ins.stderr);
+    const mcpA = await prov.readMcps("A", "pi");
+    assert.deepEqual(Object.keys(mcpA), ["pi-fs"], "readMcps('pi') reads only the enabled_pi subset");
+    assert.equal(mcpA["pi-fs"].env.TOKEN, "tok-rig-pi-mcp", "the server config rides verbatim");
+
+    fs.mkdirSync(B + "/.pi/agent", { recursive: true });
+    fs.writeFileSync(B + "/.pi/agent/mcp.json", JSON.stringify({ mcpServers: { "pi-fs": { command: "old-pi-fs" }, "target-own": { command: "t" } } }));
+    const pubCard = { name: "Rig Pi Pub", settings: { ...card.settings, baseUrl: "https://pi.example/v1" } };
+    const sameArgv = await prov.launchArgv(pubCard, [], "B", "pi", "B", {});
+    const sameScript = String(sameArgv[sameArgv.length - 1]);
+    assert(sameScript.includes('"$PMJ" > "$h/mcp.json"') && sameScript.includes('chmod 600 "$h/mcp.json"'), "the scratch world writes mcp.json from the handoff variable");
+    const samePlanted = await readPlanted(sameScript);
+    assert(samePlanted.includes('"old-pi-fs"') && samePlanted.includes('"target-own"'), "a same-machine launch seeds the scratch world with the target's live mcp.json");
+    assert(!JSON.stringify(sameArgv).includes("tok-rig-pi-mcp"), "no MCP definition secret rides argv");
+
+    herdr.setShared(prov.MCP, { B: true });
+    const crossInfo = {};
+    const crossArgv = await prov.launchArgv(pubCard, [], "B", "pi", "A", crossInfo);
+    const crossScript = String(crossArgv[crossArgv.length - 1]);
+    assert(!JSON.stringify(crossArgv).includes("tok-rig-pi-mcp"), "a carried MCP secret never rides the recorded argv");
+    const crossPlanted = await readPlanted(crossScript);
+    assert(crossPlanted.includes('"TOKEN":"tok-rig-pi-mcp"') && crossPlanted.includes("pi-fs.js"), "the carried enabled_pi server rides the handoff into the scratch mcp.json");
+    assert(crossPlanted.includes('"target-own"'), "the target's own live servers stay beside the carried set (merge, same name → carried wins)");
+    assert(!crossPlanted.includes('"old-pi-fs"'), "the carried definition wins over the target's same-name live server");
+    assert(crossInfo.audit && Array.isArray(crossInfo.audit.findings)
+      && crossInfo.audit.findings.some(f => String(f.where).includes("pi-fs")),
+      "the cross launch audits the carried set (the carried server's path slot is walked, not an empty findings list)");
+
+    herdr.setShared(prov.MCPONLY, { B: true });
+    const onlyArgv = await prov.launchArgv(pubCard, [], "B", "pi", "A", {});
+    const onlyPlanted = await readPlanted(String(onlyArgv[onlyArgv.length - 1]));
+    assert(onlyPlanted.includes('"TOKEN":"tok-rig-pi-mcp"') && !onlyPlanted.includes('"target-own"'), "only mine narrows the scratch mcp.json to the carried set");
+    herdr.setShared(prov.MCPONLY, {});
+    herdr.setShared(prov.MCP, {});
+  }
+
+  // AC-9: pool launch — the PI pool leg defines the pinned catalog id in the
+  // scratch models.json; api follows the gateway's api_types advertisement
+  {
+    const fxPath = ROOT + "/mgmt-fixture-pi.json";
+    const fx = {
+      adminKey: "mk-rig",
+      plainKeys: ["gk-share"],
+      models: {
+        pool: [],
+        client: [
+          { id: "nas/deepseek/deepseek-chat", context_window: 131072, max_output_tokens: 16384, display_name: "DeepSeek Chat", api_types: ["responses", "chat_completions"] },
+          { id: "nas/only-responses", context_window: 65536, max_output_tokens: 8192, display_name: "Only Responses", api_types: ["responses"] },
+          { id: "nas/only-anthropic", context_window: 64000, max_output_tokens: 4096, display_name: "Only Anthropic", api_types: ["anthropic_messages"] },
+          { id: "nas/auto/daily", display_name: "Daily" },
+        ],
+      },
+      routes: {
+        providers: { providers: [{ id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-chat"] }] },
+        "routing-groups": { groups: [{ id: "office", name: "Office", ref: "auto/daily", members: [] }] },
+      },
+    };
+    fs.writeFileSync(fxPath, JSON.stringify(fx));
+    process.env.MAGPIE_RIG_FIXTURE = fxPath;
+    process.env.MAGPIE_RIG_MODE = "client-catalog";
+    herdr.setShared(prov.POOLS, { nas: { name: "NAS", endpoint: "pool.rig.invalid", adminKey: "mk-rig", launchKey: "gk-1" } });
+    const poolCard = { id: "nas/deepseek", name: "DeepSeek", kind: "pool-provider", payload: { id: "deepseek" }, pool_prefix: "nas" };
+    const infoP = {};
+    const poolArgv = await prov.launchPool(poolCard, [], "A", "pi", infoP);
+    const poolScript = String(poolArgv[poolArgv.length - 1]);
+    assert.equal(infoP.pool.mode, "loopback", "the pi pool leg resolves the P2/P4 duality");
+    assert.equal(infoP.pool.endpoint, "http://127.0.0.1:3425");
+    assert.equal(infoP.model, "nas/deepseek/deepseek-chat", "the pi pool leg pins the catalog-spelled id");
+    assert(poolScript.includes("--provider 'herdr' --model 'nas/deepseek/deepseek-chat'"), "the pinned model rides --provider/--model");
+    assert(poolScript.includes('HERDR_PI_KEY="$PI_KEY"'), "the gateway launch key rides the handoff");
+    assert(!poolScript.includes("gk-1"), "the launch key value never appears in the argv");
+    assert(!JSON.stringify(poolArgv).includes("mk-rig"), "the admin key never appears anywhere in the launch");
+    const poolPlanted = await readPlanted(poolScript);
+    assert(poolPlanted.includes("PI_KEY='gk-1'"), "the planted handoff holds the launch key");
+    const poolPmd = poolPlanted.split("\n").find(l => l.startsWith("PMD=")) ?? "";
+    assert(poolPmd.includes('"baseUrl":"http://127.0.0.1:3425/v1"'), "the pool endpoint gains its /v1 for the OpenAI-compatible surface");
+    assert(poolPmd.includes('"api":"openai-completions"'), "chat_completions advertised → pi's openai-completions api");
+    assert(poolPmd.includes('"apiKey":"$HERDR_PI_KEY"'), "the launch key stays an env reference in models.json");
+    assert(poolPmd.includes('"id":"nas/deepseek/deepseek-chat"') && poolPmd.includes('"name":"DeepSeek Chat"')
+      && poolPmd.includes('"contextWindow":131072') && poolPmd.includes('"maxTokens":16384'), "the catalog row's id, name, window and output cap ride models.json");
+    assert(infoP.audit, "the pi pool leg fills the audit (src=panel host convention)");
+
+    const onlyCard = { id: "nas/only-responses", name: "Only Responses", kind: "pool-provider", payload: { id: "only-responses" }, pool_prefix: "nas" };
+    const onlyInfo = {};
+    const onlyArgv = await prov.launchPool(onlyCard, [], "A", "pi", onlyInfo);
+    const onlyPoolPlanted = await readPlanted(String(onlyArgv[onlyArgv.length - 1]));
+    const onlyPmd = onlyPoolPlanted.split("\n").find(l => l.startsWith("PMD=")) ?? "";
+    assert(onlyInfo.model === "nas/only-responses" && onlyPmd.includes('"api":"openai-responses"')
+      && onlyPmd.includes('"baseUrl":"http://127.0.0.1:3425/v1"'), "responses-only advertisement → pi's openai-responses api with /v1 base");
+
+    const anthCard = { id: "nas/only-anthropic", name: "Only Anthropic", kind: "pool-provider", payload: { id: "only-anthropic" }, pool_prefix: "nas" };
+    const anthInfo = {};
+    const anthArgv = await prov.launchPool(anthCard, [], "A", "pi", anthInfo);
+    const anthPlanted = await readPlanted(String(anthArgv[anthArgv.length - 1]));
+    const anthPmd = anthPlanted.split("\n").find(l => l.startsWith("PMD=")) ?? "";
+    assert(anthInfo.model === "nas/only-anthropic" && anthPmd.includes('"api":"anthropic-messages"'),
+      "anthropic_messages-only advertisement → pi's anthropic-messages api");
+    assert(anthPmd.includes('"baseUrl":"http://127.0.0.1:3425"') && !anthPmd.includes('"baseUrl":"http://127.0.0.1:3425/v1"'),
+      "anthropic-messages baseUrl has no /v1 suffix (Pi's Anthropic SDK appends /v1/messages itself — a double /v1 404s)");
+
+    const groupCard = { id: "nas/group/office", name: "Office", kind: "pool-group", payload: { id: "office", ref: "auto/daily" }, pool_prefix: "nas" };
+    const groupInfo = {};
+    const groupArgv = await prov.launchPool(groupCard, [], "A", "pi", groupInfo);
+    assert.equal(groupInfo.model, "nas/auto/daily", "a group card pins its catalog ref");
+    const groupPlanted = await readPlanted(String(groupArgv[groupArgv.length - 1]));
+    const groupPmd = groupPlanted.split("\n").find(l => l.startsWith("PMD=")) ?? "";
+    assert(groupPmd.includes('"id":"nas/auto/daily"'), "the group ref is defined in the scratch models.json");
+    assert(!groupPmd.includes("contextWindow") && !groupPmd.includes("maxTokens"),
+      "undeclared catalog fields are omitted from models.json (pi's own model defaults apply — no invented valves)");
+
+    // the provisioning terminal chains a Pi pool launch (handoffSourced shape)
+    {
+      const chainLaunch = await prov.launchPool(poolCard, [], "A", "pi", {});
+      const chained = (await prov.poolProvisionArgv("A", "nas", false, chainLaunch, "Pi")).join(" ");
+      assert(chained.includes("starting Pi…") && chained.includes("--provider 'herdr' --model 'nas/deepseek/deepseek-chat'"),
+        "poolProvisionArgv chains the Pi pool launch leg");
+      const lm = String(chainLaunch[2]).match(/^\[ -f '([^']+)' \] \|\|/);
+      assert(lm && chained.includes("lf='" + lm[1] + "'") && chained.includes('trap \'rm -f "$f" "$lf"\' EXIT INT TERM'),
+        "poolProvisionArgv extracts Pi's handoffSourced file path for the shared trap sweep");
+      fs.rmSync(lm[1], { force: true });
+      const fm = chained.match(/f='([^']+)'/);
+      assert.ok(fm, "the provision join key handoff exists");
+      fs.rmSync(fm[1], { force: true });
+    }
+
+    fs.writeFileSync(fxPath, JSON.stringify({ ...fx, models: { pool: [], client: [] } }));
+    await assert.rejects(() => prov.launchPool(poolCard, [], "A", "pi", {}), /no model/i, "an empty gateway catalog refuses honestly — no model to pin");
+    herdr.setShared(prov.POOLS, {});
+    fs.rmSync(fxPath, { force: true });
+    delete process.env.MAGPIE_RIG_MODE;
+    delete process.env.MAGPIE_RIG_FIXTURE;
+  }
+
+  // the cross-machine consent/help copy discloses Pi's scratch-file lifetime
+  {
+    const panelSrc = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+    const menuSrc = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/main.js"), "utf8");
+    assert(panelSrc.includes('this.bApp === "pi"') && menuSrc.includes('this.bApp === "pi"'),
+      "both borrow dialogs carry the Pi scratch-file disclosure branch");
+    assert(panelSrc.includes("For Pi, the credential and carried MCP definitions are written into 0600 files")
+      && menuSrc.includes("For Pi, the credential and carried MCP definitions are written into 0600 files"),
+      "the borrow dialogs say Pi's scratch files outlive the terminal");
+    assert(panelSrc.includes("Claude, Codex, and Pi keep separate sets")
+      && panelSrc.includes("For Pi, the credential and carried MCP definitions are read into 0600 files"),
+      "the carry-over help names Pi's separate set and scratch-file lifetime");
+  }
+
+  // cleanup fixture files this block created in the fake homes
+  fs.rmSync(A + "/.pi/agent", { recursive: true, force: true });
+  fs.rmSync(B + "/.pi/agent", { recursive: true, force: true });
+  ok("pi leg: registry, classify, scratch agent-dir launch shape, handoff models.json, env-ref key forms, live MCP seed + enabled_pi carry, pool leg, official live-home, cardNote, honest empty state");
 }
 
 // --- official-cards fix round (RED pins — docs/official-cards-fix.blueprint.md,
