@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, run, shared, setShared, window, checking, props, openOverlay, closeOverlay, knownAgents, layout, agents, panes, hc, exec } from "herdr";
-import { panelRows, panelSource, poolStatus, launchArgv, launchPool, poolLaunchNote, sweepProvisionMemory, handoffAvailable, machinePlatform, poolProfiles, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote, officialSessionRoot, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
+import { panelRows, panelSource, poolStatus, launchArgv, launchPool, poolLaunchNote, localGatewayProbe, localGatewayDecision, sweepProvisionMemory, handoffAvailable, machinePlatform, poolProfiles, visiblePoolProfiles, isLocalGateway, guardedPools, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote, officialSessionRoot, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
 
 /// A degraded synthesis still launches — this names WHY, so the panel note
 /// reads as information, not as a failure (Pi review: probe-miss and
@@ -135,6 +135,17 @@ export default class ProviderMenu extends View {
       this.handle.focus();
       this.cInput.id.focus();
       cx.timer.after(600, () => this.cInput.id.focus());
+      // The local-gateway probe (C2): one fire per dialog open — is anything
+      // answering on this machine's default gateway address? Fire-and-store:
+      // the dialog is interactive immediately, the hint appears when the
+      // answer lands (the notify below); any failure stores false — no hint,
+      // never an error surface (C3).
+      this.cLocalGateway = false;
+      cx.spawn(async cx2 => {
+        try { this.cLocalGateway = await localGatewayProbe(); }
+        catch { this.cLocalGateway = false; }
+        cx2.notify();
+      });
       return;
     }
     if (props()?.mode === "provision") {
@@ -307,20 +318,35 @@ export default class ProviderMenu extends View {
       try {
         this.avail = await sourceDetect(machine);
         this.source = activeSource(machine, this.avail);
-        // The pool view with nothing connected has nothing to read — the
-        // empty state renders instead, and the read (which would throw the
-        // no-profile sentence) is skipped, keeping note empty.
-        const noPools = this.source === "magpie" && Object.keys(poolProfiles()).length === 0;
+        // Visibility scoping (local-gateway-binding C3): this read resolves
+        // through the machine's VISIBLE set — the local alias re-points the
+        // pool resolution below at visiblePoolProfiles(machine) — and the
+        // resolved id feeds BOTH the rows reads and the status fetch, so
+        // chip highlight, status row and list sections agree (csr N1).
+        // this.pool keeps its three writers; the resolution is local.
+        const poolProfiles = () => visiblePoolProfiles(machine);
+        // The gate names the empty view's two stories — nothing recorded
+        // anywhere, or nothing visible on this machine — and under the alias
+        // above the count resolves through the visible set (B4.5: a machine
+        // with only a hidden local gateway gets the empty state, never a
+        // read attempt that would throw the no-profile sentence). S-2: the
+        // gate's two disjuncts were literally identical under the alias —
+        // one count survives.
+        const noPools = this.source === "magpie" && Object.keys(poolProfiles()).length === 0; // the alias here is visiblePoolProfiles(machine)
+        // Membership resolution (local-gateway-binding C-1): this.pool only
+        // survives when the VISIBLE set contains it — a stale id naming a
+        // hidden profile falls to the first visible one, so the status fetch
+        // never probes a pool this machine cannot see (PRD S2/S6).
+        const pool = (Object.keys(poolProfiles()).includes(this.pool) ? this.pool : Object.keys(poolProfiles())[0]) ?? null;
         const reads = noPools ? Object.keys(HARNESS).map(app => [app, []])
           : await Promise.all(Object.keys(HARNESS).map(async app => {
-            const rows = await panelRows(machine, app, this.pool);
+            const rows = await panelRows(machine, app, pool);
             setShared(cacheKey(app), rows);
             return [app, rows];
           }));
         this.sections = Object.fromEntries(reads);
         this.src = Object.fromEntries(Object.keys(HARNESS).map(app => [app, machine ?? ""]));
         setShared(SRC, this.src);
-        const pool = this.pool ?? Object.keys(poolProfiles())[0] ?? null;
         this.poolStatusRow = this.source === "magpie" && pool ? await poolStatus(machine, pool) : null;
         // ADR 19/20: no /dev/shm on macOS — every secret (reads, launches,
         // join) travels via a transient per-user 0600 file instead of the
@@ -832,6 +858,13 @@ export default class ProviderMenu extends View {
   /// or the server is unreadable (the §7 graceful degradation).
   poolRow() {
     const t = theme();
+    // Visibility scoping (local-gateway-binding C4): "the profiles" of this
+    // row are the machine-VISIBLE ones — the local alias re-points the chip
+    // set (and with it `current`) at visiblePoolProfiles(machine); the
+    // status endpoint and chip names read BY the visible current; forget
+    // stays anchored to the resolved current.
+    const machine = spaces().find(s2 => s2.active)?.machine ?? "";
+    const poolProfiles = () => visiblePoolProfiles(machine);
     const pools = Object.keys(poolProfiles());
     if (!pools.length) return div();
     const current = pools.includes(this.pool) ? this.pool : pools[0];
@@ -839,16 +872,19 @@ export default class ProviderMenu extends View {
       .border_1().border_color(on ? t.solid : t.input)
       .when(on, el => el.bg(t.solid).text_color(t.solid_foreground))
       .cursor_pointer().hover(s => s.bg(on ? t.solid : t.raised))
-      .on_click((_e, cx) => { if (!on) { this.pool = id; this.refresh(cx); } })
+      .on_click((_e, cx) => { if (!on) { this.pool = id; cx.notify(); this.refresh(cx); } })
       .child(div().text_size(10).child(label));
-    const s = this.poolStatusRow;
+    // RF1: the row must name the SELECTED pool — poolStatusRow belongs to
+    // the last successfully refreshed pool, so an unscoped read shows the
+    // previous gateway's id·endpoint during the newly selected gateway's
+    // in-flight read and forever after a failed one (its id !== current).
+    const s = this.poolStatusRow?.id === current ? this.poolStatusRow : null;
     // the 280px row truncates; hover carries the whole line
-    const full = "gateway " + (s?.id ?? current) + " · " + (s?.endpoint ?? poolProfiles()[current]?.endpoint ?? "");
+    const full = "gateway " + current + " · " + (s?.endpoint ?? poolProfiles()[current]?.endpoint ?? "");
     // The install exit: a remembered "direct" choice silences the provision
     // dialog while it still matches the machine (the client snapshot rides
     // the record, 建议 5) — the chip re-opens the door by clearing the
     // choice, so the next card click asks install vs direct again.
-    const machine = spaces().find(s2 => s2.active)?.machine ?? "";
     const directRemembered = provisionChoice(machine, current)?.choice === "direct";
     // The forget control arms on the first click (the move-flow pattern):
     // "forget" becomes "forget <id>?" in the blocked color; a second click
@@ -890,13 +926,29 @@ export default class ProviderMenu extends View {
           .child(div().text_size(9.5).child(arm ? "forget " + current + "?" : "forget"))));
   }
 
-  /// The pool view with nothing connected (the always-present pool tab needs
-  /// a real view here): what a pool is, one sentence, and the connect CTA —
-  /// the header's old "connect pool" entry lives here now.
+  /// The pool view with nothing to show (the always-present pool tab needs a
+  /// real view here): what a pool is, one sentence, and the connect CTA — the
+  /// header's old "connect pool" entry lives here now. Two honest stories
+  /// (local-gateway-binding C4): nothing recorded anywhere keeps today's
+  /// copy; a recorded gateway THIS MACHINE cannot see (a loopback-endpoint
+  /// profile belongs to the machine where Herdr runs, per its bound record)
+  /// says whose machine it shows on instead. The connect CTA is the same
+  /// door either way.
   poolEmpty() {
     const t = theme();
+    const machine = spaces().find(s => s.active)?.machine ?? "";
+    const all = Object.entries(guardedPools());
+    const visible = visiblePoolProfiles(machine);
+    // S-4: own keys only — a user-typed id like "constructor" inherits
+    // nothing through the prototype, so it cannot dodge the hidden check
+    // and mis-name the machine.
+    const bound = (all.find(([id, p]) => isLocalGateway(p) && !Object.hasOwn(visible, id))?.[1] ?? {}).bound ?? "";
+    const who = bound === "" ? "this machine (the Herdr host)" : bound;
     return v_flex().id("pool-empty").flex_1().px(6).py(10).gap(6)
-      .child(div().text_size(12).text_color(t.muted).child("No gateway connected."))
+      .child(div().text_size(12).text_color(t.muted)
+        .child(all.length === 0
+          ? "No gateway connected."
+          : "The recorded gateway belongs to " + who + " — it shows there, not here."))
       .child(div().text_size(11.5).text_color(t.dim)
         .child("A gateway is another computer's magpie, shared on its network: its providers and routing groups show up here as launchable entries. The endpoint and keys stay in this panel's profile, on this machine only."))
       .child(h_flex().id("pool-empty-cta").h(24).px(10).mt(2).items_center().self_start().rounded(6)
@@ -1710,7 +1762,11 @@ export default class ProviderMenu extends View {
       if (replaces) sweepProvisionMemory(profile.id);
       this.cReplaceId = null;
       const first = Object.keys(all).length === 0;
-      all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey };
+      // bound is stamped, never asked (local-gateway-binding C2): the dialog
+      // runs on the panel host, so a saved profile starts bound to "" (the
+      // Herdr host); the F-η replace path re-stamps it through this same
+      // literal. Never a form field.
+      all[profile.id] = { name: profile.name || profile.id, endpoint: profile.endpoint, adminKey: profile.adminKey, launchKey: profile.launchKey, bound: "" };
       setShared(POOLS, all);
       // The first pool flips the panel's view to it (machines with no
       // recorded choice only — a deliberate cc-switch record stands).
@@ -1743,6 +1799,17 @@ export default class ProviderMenu extends View {
         .child(field("endpoint", "endpoint", "a bare host speaks http:// — prefix https:// (or run a tunnel) when this crosses an untrusted network"))
         .child(field("adminKey", "admin key", "admin “any” gateway key, made once on the server — reads the gateway only"))
         .child(field("launchKey", "launch key", "a regular enabled gateway key — launches use this, never the admin key")))
+      // The local-gateway hint (C2): shown only while a gateway answers on
+      // this machine's default address AND no recorded profile already speaks
+      // it (the decision suppresses every loopback spelling of the address).
+      // Clicking fills an EMPTY endpoint only — a half-typed one is never
+      // overwritten; the hint stays as a reminder either way.
+      .when(this.cLocalGateway && localGatewayDecision(true, shared(POOLS) ?? {}), el => el.child(
+        div().flex_none().pt(6).text_size(11.5).text_color(t.dim).cursor_pointer()
+          .on_click(() => {
+            if (!this.cInput.endpoint.value().trim()) this.cInput.endpoint.set_value("http://127.0.0.1:3425");
+          })
+          .child("a magpie gateway is answering on this machine — http://127.0.0.1:3425")))
       .when(this.cNote, el => el.child(div().flex_none().pt(6).text_size(11.5).text_color(t.blocked).child(this.cNote)))
       .child(h_flex().pt(10).flex_none().gap(8).justify_end()
         .child(h_flex().id("pc-cancel").h(28).px(12).items_center().rounded(8).border_1().border_color(t.input).bg(t.raised).cursor_pointer()
@@ -1865,6 +1932,7 @@ export default class ProviderMenu extends View {
     // pool set or this machine's source record changing shape is this
     // panel's cue to re-read — init alone would leave a stale view on
     // screen (the staged-move pattern, T12).
+    const machine = spaces().find(s => s.active)?.machine ?? "";
     const sig = JSON.stringify([Object.keys(poolProfiles()).sort(), (shared(SOURCE) ?? {})[spaces().find(s => s.active)?.machine ?? ""] ?? null]);
     if (this.srcSig !== undefined && this.srcSig !== sig && !checking()) later(cx, cx2 => this.refresh(cx2));
     this.srcSig = sig;
@@ -1893,9 +1961,13 @@ export default class ProviderMenu extends View {
       .when(!unix, el => el.child(div().flex_1().px(6).py(8).text_color(t.dim)
         .child("Windows lands in Phase 2 (test T3).")))
       .when(unix && this.note, el => el.child(div().flex_1().px(6).py(8).text_color(t.dim).child(this.hint())))
-      .when(unix && !this.note && this.source === "magpie" && !Object.keys(poolProfiles()).length,
+      // The empty view covers C4's two stories: nothing recorded anywhere,
+      // or recorded but not visible on THIS machine (poolEmpty tells the two
+      // apart); the list complement keys the same visible count, so a
+      // machine with only a hidden local gateway never renders a blank list.
+      .when(unix && !this.note && this.source === "magpie" && Object.keys(visiblePoolProfiles(machine)).length === 0,
         el => el.child(this.poolEmpty()))
-      .when(unix && !this.note && !(this.source === "magpie" && !Object.keys(poolProfiles()).length),
+      .when(unix && !this.note && !(this.source === "magpie" && Object.keys(visiblePoolProfiles(machine)).length === 0),
         el => el.child(v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar()
           .children(Object.keys(HARNESS).map(app => this.section(app)))))
       .when(this.notice, el => el.child(div().px(6).py(6).text_color(t.dim)

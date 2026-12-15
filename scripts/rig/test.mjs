@@ -3459,3 +3459,508 @@ async function withDeadShm(tmpdir, run) {
   assert(menu6.includes("loginFact"), "AC6: the menu subrow renders loginFact's label too");
   ok("AC6 (C6): officialLoginFact presence matrix over the fixture homes; labels carry no validity claims; enrichment + render pins");
 }
+
+// [AC1] (C1) local-gateway connect — the pure seam: localGatewayDecision(
+// answered, profiles) driven directly (the exec wrapper stays unpinned-thin).
+// Fixtures are pre-flighted against poolBase's actual normalization so the
+// duplicate-suppression arm is genuinely exercised, not assumed.
+{
+  const prov = await import("./providers.js");
+  const ADDR = "http://127.0.0.1:3425";
+  assert.equal(typeof prov.localGatewayDecision, "function",
+    "AC1: localGatewayDecision(answered, profiles) must be exported from providers.js — the pure detect seam (C1)");
+  const DUPES = ["http://127.0.0.1:3425", "http://127.0.0.1:3425/", "127.0.0.1", "127.0.0.1:3425", "http://127.0.0.1"];
+  for (const e of DUPES)
+    assert.equal(prov.poolBase(e), ADDR,
+      "AC1 fixture: poolBase(" + JSON.stringify(e) + ") must normalize to the probed address — the fixture only exercises the suppression arm if it does");
+  const FOREIGN = ["nas", "https://gw.corp.example", "http://nas:9000"];
+  for (const e of FOREIGN)
+    assert.notEqual(prov.poolBase(e), ADDR,
+      "AC1 fixture: poolBase(" + JSON.stringify(e) + ") must NOT normalize to the probed address — the fixture only exercises the pass-through arm if it does not");
+  assert.equal(prov.localGatewayDecision(true, {}), ADDR,
+    "AC1: answered + empty POOLS → the address");
+  assert.equal(prov.localGatewayDecision(true, {
+    nas: { name: "NAS", endpoint: "nas", adminKey: "mk", launchKey: "gk" },
+  }), ADDR, "AC1: answered + a bare-host-spelled profile → the address");
+  assert.equal(prov.localGatewayDecision(true, {
+    tls: { name: "TLS", endpoint: "https://gw.corp.example", adminKey: "mk", launchKey: "gk" },
+  }), ADDR, "AC1: answered + an https-URL profile → the address");
+  assert.equal(prov.localGatewayDecision(true, {
+    office: { name: "Office", endpoint: "http://nas:9000", adminKey: "mk", launchKey: "gk" },
+  }), ADDR, "AC1: answered + an other-port profile → the address");
+  for (const e of DUPES)
+    assert.equal(prov.localGatewayDecision(true, {
+      dup: { name: "Dup", endpoint: e, adminKey: "mk", launchKey: "gk" },
+    }), null,
+    "AC1: answered + a profile whose poolBase normalizes to the address (" + JSON.stringify(e) + ") → null (duplicate suppression, csr F5)");
+  assert.equal(prov.localGatewayDecision(true, { ghost: { name: "no endpoint" } }), ADDR,
+    "AC1: an entry with no endpoint normalizes to null — it cannot suppress the hint");
+  assert.equal(prov.localGatewayDecision(false, {}), null,
+    "AC1: not answered → null");
+  // the real call shape (C2): fed straight from shared(POOLS), restored after
+  const herdr = await import("herdr");
+  herdr.setShared(prov.POOLS, { remote: { name: "Remote", endpoint: "http://nas:9000", adminKey: "mk", launchKey: "gk" } });
+  assert.equal(prov.localGatewayDecision(true, herdr.shared(prov.POOLS)), ADDR,
+    "AC1: fed the live shared(POOLS) map (a foreign profile) → the address");
+  herdr.setShared(prov.POOLS, { local: { name: "Local", endpoint: "127.0.0.1", adminKey: "mk", launchKey: "gk" } });
+  assert.equal(prov.localGatewayDecision(true, herdr.shared(prov.POOLS)), null,
+    "AC1: fed the live shared(POOLS) map (a loopback profile) → null");
+  herdr.setShared(prov.POOLS, {});
+  ok("AC1 (C1): localGatewayDecision — address over empty/foreign profiles, null on every poolBase-normalizing duplicate + not-answered");
+}
+
+// [AC2] (C1/C2) source pins: the keyless probe + the dialog affordance.
+// Extractions follow the suite's function-body discipline (non-greedy to the
+// closing brace at the block's own indent), validated against the current
+// sources' shapes.
+{
+  const pvSrc = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  const probe = pvSrc.match(/export async function localGatewayProbe\([^)]*\) \{[\s\S]*?\n\}/);
+  assert.ok(probe, "AC2: localGatewayProbe() must be exported from providers.js as an async function (C1)");
+  assert(probe[0].includes("poolPing(null, \"http://127.0.0.1:3425\")"),
+    "AC2: the probe pings the default address on the panel host — poolPing(null, \"http://127.0.0.1:3425\") in its body");
+  assert(!/adminKey|launchKey|--header|plantSecret/.test(probe[0]),
+    "AC2: negative pin — the probe body carries no credential token (keyless: no admin/launch key, no --header, no plantSecret)");
+  const decision = pvSrc.match(/export function localGatewayDecision\([^)]*\) \{[\s\S]*?\n\}/);
+  assert.ok(decision, "AC2: localGatewayDecision() must be exported from providers.js as a sync (pure) function (C1)");
+  assert(decision[0].includes("poolBase"),
+    "AC2: the decision suppresses via poolBase's normalization, not a raw endpoint compare");
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const cblock = panel.match(/if \(props\(\)\?\.mode === "connect"\) \{[\s\S]*?\n    \}/);
+  assert.ok(cblock, "AC2: the connect-open branch found in the panel source");
+  assert(cblock[0].includes("cx.spawn"),
+    "AC2: the probe fires on dialog open — a cx.spawn rides the connect-open branch (one fire per open, ODP-2)");
+  assert(cblock[0].includes("localGatewayProbe()"), "AC2: the spawn's call site is localGatewayProbe()");
+  assert(cblock[0].includes("this.cLocalGateway"),
+    "AC2: the probe's answer is stored as this.cLocalGateway (fire-and-store, C3)");
+  const cdBody = panel.match(/connectDialog\(\) \{[\s\S]*?\n  \}/);
+  assert.ok(cdBody, "AC2: connectDialog found in the panel source");
+  const lines = cdBody[0].split("\n");
+  const condLine = lines.find(l => l.includes("localGatewayDecision"));
+  assert.ok(Boolean(condLine) && condLine.includes(".when("),
+    "AC2: the hint renders only under the decision condition — localGatewayDecision appears in the render (.when) condition");
+  assert(condLine.includes("this.cLocalGateway"),
+    "AC2: the render condition includes the probe's stored answer (detection hits)");
+  assert(condLine.includes("POOLS"),
+    "AC2: the decision is fed the recorded POOLS map, not a hardcoded list (duplicate suppression over real profiles)");
+  // the click-to-fill guard: extract the whole .when( link (its head line up
+  // to the next 6-space chain link) and pin the emptiness guard's shape —
+  // this.cInput values are read through .value() (the save arm's precedent)
+  const headIdx = lines.findIndex(l => l.includes("localGatewayDecision") && l.includes(".when("));
+  let endIdx = lines.length;
+  for (let k = headIdx + 1; k < lines.length; k++)
+    if (/^ {6}\.\w+\(/.test(lines[k])) { endIdx = k; break; }
+  const hintBlock = lines.slice(headIdx, endIdx).join("\n");
+  assert(hintBlock.includes("this.cInput.endpoint"), "AC2: the hint's click targets the endpoint field");
+  assert(hintBlock.includes("on_click"), "AC2: the fill rides the hint's click handler");
+  assert(/!\s*this\.cInput\.endpoint\.value\(\)(?:\.trim\(\))?/.test(hintBlock)
+    || /this\.cInput\.endpoint\.value\(\)(?:\.trim\(\))?\s*===\s*""/.test(hintBlock),
+    "AC2: the click-to-fill guard checks the endpoint field's emptiness via its .value() read — a half-typed endpoint is never overwritten (csr F9)");
+  ok("AC2 (C1/C2): keyless default-address probe pinned (no credential tokens); the dialog spawns it on open; the hint renders only under the decision condition; click fills only an empty endpoint");
+}
+
+// [AC3] (C3/P1-P2) failure + debris honesty: the hint node exists only inside
+// a .when( conditional, and the probe's storage is wrapped in a catch →
+// false — never a thrown surface.
+{
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const cblock = panel.match(/if \(props\(\)\?\.mode === "connect"\) \{[\s\S]*?\n    \}/);
+  assert.ok(cblock, "AC3: the connect-open branch found in the panel source");
+  const spawns = cblock[0].match(/cx\.spawn\(async\s*(?:\(\w+\)|\w+)\s*=>\s*\{[\s\S]*?\n      \}\);/g) ?? [];
+  const probeSpawn = spawns.find(s => s.includes("localGatewayProbe"));
+  assert.ok(probeSpawn, "AC3: the probe rides exactly one spawn in the connect-open branch (extracted probe block)");
+  assert(/catch\s*(?:\([^)]*\))?\s*\{[^}]*=\s*false/.test(probeSpawn),
+    "AC3: the probe result storage is wrapped in a catch → false (probe failure degrades to no hint, never an error surface)");
+  const cdBody = panel.match(/connectDialog\(\) \{[\s\S]*?\n  \}/);
+  assert.ok(cdBody, "AC3: connectDialog found in the panel source");
+  const HINT = "a magpie gateway is answering on this machine — http://127.0.0.1:3425";
+  const lines = cdBody[0].split("\n");
+  const hits = [];
+  lines.forEach((l, i) => { if (l.includes(HINT)) hits.push(i); });
+  assert.equal(hits.length, 1, "AC3: the hint copy renders exactly once in connectDialog (one dim hint line, C2)");
+  for (const i of hits) {
+    let j = i;
+    while (j >= 0 && !/^ {6}\.\w+\(/.test(lines[j])) j--;
+    assert.ok(j >= 0, "AC3: the hint copy sits under a chain link in connectDialog");
+    assert(lines[j].startsWith("      .when("),
+      "AC3: the hint node lives inside a .when( conditional — never rendered unconditionally (P1: no hint node outside the condition) — head: " + JSON.stringify(lines[j].trim()));
+  }
+  ok("AC3 (C3/P1-P2): the hint node rides a .when( conditional only; the probe stores catch → false (failure renders nothing)");
+}
+
+// [AC5] (outer-review nit 1) constant-address coherence: the fill literal and
+// the decision's comparison must stay in lockstep with the probed default — a
+// future port change cannot update the probe and strand the others silently.
+{
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const prov = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  const ADDR = "http://127.0.0.1:3425";
+  assert(panel.includes(`set_value("${ADDR}")`),
+    "AC5: the hint's click fills exactly the probed default address (the fill literal stays in lockstep with the probe)");
+  const dec = prov.match(/export function localGatewayDecision\([^)]*\) \{[\s\S]*?\n\}/);
+  assert.ok(dec, "AC5: localGatewayDecision found in providers.js");
+  assert(dec[0].includes(`"${ADDR}"`),
+    "AC5: localGatewayDecision compares against the same default address literal the probe asks");
+  ok("AC5: default-address coherence — probe, decision, and fill all spell one constant address");
+}
+
+// ===========================================================================
+// local gateway binding & visibility scoping (docs/local-gateway-binding.
+// blueprint.md, AC1-AC6). RED phase: the C1 exports do not exist yet, so the
+// first pin below fails as an assertion — every pre-existing pin above has
+// already run green by the time it fires. Anchors are psv-verified at
+// e626764 (the blueprint's anchor list); extraction regexes follow the
+// suite's function-body discipline (non-greedy to the closing brace at the
+// block's own indent), validated against the current sources.
+// ===========================================================================
+
+// [AC1] (binding C1) isLocalGateway's fixture matrix — every fixture
+// PRE-FLIGHTED against poolBase's real normalization before the judged arm
+// relies on the derivation — and visiblePoolProfiles' machine scoping over
+// fixture POOLS (restored after).
+{
+  const prov = await import("./providers.js");
+  assert.equal(typeof prov.isLocalGateway, "function",
+    "AC1: isLocalGateway(profile) must be exported from providers.js — the loopback-literal judge (C1/B2)");
+  const MATRIX = [
+    // locals — the loopback literal set {localhost, 127.0.0.1, ::1} across
+    // its storable spellings (csr F9/P6; the bare-::1 and ::1:3425 arms
+    // exercise §4's fallback + its remainder guard, csr N3/R4-1)
+    ["localhost", "http://localhost:3425", true],
+    ["127.0.0.1", "http://127.0.0.1:3425", true],
+    ["http://127.0.0.1", "http://127.0.0.1:3425", true],
+    ["[::1]:3425", "http://[::1]:3425", true],
+    ["::1", "http://::1", true], // bare: http://::1 rejects WHATWG parse → the guarded fallback keeps it (stripping would end at ":")
+    ["::1:3425", "http://::1:3425", true], // the guard permits this strip (remainder "::1" has a non-colon char)
+    ["http://[::1]:3425", "http://[::1]:3425", true],
+    // non-locals — over-hide is the safe direction, false-local is not
+    ["nas", "http://nas:3425", false],
+    ["https://nas.local", "https://nas.local:3425", false],
+    ["::1:", "http://::1:", false], // no port suffix → no strip (csr F9)
+    [":::1", "http://:::1", false],
+    ["::1:3425:9", "http://::1:3425:9", false], // degenerate spelling keeps (over-hide)
+    ["fe80::1", "http://fe80::1", false],
+    ["fe80::1:3425", "http://fe80::1:3425", false],
+  ];
+  for (const [endpoint, base, local] of MATRIX) {
+    assert.equal(prov.poolBase(endpoint), base,
+      "AC1 fixture pre-flight: poolBase(" + JSON.stringify(endpoint) + ") must normalize to " + JSON.stringify(base) + " — the fixture only exercises the judged arm if it does");
+    assert.equal(prov.isLocalGateway({ endpoint }), local,
+      "AC1: isLocalGateway({endpoint: " + JSON.stringify(endpoint) + "}) must be " + local + " — host " + JSON.stringify(base) + (local ? " is in" : " is not in") + " the loopback literal set {localhost, 127.0.0.1, ::1}");
+  }
+  assert.equal(typeof prov.visiblePoolProfiles, "function",
+    "AC1: visiblePoolProfiles(machine) must be exported from providers.js — the ONE visibility seam every scoped consumer reads (C1/B3)");
+  const herdr = await import("herdr");
+  const localA = { name: "LocalA", endpoint: "http://127.0.0.1:3425", adminKey: "mk", launchKey: "gk", bound: "" };
+  const remoteB = { name: "RemoteB", endpoint: "http://nas.lan:3425", adminKey: "mk", launchKey: "gk" };
+  const localLegacy = { name: "Legacy", endpoint: "127.0.0.1", adminKey: "mk", launchKey: "gk" };
+  herdr.setShared(prov.POOLS, { localA, remoteB, localLegacy });
+  assert.deepEqual(Object.keys(prov.visiblePoolProfiles("")).sort(), ["localA", "localLegacy", "remoteB"],
+    "AC1: machine \"\" sees all three fixtures (the host's bound-\"\" profile, the un-filterable LAN profile, the legacy loopback deriving \"\" by the address rule)");
+  assert.deepEqual(Object.keys(prov.visiblePoolProfiles("B")), ["remoteB"],
+    "AC1: machine \"B\" sees only the LAN profile (localA bound \"\" ≠ B; localLegacy derives \"\")");
+  herdr.setShared(prov.POOLS, {
+    remoteB,
+    boundElsewhere: { name: "Elsewhere", endpoint: "http://nas2.lan:3425", adminKey: "mk", launchKey: "gk", bound: "B" },
+  });
+  assert.deepEqual(Object.keys(prov.visiblePoolProfiles("")).sort(), ["boundElsewhere", "remoteB"],
+    "AC1: a non-local profile ignores bound — visible on every machine (D3 untouched)");
+  herdr.setShared(prov.POOLS, { localB: { name: "LocalB", endpoint: "http://[::1]:3425", adminKey: "mk", launchKey: "gk", bound: "B" } });
+  assert.deepEqual(Object.keys(prov.visiblePoolProfiles("")), [],
+    "AC1: machine \"\" with a bound:\"B\" profile → hidden on \"\"");
+  assert.deepEqual(Object.keys(prov.visiblePoolProfiles("B")), ["localB"],
+    "AC1: that bound:\"B\" profile shows on its own machine B");
+  herdr.setShared(prov.POOLS, {});
+  ok("AC1 (C1): isLocalGateway matrix (7 local / 7 non-local spellings, poolBase pre-flighted) + visiblePoolProfiles scoping (all/only-remote/ignores-bound/bound-B arms)");
+}
+
+// [AC2] (binding C2) source pins: the save literal stamps bound: "" (the
+// F-η replace path re-stamps the same literal region — pinned once), and
+// bound is never a form field. The negative pin scans the KEY SOURCES (the
+// cInput construction, the cInput.<key> reads, the field() call sites), not
+// the whole dialog text — the save stamp legitimately lives inside it.
+{
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const save = panel.match(/const save = cx => \{[\s\S]*?\n    \};/);
+  assert.ok(save, "AC2: the save closure found in the panel source (main.js:1698-1734, the profile-write region)");
+  assert(save[0].includes("bound: \"\""),
+    "AC2: the save literal stamps bound: \"\" unconditionally (the dialog's host, csr F1) — the same literal region the F-η replace path re-stamps (pin once; the :1724 write is unchanged otherwise)");
+  const cdBody = panel.match(/connectDialog\(\) \{[\s\S]*?\n  \}/);
+  assert.ok(cdBody, "AC2: connectDialog found in the panel source");
+  const cblock = panel.match(/if \(props\(\)\?\.mode === "connect"\) \{[\s\S]*?\n    \}/);
+  assert.ok(cblock, "AC2: the connect-open branch found in the panel source");
+  const ciBlock = cblock[0].match(/this\.cInput = \{[\s\S]*?\n      \};/);
+  assert.ok(ciBlock, "AC2: the cInput construction found in the connect-open branch");
+  const keys = new Set();
+  for (const m of ciBlock[0].matchAll(/^ {8}(\w+):/gm)) keys.add(m[1]);
+  for (const m of panel.matchAll(/this\.cInput\.(\w+)/g)) keys.add(m[1]);
+  for (const m of cdBody[0].matchAll(/field\("(\w+)"/g)) keys.add(m[1]);
+  assert.deepEqual([...keys].sort(), ["adminKey", "endpoint", "id", "launchKey", "name"],
+    "AC2: the connect dialog's input keys are exactly the five of today — bound is never among them (negative pin)");
+  assert(!/cInput\.bound|cInput\["bound"\]|field\("bound"/.test(panel),
+    "AC2: negative pin — no Input/field construction mentions bound anywhere in the panel source (no UI surfaces the field, C2)");
+  ok("AC2 (C2): the save literal stamps bound: \"\" (replace path re-stamps the same region); bound is never a form field");
+}
+
+// [AC3] (binding C3) panelRows' selection unit over fixture POOLS {hidden
+// local + visible remote} (driven through the rig's Management-API fixture,
+// restored after), then source pins: refresh resolves this.pool through the
+// visible set ONCE, BEFORE the rows read, and the status fetch reuses the
+// same resolved pool.
+{
+  const prov = await import("./providers.js");
+  const herdr = await import("herdr");
+  fs.writeFileSync(ROOT + "/mgmt-fixture.json", JSON.stringify({
+    adminKey: "mk-rig",
+    plainKeys: ["gk-share"],
+    models: { pool: ["remote/deepseek/deepseek-chat"] },
+    routes: { providers: { providers: [{ id: "deepseek", name: "DeepSeek", models: ["remote/deepseek/deepseek-chat"] }] }, "routing-groups": { groups: [] } },
+  }));
+  process.env.MAGPIE_RIG_FIXTURE = ROOT + "/mgmt-fixture.json";
+  delete process.env.MAGPIE_RIG_MODE;
+  herdr.setShared(prov.POOLS, {
+    localhidden: { name: "Hidden Local", endpoint: "http://127.0.0.1:3425", adminKey: "mk-rig", launchKey: "gk-1" },
+    remote: { name: "Remote", endpoint: "http://nas.lan:3425", adminKey: "mk-rig", launchKey: "gk-1" },
+  });
+  herdr.setShared(prov.SOURCE, { B: "magpie" }); // recorded choice: the view must not ride the db fallback chain
+  assert.deepEqual(await prov.panelRows("B", "claude", "localhidden"), [],
+    "AC3: panelRows with an explicitly named id that is NOT in visiblePoolProfiles(machine) returns [] — no cross-reading a hidden pool's management answer under another name (csr F4)");
+  const rows = await prov.panelRows("B", "claude");
+  assert.equal(rows[0]?.pool_prefix, "remote",
+    "AC3: the unset poolId path falls through to the FIRST VISIBLE entry — the hidden local ahead in insertion order must not win it (B4.1)");
+  assert(rows.length > 0, "AC3: the unset path still renders rows (the visible remote's cards — S2's list renders the remote)");
+  herdr.setShared(prov.POOLS, {});
+  herdr.setShared(prov.SOURCE, {});
+  fs.rmSync(ROOT + "/mgmt-fixture.json", { force: true });
+  delete process.env.MAGPIE_RIG_FIXTURE;
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const refresh = panel.match(/^  refresh\(cx\) \{[\s\S]*?\n  \}/m);
+  assert.ok(refresh, "AC3: refresh found in the panel source");
+  const rLines = refresh[0].split("\n");
+  const resIdx = rLines.findIndex(l => l.includes("visiblePoolProfiles"));
+  const prIdx = rLines.findIndex(l => l.includes("panelRows("));
+  assert.ok(prIdx > -1, "AC3: the panelRows call found in refresh's body");
+  assert(resIdx > -1,
+    "AC3: refresh must resolve this.pool through the visible set — visiblePoolProfiles must appear in refresh's body (B4.4)");
+  assert(resIdx < prIdx,
+    "AC3: the visible-set resolution appears BEFORE the panelRows call in refresh — the resolved id feeds the rows read (:327), not the raw stale id (csr N1)");
+  const prArg = (refresh[0].match(/panelRows\(machine, app, ([^)]+)\)/) || [])[1];
+  const stArg = (refresh[0].match(/poolStatus\(machine, ([^)]+)\)/) || [])[1];
+  assert.ok(prArg && stArg && prArg.trim() === stArg.trim(),
+    "AC3: the status fetch (:334) reuses the SAME resolved pool the panelRows call gets (" + JSON.stringify(prArg) + " vs " + JSON.stringify(stArg) + ") — chip highlight, status row, and list sections agree (csr N1)");
+  ok("AC3 (C3): named-hidden panelRows → [], unset → first visible; refresh resolves through the visible set before the rows read and the status fetch reuses it");
+  // Fix-round strengthen (outer review C-1): the resolution is MEMBERSHIP over
+  // the visible set — null-coalescing over ALL profiles let a stale this.pool
+  // naming a hidden profile pass through and probe on the machine it is
+  // hidden from (PRD S2/S6).
+  assert(refresh[0].includes("(Object.keys(poolProfiles()).includes(this.pool) ? this.pool : Object.keys(poolProfiles())[0]) ?? null"),
+    "AC3 strengthen (C-1): refresh's pool resolution is the membership guard — includes(this.pool) over the VISIBLE set, so a stale this.pool naming a hidden profile falls to the first visible instead of probing it; chip highlight, status row and list sections agree through membership resolution (csr N1/B4.4)");
+  ok("AC3 strengthen (C-1): refresh resolves this.pool by membership over the visible set (includes(this.pool) ternary, not null-coalescing over all profiles)");
+  // L052 closure (S6's "exactly three writers"), fix round: an enumerated
+  // census of the assignment writers, and refresh's extracted body carries
+  // no write-back — the membership resolution is a local const.
+  const writers = panel.split("\n").filter(l => l.includes("this.pool ="));
+  assert.equal(writers.length, 3,
+    "L052 closure: this.pool has exactly three assignment writers in main.js (the source-tab pick, the poolRow chip click, the poolRow forget) — found " + writers.length);
+  assert(!refresh[0].includes("this.pool ="),
+    "L052 closure: refresh's extracted body contains no this.pool = assignment — the membership resolution is a local const, no write-back");
+  ok("L052 closure: this.pool keeps exactly three writers (source-tab pick, chip click, forget) and refresh's body never writes it back — adjudicated by the fix round's writers/no-write-back pin");
+}
+
+// [AC4] (binding C4) the remaining consumers: the agent-menu's ONE sectioning
+// edit, poolRow's chips + current, the render-side pair, refresh's noPools
+// gate, and poolEmpty's scoped variant (the zero-profile copy untouched).
+{
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const menu = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/main.js"), "utf8");
+  const secLines = menu.split("\n").filter(l => l.trim().startsWith("const pools = Object.entries("));
+  assert.equal(secLines.length, 1, "AC4: the agent-menu's pool sectioning line found (main.js:113)");
+  assert(secLines[0].includes("visiblePoolProfiles"),
+    "AC4: the agent-menu's multi-pool sectioning filters through visiblePoolProfiles(machine) — hidden pools get no section (csr F4's other arm; the ONE menu-side edit, ODP-8)");
+  const poolRow = panel.match(/^  poolRow\(\) \{[\s\S]*?\n  \}/m);
+  assert.ok(poolRow, "AC4: poolRow found in the panel source");
+  const curLine = poolRow[0].split("\n").find(l => l.includes("const current = "));
+  assert.ok(curLine, "AC4: poolRow's current-resolution line found (:848)");
+  assert(curLine.includes("visiblePoolProfiles") || (poolRow[0].includes("visiblePoolProfiles") && !curLine.includes("poolProfiles()")),
+    "AC4: poolRow's current resolution keys the visible set (csr F6 — today pools.includes(this.pool) ? this.pool : pools[0] reads ALL profiles); forget stays anchored to the resolved current");
+  const emptyLine = panel.split("\n").find(l => l.includes(".when(unix && !this.note && this.source === \"magpie\" &&"));
+  const listLine = panel.split("\n").find(l => l.includes(".when(unix && !this.note && !(this.source === \"magpie\" &&"));
+  assert.ok(emptyLine && listLine, "AC4: the render-side empty/list branch pair found (main.js:1918/:1920)");
+  assert(emptyLine.includes("visiblePoolProfiles") && listLine.includes("visiblePoolProfiles"),
+    "AC4: BOTH arms of the render pair key the visible count — the scoped empty state renders at zero visible and the stale-list complement cannot render a blank panel (csr F3)");
+  const refresh = panel.match(/^  refresh\(cx\) \{[\s\S]*?\n  \}/m);
+  assert.ok(refresh, "AC4: refresh found in the panel source");
+  const noPoolsLine = refresh[0].split("\n").find(l => l.includes("const noPools = "));
+  assert.ok(noPoolsLine, "AC4: refresh's noPools line found (:324)");
+  assert(noPoolsLine.includes("visiblePoolProfiles") || (refresh[0].includes("visiblePoolProfiles") && !noPoolsLine.includes("poolProfiles()")),
+    "AC4: noPools counts VISIBLE profiles — a machine with only a hidden local pool gets the empty state, never a read attempt (B4.5)");
+  const poolEmpty = panel.match(/^  poolEmpty\(\) \{[\s\S]*?\n  \}/m);
+  assert.ok(poolEmpty, "AC4: poolEmpty found in the panel source");
+  assert(poolEmpty[0].includes("belongs to"),
+    "AC4: poolEmpty carries the scoped variant — the first line states belonging: \"the recorded gateway belongs to <machine> — it shows there, not here\" (csr F8/ODP-5)");
+  assert(poolEmpty[0].includes("=== \"\" ? \"this machine (the Herdr host)\""),
+    "AC4: the scoped variant renders the bound machine per the \"\" convention (the main.js:932 precedent shape: <bound> === \"\" ? \"this machine (the Herdr host)\" : bound)");
+  assert(poolEmpty[0].includes("No gateway connected."),
+    "AC4: negative-style pin — the zero-profile original copy (\"No gateway connected.\") is still present for the zero-at-all case (byte-identical, P1)");
+  ok("AC4 (C4): menu :113 filters, poolRow keys the visible set, both render arms count visible, noPools counts visible, poolEmpty scoped variant + untouched zero-profile copy");
+}
+
+// [AC5] (binding B4.7/B5) the enumerated allowlist negative pin: over the two
+// product mods, every poolProfiles() call site is either in B4.7's allowlist
+// (asserted by name + exact line) or its consumer resolves through
+// visiblePoolProfiles (asserted by mechanism) — an explicit ledger, not a
+// bare scan: the counts must sum to the scanned site total, so any NEW
+// un-enumerated consumer fails. Plus the defensive reachability pin (B5).
+{
+  const pvSrc = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const menu = fs.readFileSync(path.join(ROOT, "..", "..", "agent-menu/mods/agent-menu/main.js"), "utf8");
+  const bodyOf = (src, f) => (src.match(new RegExp("export (async )?function " + f + "\\([^)]*\\) \\{[\\s\\S]*?\\n\\}")) || [""])[0];
+  const siteLines = src => src.split("\n").filter(l => l.includes("poolProfiles()") && !l.includes("export function poolProfiles()"));
+  const count = (arr, pred) => arr.filter(pred).length;
+  // --- providers.js: 8 sites ---
+  const pvBody = {};
+  for (const f of ["sourceDetect", "poolCards", "launchPool", "provisionState", "poolProvisionArgv", "poolStatus", "panelRows"]) {
+    pvBody[f] = bodyOf(pvSrc, f);
+    assert(pvBody[f], "AC5: the " + f + " function not found in providers.js");
+  }
+  const pvSites = siteLines(pvSrc);
+  const pvLedger = {
+    avail: count(pvSites, l => l.includes("return { ccswitch, magpie: Object.keys(poolProfiles()).length > 0 };")),
+    byid: count(pvSites, l => l.trim() === "const profile = poolProfiles()[String(poolId)];"),
+    card: count(pvSites, l => l.includes("poolProfiles()[String(card.pool_prefix)]")),
+    sel: count(pvSites, l => l.includes("String(poolId ?? Object.keys(poolProfiles())[0]") || l.includes("!pool || !poolProfiles()[pool]")),
+  };
+  assert.deepEqual(pvLedger, { avail: 1, byid: 4, card: 1, sel: 2 },
+    "AC5 enumeration (providers.js): the 8 sites ledger — sourceDetect availability ×1, the four by-id readers ×1 each, launchPool's card-prefix ×1, panelRows' selection ×2");
+  assert.equal(pvLedger.avail + pvLedger.byid + pvLedger.card + pvLedger.sel, pvSites.length,
+    "AC5 enumeration (providers.js): every one of the " + pvSites.length + " scanned sites is accounted for — an unlisted consumer fails here");
+  assert((pvBody.sourceDetect.match(/return \{ ccswitch, magpie: Object\.keys\(poolProfiles\(\)\)\.length > 0 \};/g) || []).length === 1,
+    "AC5 allowlist: sourceDetect's availability line is the deliberately-all-profiles one (B7, csr R3-1) — inside sourceDetect, exactly once");
+  for (const f of ["poolCards", "provisionState", "poolProvisionArgv", "poolStatus"])
+    assert((pvBody[f].match(/const profile = poolProfiles\(\)\[String\(poolId\)\];/g) || []).length === 1,
+      "AC5 allowlist: " + f + "'s by-id reader is inside " + f + ", exactly once (B4.7: by-id paths behind B5's defensive assertion)");
+  assert((pvBody.launchPool.match(/const profile = poolProfiles\(\)\[String\(card\.pool_prefix\)\];/g) || []).length === 1,
+    "AC5 allowlist: launchPool's by-id read is the card-prefixed one (providers.js:2349, `card.pool_prefix`), inside launchPool exactly once");
+  assert(pvBody.panelRows.includes("visiblePoolProfiles"),
+    "AC5: panelRows' two selection sites (:2624/:2625) are visible-scope — the named-hidden [] arm and the first-visible fall-through resolve through visiblePoolProfiles (B3/B4.1)");
+  // --- main.js: 7 sites (fix-round S-2 correction: the render pair collapsed
+  // to single visible-count disjuncts — they call visiblePoolProfiles(machine)
+  // directly now and are no longer poolProfiles() sites; the pair stays pinned
+  // line-level by the emptyLine5/listLine5 assertions below) ---
+  const pmSites = siteLines(panel);
+  const pmLedger = {
+    sig: count(pmSites, l => l.includes("const sig = JSON.stringify([Object.keys(poolProfiles()).sort()")),
+    provision: count(pmSites, l => l.includes("const profile = poolProfiles()[poolId] ?? {};")),
+    noPools: count(pmSites, l => l.includes("const noPools = this.source === \"magpie\"")),
+    resolv: count(pmSites, l => l.includes("const pool = (Object.keys(poolProfiles()).includes(this.pool) ? this.pool : Object.keys(poolProfiles())[0]) ?? null;")),
+    chips: count(pmSites, l => l.includes("const pools = Object.keys(poolProfiles());")),
+    status: count(pmSites, l => l.includes("poolProfiles()[current]?.endpoint")),
+    chipName: count(pmSites, l => l.includes("poolProfiles()[id]?.name")),
+  };
+  assert.deepEqual(pmLedger, { sig: 1, provision: 1, noPools: 1, resolv: 1, chips: 1, status: 1, chipName: 1 },
+    "AC5 enumeration (main.js): the 7 sites ledger — sig ×1, provisionDialog ×1 (allowlist), noPools ×1, membership resolution ×1 (C-1), chips ×1, status endpoint ×1, chip name ×1 (the render pair left the poolProfiles() census at the fix round's S-2 collapse: visiblePoolProfiles() calls, not poolProfiles() sites)");
+  assert.equal(Object.values(pmLedger).reduce((a, b) => a + b, 0), pmSites.length,
+    "AC5 enumeration (main.js): every one of the " + pmSites.length + " scanned sites is accounted for — an unlisted consumer fails here");
+  const refresh5 = panel.match(/^  refresh\(cx\) \{[\s\S]*?\n  \}/m);
+  const poolRow5 = panel.match(/^  poolRow\(\) \{[\s\S]*?\n  \}/m);
+  assert.ok(refresh5 && poolRow5, "AC5: refresh and poolRow found in the panel source");
+  assert(refresh5[0].includes("visiblePoolProfiles"),
+    "AC5: refresh's two sites (noPools :324 + the resolution :334) are visible-scope — refresh resolves through visiblePoolProfiles (B4.4/B4.5)");
+  assert(poolRow5[0].includes("visiblePoolProfiles"),
+    "AC5: poolRow's three sites (chips :846, status endpoint :857, chip name :874) are visible-scope — chips + current resolve through the visible set (B4.3)");
+  const emptyLine5 = panel.split("\n").find(l => l.includes(".when(unix && !this.note && this.source === \"magpie\" &&"));
+  const listLine5 = panel.split("\n").find(l => l.includes(".when(unix && !this.note && !(this.source === \"magpie\" &&"));
+  assert(Boolean(emptyLine5) && emptyLine5.includes("visiblePoolProfiles") && Boolean(listLine5) && listLine5.includes("visiblePoolProfiles"),
+    "AC5: the render pair (:1918/:1920) keys the visible count line-level (B4.6)");
+  // --- agent-menu: 1 site ---
+  const amSites = siteLines(menu);
+  assert.equal(amSites.length, 1, "AC5 enumeration (agent-menu): exactly 1 poolProfiles() site expected, found " + amSites.length);
+  assert(amSites[0].includes("visiblePoolProfiles"),
+    "AC5: the agent-menu's only site (main.js:113, the sectioning) filters through visiblePoolProfiles (the ONE menu-side edit, ODP-8)");
+  // --- the defensive reachability pin (B5): pin the guard, not a grep ---
+  assert(pvBody.panelRows.includes("return []"),
+    "AC5 defensive reachability (B5): panelRows' hidden-[] guard covers launchPool's card-prefix read — launchPool keys its by-id read on `card.pool_prefix` (providers.js:2349: poolProfiles()[String(card.pool_prefix)]), and every card's pool_prefix enters through panelRows' [] arm, so no list-path caller can pass a hidden id");
+  assert(pvBody.launchPool.includes("poolProfiles()[String(card.pool_prefix)]"),
+    "AC5 defensive reachability (B5): launchPool's by-id read is card-prefixed (`String(card.pool_prefix)`, providers.js:2349) — the read the [] arm guards");
+  ok("AC5 (B4.7/B5): the enumerated allowlist over 16 poolProfiles() sites (8 allowlist by name, 8 visible-scope by mechanism; the render pair keys visiblePoolProfiles directly after the fix round's S-2 collapse, pinned line-level above) + the launchPool card-prefix reachability guard");
+}
+
+// [AC6] (binding C5) invariants: sourceDetect's availability line verbatim,
+// the drift block condition verbatim, the sig line verbatim, and the stale
+// :2170-2171 comment fixed to the exact-ADDR boundary.
+{
+  const pvSrc = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const sd = pvSrc.match(/export async function sourceDetect\([^)]*\) \{[\s\S]*?\n\}/);
+  assert.ok(sd, "AC6: sourceDetect found in providers.js");
+  assert(sd[0].includes("return { ccswitch, magpie: Object.keys(poolProfiles()).length > 0 };"),
+    "AC6: sourceDetect's availability line pinned VERBATIM — magpie availability stays ALL-profiles (B7/P7, csr R3-1)");
+  assert(panel.includes("if (!this.isToggle && !this.dialog && this.source === \"magpie\" && !this.autoRefreshing")
+    && panel.includes("&& (spaces().find(s => s.active)?.machine ?? \"\") !== this.refreshedMachine) {"),
+    "AC6: the drift block condition pinned verbatim (main.js:1853-1854) — visibility recomputes at the existing trigger only, no new refresh trigger (B6)");
+  assert(panel.includes("const sig = JSON.stringify([Object.keys(poolProfiles()).sort(), (shared(SOURCE) ?? {})[spaces().find(s => s.active)?.machine ?? \"\"] ?? null]);"),
+    "AC6: the source sig line pinned verbatim (main.js:1890) — ALL-profiles so a connect on A still cues B's panel (B4.7)");
+  assert(pvSrc.includes("pointing at the probed default address"),
+    "AC6: the :2170-2171 comment fix — the boundary states the exact-ADDR comparison (\"a profile pointing at the probed default address suppresses the hint\", psv L028)");
+  assert(!pvSrc.includes("in any loopback spelling"),
+    "AC6: the stale comment text (\"in any loopback spelling\") is gone — the comment no longer over-claims the suppression set (B4.7's recorded boundary)");
+  ok("AC6 (C5): sourceDetect availability verbatim, drift block + sig verbatim, the stale loopback-spelling comment fixed to the exact-ADDR boundary");
+}
+
+// [AC8] (re-review I-1) the shadow alias is the C-1 closure's load-bearing
+// seam — its declaration is code-pinned as a census, because every prior
+// alias-presence check is body-level includes() that adjacent comment prose
+// also satisfies: deleting the alias line would silently revert noPools /
+// the membership guard / chips to ALL-profiles while those pins stay green.
+{
+  const pvSrc = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/providers.js"), "utf8");
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const DECL = "const poolProfiles = () => visiblePoolProfiles(machine);";
+  const aliases = [...pvSrc.split("\n"), ...panel.split("\n")].filter(l => l.trim() === DECL);
+  assert.equal(aliases.length, 3,
+    "AC8: the machine-scoped poolProfiles shadow alias is declared exactly three times by code — panelRows, refresh, poolRow (the C-1 membership closure rides this seam; its silent removal would revert visibility to ALL-profiles)");
+  ok("AC8: shadow-alias census — the visible-scoped seam is declared exactly three times by code, not comment prose");
+}
+
+// [RF1] (chip-follow fix) the gateway status line follows chip selection:
+// poolRow's status row is read scoped to the SELECTED pool — `s` is trusted
+// only when s.id === current (a stale row left by the last-successfully-
+// refreshed pool must never name the line under a different gateway, nor
+// feed its usage note), the line is built from `current` (never s?.id), and
+// the chip click notifies before refreshing so selection re-renders
+// immediately. RED phase (at authoring time, against the pre-fix source —
+// green since the fix landed): `const s = this.poolStatusRow;` (main.js:877
+// then) trusted the last-refreshed
+// pool's row unconditionally and the chip click (main.js:875) refreshed
+// without notifying; the old `"gateway " + (s?.id ?? current)` construction
+// (main.js:879 then) was the cross-pool-trusting shape the negative pin
+// retires.
+{
+  const panel = fs.readFileSync(path.join(ROOT, "..", "..", "provider-menu/mods/provider-menu/main.js"), "utf8");
+  const SCOPED = "const s = this.poolStatusRow?.id === current ? this.poolStatusRow : null;";
+  const CHIP_CLICK = ".on_click((_e, cx) => { if (!on) { this.pool = id; cx.notify(); this.refresh(cx); } })";
+  const FULL_LINE = "const full = \"gateway \" + current + \" · \" + (s?.endpoint ?? poolProfiles()[current]?.endpoint ?? \"\");";
+  const USAGE_NOTE = ".when(s?.usageOn, el => el.child(div().text_size(10.5).text_color(t.dim).truncate()";
+  assert.ok(panel.split("\n").find(l => l.trim() === SCOPED),
+    "RF1: poolRow's status-row read must be scoped to the selected pool — a line trimmed to exactly the s.id === current guard must exist (main.js:881); the unscoped `const s = this.poolStatusRow;` shows the last-refreshed pool's row during an in-flight read of the newly selected gateway, and permanently when that gateway's read fails");
+  assert(!panel.includes('"gateway " + (s?.id ?? current)'),
+    "RF1: negative pin — the old cross-pool-trusting status line (\"gateway \" + (s?.id ?? current) ...) must be gone from main.js: the line is built from `current`, never from the stale row's id");
+  assert.ok(panel.split("\n").find(l => l.trim() === CHIP_CLICK),
+    "RF1: the pool chip click must notify before refreshing — cx.notify() between the pool pick and this.refresh(cx) (main.js:875); without it selection does not re-render until the refresh lands, so the highlighted chip and the status line disagree in the meantime");
+
+  // [RF1] post-review hardening (outer findings 1-2) — GREEN pins on the
+  // already-landed fix, not a new RED cycle: the two consumers of the
+  // scoped `s` are pinned separately so that re-pointing either one at the
+  // unscoped this.poolStatusRow fails its own ok line, and the
+  // `current`-built line gains a positive half alongside the negative pin.
+  {
+    assert.ok(panel.split("\n").find(l => l.trim() === USAGE_NOTE),
+      "RF1: the usage note must consume the SCOPED s — a line trimmed to exactly the .when(s?.usageOn, ...) opener must exist (main.js:903); re-pointing the note at the unscoped this.poolStatusRow?.usageOn would resurrect the stale-note bug, rendering a previous pool's usage flag under the newly selected gateway");
+    ok("RF1 hardening (finding 1): the usage-note consumer is pinned to the scoped s (main.js:903) — the note is the second protected consumer of the s.id === current guard");
+    assert.ok(panel.split("\n").find(l => l.trim() === FULL_LINE),
+      "RF1: the status line must be built verbatim from `current` — a line trimmed to exactly the const full = \"gateway \" + current + ... construction must exist (main.js:883); defense-in-depth alongside the negative pin above");
+    ok("RF1 hardening (finding 2): the `current`-built status line is pinned positively (main.js:883) — the exact construction must exist, not merely the absence of the old literal");
+  }
+  ok("RF1: gateway status line follows chip selection (chip-follow fix) — the status-row read is scoped by s.id === current (protecting both consumers, the line and the usage note), the line spells `current` (never s?.id), and the chip click notifies before refreshing");
+}

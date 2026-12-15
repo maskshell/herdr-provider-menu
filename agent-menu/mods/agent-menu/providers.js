@@ -1832,11 +1832,56 @@ export async function machinePlatform(machine = null) {
 // Management API from there, so a machine needs no magpie file of its own
 // for pool cards to be offered (docs/arch-magpie-source.md §3.1).
 
-/// The recorded pool profiles ({} when none). Guarded read: shared() may
-/// hold anything a past version wrote.
-export function poolProfiles() {
+/// The guarded shared(POOLS) read ({} when none or misshapen): shared() may
+/// hold anything a past version wrote. The guard exists once — poolProfiles,
+/// the visibility seam, and the panel's empty view all delegate to it.
+export function guardedPools() {
   const p = shared(POOLS);
   return p && typeof p === "object" && !Array.isArray(p) ? p : {};
+}
+
+export function poolProfiles() {
+  return guardedPools();
+}
+
+/// The loopback-literal judge (local-gateway-binding C1): does this profile
+/// point at ONE of the host's loopback literals — localhost, 127.0.0.1, ::1?
+/// Extraction per PRD §4: poolBase first (the §5 normalization), then a URL
+/// parse → hostname → bracket-strip. A spelling too degenerate for the URL
+/// parser (bare "::1" spellings) falls to the guarded fallback — scheme
+/// strip, pre-slash token, then a trailing all-digit ":PORT" strip ONLY when
+/// what remains still holds a non-colon character (bare "::1" keeps —
+/// stripping its ":1" would end at ":"; "::1:3425" strips, ":::1" keeps).
+/// Pure; no shared() reads. Exported for the rig.
+export function isLocalGateway(profile) {
+  const base = poolBase(profile?.endpoint);
+  if (!base) return false;
+  let host;
+  try {
+    host = new URL(base).hostname; // WHATWG parse keeps IPv6 brackets
+  } catch {
+    host = base.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/?#]/)[0];
+    const port = host.match(/:(\d+)$/);
+    if (port && /[^:]/.test(host.slice(0, host.length - port[0].length)))
+      host = host.slice(0, host.length - port[0].length); // guard passed: a port, not a loopback suffix
+  }
+  host = String(host).toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
+
+/// The ONE visibility seam (local-gateway-binding C1): the pool profiles a
+/// GIVEN machine may see. A loopback-endpoint profile belongs to the machine
+/// where Herdr runs — it shows on its bound machine only (bound "" = the
+/// Herdr host; a legacy profile with no bound record derives "" from the
+/// address rule). Every other profile is on every machine's view. Pure
+/// given the map; reads shared(POOLS) through the same guarded read
+/// poolProfiles uses.
+export function visiblePoolProfiles(machine) {
+  const m = machine ?? "";
+  const out = {};
+  for (const [id, p] of Object.entries(guardedPools()))
+    if (!isLocalGateway(p) || (p?.bound ?? "") === m) out[id] = p;
+  return out;
 }
 
 /// The all-machine provision-memory sweep for one pool id (F-η, C3): the
@@ -2153,6 +2198,29 @@ async function poolPing(machine, base) {
     "curl -sS --max-time 3 -o /dev/null " + shellQuote(base + "/v1/models") + " 2>/dev/null; exit $?"],
     { on: machine, timeout: 8000 });
   return r.code === 0;
+}
+
+/// The connect affordance's detection pair (docs/local-gateway-connect.blueprint.md C1).
+/// The probe asks the PANEL HOST only (machine null): is anything answering on the
+/// gateway's default address? Keyless on purpose — the ping primitive carries no
+/// credential (the rig's negative pin guards that), the answer says "a listener
+/// exists", never "who you are". A transport failure is a non-answer: false, not a
+/// thrown surface.
+export async function localGatewayProbe() {
+  try { return await poolPing(null, "http://127.0.0.1:3425"); }
+  catch { return false; }
+}
+
+/// The pure seam the dialog renders from: the default address is offered only while
+/// it is NOT already recorded — a profile pointing at the probed default address
+/// (its poolBase normalization equals the exact ADDR below) suppresses the hint.
+/// Not answered → null. Sync and side-effect-free so the rig drives it directly.
+export function localGatewayDecision(answered, profiles) {
+  const ADDR = "http://127.0.0.1:3425";
+  if (!answered) return null;
+  for (const p of Object.values(profiles ?? {}))
+    if (poolBase(p?.endpoint) === ADDR) return null;
+  return ADDR;
 }
 
 /// The per-machine launch endpoint, D4's duality: P2 — the target's loopback
@@ -2594,10 +2662,19 @@ export function poolFamilyFit(payload, app) {
 /// contract ({name, current:false, launchable:true} plus the fields the
 /// launch branch reads). The pool list is harness-independent (D3): every
 /// harness section shows it, the click's app picks the leg. poolId null =
-/// the first recorded pool (the picker refines this in T5).
+/// the first VISIBLE pool (the picker refines this in T5).
 export async function panelRows(machine, app, poolId = null) {
   const source = activeSource(machine, await sourceDetect(machine));
   if (source !== "magpie") return readProviders(machine, app); // cc-switch rows — loginFact rides readProviders' §7.5 post-step
+  // Visibility scoping (local-gateway-binding C3/B3): within THIS read, the
+  // two selection reads below resolve through the machine's VISIBLE set —
+  // the local alias re-points them at visiblePoolProfiles(machine). An
+  // explicitly named but hidden id finds no profile (the [] guard below —
+  // which is also the reachability guard for launchPool's card-prefixed
+  // by-id read: no list-path caller can hand a hidden id onward), and the
+  // unset id falls through to the FIRST VISIBLE entry, not the first
+  // recorded one.
+  const poolProfiles = () => visiblePoolProfiles(machine);
   const pool = String(poolId ?? Object.keys(poolProfiles())[0] ?? "");
   if (!pool || !poolProfiles()[pool]) return [];
   return (await readCards("magpie", machine, app, pool)).map(c => ({

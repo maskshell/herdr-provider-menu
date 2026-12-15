@@ -8,7 +8,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
-import { panelRows, panelSource, poolProfiles, launchArgv, launchPool, provisionState, handoffAvailable, crossSourceClass, BORROW_OK, readFailureKind, managerRefusalNote, launchAudit, auditNote, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote } from "./providers.js";
+import { panelRows, panelSource, poolProfiles, visiblePoolProfiles, launchArgv, launchPool, provisionState, handoffAvailable, crossSourceClass, BORROW_OK, readFailureKind, managerRefusalNote, launchAudit, auditNote, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote } from "./providers.js";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
@@ -110,7 +110,13 @@ export default class AgentMenu extends View {
         this.src = src === "magpie" ? "gateway" : "cc-switch";
         cx.notify();
         if (src === "magpie") {
-          const pools = Object.entries(poolProfiles());
+          // Hidden pools get no section (local-gateway-binding C4): the
+          // machine-scoped seam, not the raw map — a loopback gateway bound
+          // to another machine shows there, not here. S-3/S-4: the seam is
+          // hoisted once and the filter tests OWN keys only — a user-typed
+          // id like "constructor" inherits nothing into the visible set.
+          const visible = visiblePoolProfiles(machine);
+          const pools = Object.entries(poolProfiles()).filter(([id]) => Object.hasOwn(visible, id)); // visible is the visiblePoolProfiles(machine) read hoisted above
           if (pools.length >= 2) {
             const flat = [];
             const sections = [];
