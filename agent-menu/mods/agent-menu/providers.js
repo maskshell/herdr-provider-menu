@@ -517,6 +517,23 @@ const claudeHarness = {
   /// lands as 'grokbuild' in cc-switch's own db, mac 2026-12-14).
   appTypes: ["claude"],
 
+  /// herdr agent-table entries this harness unifies (HARNESS_AGENTS derives
+  /// from this field).
+  agents: ["claude"],
+
+  /// cc-switch mcp_servers enable column, or null when the leg has no MCP
+  /// surface (explicit null, never undefined).
+  mcpColumn: "enabled_claude",
+
+  /// launchAudit shape: "codex" = no-hooks/servers shape; "claude" = the
+  /// settings/hooks blob walk.
+  auditShape: "claude",
+
+  /// cardNote reason -> sentence (the single copy source for both UIs).
+  notes: {
+    "not-on-device": "binds a Claude account that is not on this machine — add the account in cc-switch's auth center, or launch the card from a machine that has it.",
+  },
+
   /// The common-config merge for claude: JSON objects, deep, common wins.
   mergeCommon(settings, common) { return deepMerge(settings, common); },
 
@@ -593,6 +610,46 @@ const claudeHarness = {
     return handoffScript(planted.file, rc
       ? 'export PMS="$s"; exec env ' + unset + " bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote('claude --settings "$PMS"' + (tail ? " " + tail : ""))
       : 'exec env ' + unset + ' claude --settings "$s"' + (tail ? " " + tail : ""));
+  },
+
+  /// Per-harness cross-source rule (the wrapper keeps the app-independent
+  /// pool/official early returns): claude's payload endpoint slot is the
+  /// settings env block.
+  crossSourceClass(card) {
+    if (typeof card?.settings?.env?.ANTHROPIC_BASE_URL === "string" && urlHostIsLoopback(card.settings.env.ANTHROPIC_BASE_URL))
+      return "manager";
+    return "vendor";
+  },
+
+  /// Official login presence fact (read by the readProviders §7.5 post-step).
+  async officialLoginFact(card, machine, memo = null) {
+    if (card?.official === "account-dir") {
+      const s = await claudeAccountShape(card, machine, memo);
+      if (s.shape === "dir-login" || s.shape === "default-slot")
+        return { state: "present", label: s.email || "auth present" };
+      // shape ③: the account's dir is on the machine but carries no login and
+      // the default slot is another account — the CLI would run its login flow
+      // there, so the honest presence fact is absence, never a validity claim
+      if (s.shape === "dir-bare") return { state: "absent", label: "no login on device" };
+      return { state: "off-device", label: "not on device" };
+    }
+    if (card?.official === "plain") {
+      const slot = await claudeSlotLogin(machine);
+      return slot ? { state: "present", label: slot.email || "auth present" }
+        : { state: "absent", label: "no login on device" };
+    }
+    return null;
+  },
+
+  /// The directory a copied session must land in for an official bound
+  /// claude card (account-dir leg; default-slot resolves null = default home).
+  async officialSessionRoot(card, machine) {
+    if (card.official === "account-dir") {
+      const leg = await claudeAccountLeg(card, machine);
+      if (!leg) notOnDevice(card);
+      return leg.dir ?? null;
+    }
+    return null;
   },
 };
 
@@ -1070,6 +1127,25 @@ const codexHarness = {
   title: "Codex",
   appTypes: ["codex"],
 
+  /// herdr agent-table entries this harness unifies.
+  agents: ["codex"],
+
+  /// cc-switch mcp_servers enable column.
+  mcpColumn: "enabled_codex",
+
+  /// launchAudit shape: the no-hooks/servers shape.
+  auditShape: "codex",
+
+  /// cardNote reason -> sentence.
+  notes: {
+    "not-current": "binds an account that is not the current one — Codex refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
+    router: "needs cc-switch's local router — switch there, not here.",
+    "no-key": "has no API key — add one in cc-switch first.",
+    "no-table": "has no route table (base_url) — fix the card in cc-switch first.",
+    "follows-login": "has no route of its own — switch to it in cc-switch first.",
+    builtin: "selects a built-in provider — switch to it in cc-switch first.",
+  },
+
   /// The common-config merge for codex: TOML texts concatenated, the snippet's
   /// keys win (the parser lets later lines override earlier ones).
   mergeCommon(settings, common) {
@@ -1197,6 +1273,45 @@ const codexHarness = {
       ? head + "exec bash " + (rc.login ? "-lic" : "-ic") + " " + shellQuote(quoted)
       : head + "exec " + quoted);
   },
+
+  /// Optional pool leg hook: launchPool dispatches here when present; its
+  /// absent default is the claude-shaped pool env path.
+  async poolLaunch({ machine, profile, where, model, extra, rc, info }) {
+    // the codex pool leg's own audit (the (b) ruling — no exit skips it):
+    // the key's source is the panel host's profile, so the honest spelling
+    // is src="" — a launch onto another machine audits as cross (the codex
+    // convention: no hooks field), the overrides carry no path slots
+    if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
+    return poolCodexArgv(machine, where.endpoint, profile.launchKey, model, extra, rc);
+  },
+
+  /// Per-harness cross-source rule: a non-launchable/router card or a loopback
+  /// base_url table is manager-anchored (D7).
+  crossSourceClass(card) {
+    if (card.launchable === false || card.reason === "router") return "manager";
+    for (const [k, v] of Object.entries(card.table ?? {}))
+      if ((k === "base_url" || k.endsWith(".base_url")) && urlHostIsLoopback(String(v ?? "").replace(/^["']|["']$/g, "")))
+        return "manager";
+    return "vendor";
+  },
+
+  /// Official login presence fact at the resolved CODEX_HOME.
+  async officialLoginFact(card, machine) {
+    if (card?.official === "live-home" || card?.official === "not-current") {
+      const live = await officialLiveHome(machine, "codex_config_dir", ".codex");
+      return (await codexLiveLogin(machine, live))
+        ? { state: "present", label: "auth present" }
+        : { state: "unverified", label: "login unverified" };
+    }
+    return null;
+  },
+
+  /// Codex live-home session root (cc-switch's CODEX_HOME override or default).
+  async officialSessionRoot(card, machine) {
+    if (card.official === "live-home")
+      return (await ccOverrideDir(machine, "codex_config_dir", ".codex")).replace(/\/+$/, "");
+    return null;
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -1323,6 +1438,23 @@ const grokHarness = {
   title: "Grok",
   appTypes: ["grok", "grokbuild"],
 
+  /// herdr agent-table entries this harness unifies (grok and cursor are two
+  /// entries for ONE CLI since the 2.0 unification).
+  agents: ["grok", "cursor"],
+
+  /// No per-launch MCP surface (fit gate criterion 6: MCP is config-file
+  /// only) — explicit null.
+  mcpColumn: null,
+
+  /// launchAudit shape: the no-hooks/servers shape.
+  auditShape: "codex",
+
+  /// cardNote reason -> sentence.
+  notes: {
+    "not-current": "binds an account that is not the current one — Grok refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
+    "no-key": "has no API key — add one as the grok row's api_key in cc-switch first.",
+  },
+
   /// The common-config merge for grok: JSON objects, deep, common wins
   /// (the claude shape — grok rows are JSON, not codex's TOML text).
   mergeCommon(settings, common) { return deepMerge(settings, common); },
@@ -1363,6 +1495,37 @@ const grokHarness = {
     return grokLaunch(machine, s.api_key,
       typeof s.base_url === "string" ? s.base_url.trim() : "",
       typeof s.model === "string" ? s.model.trim() : "", extra, rc);
+  },
+
+  /// Optional pool leg hook (absent default = claude-shaped pool env path).
+  async poolLaunch({ machine, profile, where, model, extra, rc, info }) {
+    // the grok pool leg: same key discipline and src="" audit convention as
+    // the codex one. No context/output valve env here — grok reads the
+    // gateway catalog row's own context_window (H1: the gateway's /models
+    // row is what its catalog honors; the undeclared-row default is grok's
+    // own 256000, not a value this mod invents). grokLaunch plants, pins the
+    // scratch home, and carries the pinned catalog id via -m.
+    if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
+    return grokLaunch(machine, profile.launchKey, where.endpoint, model, extra, rc, where);
+  },
+
+  /// Per-harness cross-source rule: grok's top-level base_url slot loopback
+  /// is manager-anchored (D7).
+  crossSourceClass(card) {
+    if (typeof card?.settings?.base_url === "string" && urlHostIsLoopback(card.settings.base_url))
+      return "manager";
+    return "vendor";
+  },
+
+  /// Official login presence fact: auth.json exists at the resolved home.
+  async officialLoginFact(card, machine) {
+    if (card?.official === "live-home" || card?.official === "not-current") {
+      const live = await officialLiveHome(machine, "grok_config_dir", ".grok");
+      const present = (await readTextFile(live + "/auth.json", { on: machine }).catch(() => null)) != null;
+      return present ? { state: "present", label: "auth present" }
+        : { state: "unverified", label: "login unverified" };
+    }
+    return null;
   },
 };
 
@@ -1608,6 +1771,25 @@ const piHarness = {
   title: "Pi",
   appTypes: ["pi"],
 
+  /// herdr agent-table entries this harness unifies.
+  agents: ["pi"],
+
+  /// cc-switch mcp_servers enable column (pi's per-launch <agent-dir>/mcp.json
+  /// is a real carried set).
+  mcpColumn: "enabled_pi",
+
+  /// launchAudit shape: the no-hooks/servers shape.
+  auditShape: "codex",
+
+  /// cardNote reason -> sentence.
+  notes: {
+    "not-current": "binds an account that is not the current one — Pi refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
+    "no-key": "has no API key — add one to the Pi provider in cc-switch first.",
+    "no-table": "has no base URL — add one to the Pi provider in cc-switch first.",
+    "no-model": "has no model list — add models to the Pi provider in cc-switch first.",
+    "no-api": "names no wire protocol (api) — add one to the Pi provider in cc-switch first.",
+  },
+
   /// The common-config merge for pi: JSON objects, deep, common wins
   /// (the claude/grok shape — pi rows are models.json JSON nodes).
   mergeCommon(settings, common) { return deepMerge(settings, common); },
@@ -1646,6 +1828,43 @@ const piHarness = {
     return piLaunch(machine, node, kind === "literal" ? piLiteralValue(parts.key) : null,
       String(parts.models[0].id), extra, rc, mcp, headerAssignments);
   },
+
+  /// Optional pool leg hook (absent default = claude-shaped pool env path).
+  async poolLaunch({ machine, profile, where, model, extra, rc, info }) {
+    // the pi pool leg: same key discipline and src="" audit convention as
+    // the codex/grok ones. No model pinned → no model can be defined or
+    // selected in the scratch models.json (an unpinned pi launch has no
+    // provider default to fall back on), so refuse honestly instead of
+    // spawning a session that dies on its first message.
+    if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
+    if (!model)
+      throw new Error("could not pin a model from the gateway catalog — the gateway listed no model for this card; check the gateway in the panel and retry");
+    return piLaunch(machine, piPoolNode(where.endpoint, model, where), String(profile.launchKey ?? ""), model, extra, rc, null);
+  },
+
+  /// Per-harness cross-source rule: provider-level and per-model baseUrl
+  /// loopback slots are manager-anchored (D7).
+  crossSourceClass(card) {
+    const s = card?.settings ?? {};
+    const urls = [typeof s.baseUrl === "string" ? s.baseUrl : ""]
+      .concat(Array.isArray(s.models) ? s.models.map(m => typeof m?.baseUrl === "string" ? m.baseUrl : "") : []);
+    if (urls.some(u => u && urlHostIsLoopback(u))) return "manager";
+    return "vendor";
+  },
+
+  /// Official login presence fact: auth.json parses to a non-empty object
+  /// (pi creates an empty {} on startup).
+  async officialLoginFact(card, machine) {
+    if (card?.official === "live-home" || card?.official === "not-current") {
+      const live = await officialLiveHome(machine, "pi_config_dir", ".pi/agent");
+      const text = await readText(machine, live + "/auth.json", live + "/auth.json");
+      const auth = text ? parse(text, null) : null;
+      const present = !!auth && typeof auth === "object" && !Array.isArray(auth) && Object.keys(auth).length > 0;
+      return present ? { state: "present", label: "auth present" }
+        : { state: "unverified", label: "login unverified" };
+    }
+    return null;
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -1661,15 +1880,13 @@ const piHarness = {
 /// name order. Empty when the table is missing (a cc-switch old enough not
 /// to manage MCPs projects to exactly nothing).
 export async function readMcps(machine, app = "claude") {
-  // grok has no per-launch MCP surface (H1 fit gate criterion 6: MCP is
-  // config-file only, the ACP embedder the one per-session path) — it never
-  // carries a set, whatever the target's switch says. The honest shape is
-  // the empty set, not a claude-column read grok could not consume.
-  // pi HAS a per-launch MCP surface: its user-level <agent-dir>/mcp.json is
-  // read from the per-launch scratch agent dir (fit gate criterion 6), so
-  // the enabled_pi subset is a real carried set.
-  if (app === "grok") return {};
-  const col = app === "codex" ? "enabled_codex" : app === "pi" ? "enabled_pi" : "enabled_claude";
+  // Per-harness column on the strategy object: a string is the cc-switch
+  // mcp_servers enable column to read; null is the honest empty set for a leg
+  // with no per-launch MCP surface (grok: fit gate criterion 6, config-file
+  // only). Unknown app falls back to claudeHarness (the wrapper convention).
+  const harness = harnessFor(app);
+  const col = harness.mcpColumn;
+  if (!col) return {};
   let rows = [];
   try {
     rows = await query(machine,
@@ -1922,11 +2139,14 @@ function claudeAuditPayload(settings, mcp) {
 export async function launchAudit(provider, machine, src, app) {
   if (sameMachine(machine, src)) return null;
   const mcp = await mcpContext(machine, src, app);
-  if (app === "codex" || app === "grok" || app === "pi")
-    // grok/pi ride the codex shape (no hooks field; grok carries no MCP set,
-    // pi carries its enabled_pi subset) so the borrow line matches what the
-    // launch will actually say for every leg
+  const harness = harnessFor(app);
+  if (harness.auditShape === "codex")
+    // codex/grok/pi ride the codex shape (no hooks field; grok carries no MCP
+    // set, pi carries its enabled_pi subset) so the borrow line matches what
+    // the launch will actually say for every leg; claude walks its blob.
     return carryAudit({ settings: null, servers: mcp ? mcp.servers : null }, machine, src, undefined);
+  if (harness.auditShape !== "claude")
+    throw new Error("harness " + app + " has an invalid auditShape: " + String(harness.auditShape));
   const settings = JSON.parse(JSON.stringify(provider.settings ?? {}));
   const state = hooksState(machine, src, Boolean((shared(HOOKS) ?? {})[machine ?? ""]));
   const had = !!(settings.hooks && typeof settings.hooks === "object" && !Array.isArray(settings.hooks) && Object.keys(settings.hooks).length);
@@ -2022,13 +2242,30 @@ export function mcpPreviewWords(count, finds, on) {
 
 export const HARNESS = { claude: claudeHarness, codex: codexHarness, grok: grokHarness, pi: piHarness };
 
+/// Own-property registry lookups: an unknown app id (including prototype
+/// keys such as "toString") resolves like any ordinary unknown app id —
+/// harnessFor falls back to claudeHarness for the strategy lookups;
+/// harnessOwn returns null where the explicit branches did. Deliberate fix
+/// of the pre-registry `HARNESS[app] ?? claudeHarness` misresolution
+/// (inherited prototype members: readProviders once queried app_type
+/// 'toString' — an empty list — and launchArgv threw "harness.launch is not
+/// a function"); registered-app behavior is unchanged.
+function harnessFor(app) {
+  return Object.prototype.hasOwnProperty.call(HARNESS, app) ? HARNESS[app] : claudeHarness;
+}
+
+function harnessOwn(app) {
+  return Object.prototype.hasOwnProperty.call(HARNESS, app) ? HARNESS[app] : null;
+}
+
 /// The app agent-table entries each harness unifies. herdr's agent table is
 /// the single fact for availability and names — the mod never probes agents
 /// itself. grok and cursor are two table entries for ONE CLI (the 2.0
 /// unification: cursor-agent is the compat command name and the cursor
 /// entry's `agent` word is the same binary family), so the grok harness
 /// consumes their union instead of judging the command again.
-export const HARNESS_AGENTS = { claude: ["claude"], codex: ["codex"], grok: ["grok", "cursor"], pi: ["pi"] };
+export const HARNESS_AGENTS = Object.fromEntries(
+  Object.entries(HARNESS).map(([app, h]) => [app, h.agents]));
 
 /// The merged view of one harness over the app's knownAgents list: installed
 /// when ANY mapped entry is installed; the name is the first INSTALLED mapped
@@ -2057,31 +2294,8 @@ export function harnessAgent(app, agents) {
 /// dim note and the refusal share one source). Router-only formats still
 /// need cc-switch's local proxy.
 export function cardNote(card, app = "claude") {
-  const notes = {
-    claude: {
-      "not-on-device": "binds a Claude account that is not on this machine — add the account in cc-switch's auth center, or launch the card from a machine that has it.",
-    },
-    codex: {
-      "not-current": "binds an account that is not the current one — Codex refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
-      router: "needs cc-switch's local router — switch there, not here.",
-      "no-key": "has no API key — add one in cc-switch first.",
-      "no-table": "has no route table (base_url) — fix the card in cc-switch first.",
-      "follows-login": "has no route of its own — switch to it in cc-switch first.",
-      builtin: "selects a built-in provider — switch to it in cc-switch first.",
-    },
-    grok: {
-      "not-current": "binds an account that is not the current one — Grok refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
-      "no-key": "has no API key — add one as the grok row's api_key in cc-switch first.",
-    },
-    pi: {
-      "not-current": "binds an account that is not the current one — Pi refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
-      "no-key": "has no API key — add one to the Pi provider in cc-switch first.",
-      "no-table": "has no base URL — add one to the Pi provider in cc-switch first.",
-      "no-model": "has no model list — add models to the Pi provider in cc-switch first.",
-      "no-api": "names no wire protocol (api) — add one to the Pi provider in cc-switch first.",
-    },
-  };
-  return card.name + " " + ((notes[app] ?? {})[card.reason]
+  const notes = harnessOwn(app)?.notes ?? {};
+  return card.name + " " + (notes[card.reason]
     || "is not an env-form API card (official or routed?) — switch to it in cc-switch, not here.");
 }
 
@@ -2709,35 +2923,12 @@ export async function launchPool(card, extra = [], machine = null, app = "claude
   // model serves…" must not dangle.
   if (info && model && card.payload?.account != null) info.loginBacked = true;
   const rc = await rcMode(machine);
-  if (app === "codex") {
-    // the codex pool leg's own audit (the (b) ruling — no exit skips it):
-    // the key's source is the panel host's profile, so the honest spelling
-    // is src="" — a launch onto another machine audits as cross (the codex
-    // convention: no hooks field), the overrides carry no path slots
-    if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
-    return poolCodexArgv(machine, where.endpoint, profile.launchKey, model, extra, rc);
-  }
-  if (app === "grok") {
-    // the grok pool leg: same key discipline and src="" audit convention as
-    // the codex one. No context/output valve env here — grok reads the
-    // gateway catalog row's own context_window (H1: the gateway's /models
-    // row is what its catalog honors; the undeclared-row default is grok's
-    // own 256000, not a value this mod invents). grokLaunch plants, pins the
-    // scratch home, and carries the pinned catalog id via -m.
-    if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
-    return grokLaunch(machine, profile.launchKey, where.endpoint, model, extra, rc, where);
-  }
-  if (app === "pi") {
-    // the pi pool leg: same key discipline and src="" audit convention as
-    // the codex/grok ones. No model pinned → no model can be defined or
-    // selected in the scratch models.json (an unpinned pi launch has no
-    // provider default to fall back on), so refuse honestly instead of
-    // spawning a session that dies on its first message.
-    if (info) info.audit = await carryAudit(!sameMachine(machine, "") ? { settings: null, servers: null } : null, machine, "", undefined);
-    if (!model)
-      throw new Error("could not pin a model from the gateway catalog — the gateway listed no model for this card; check the gateway in the panel and retry");
-    return piLaunch(machine, piPoolNode(where.endpoint, model, where), String(profile.launchKey ?? ""), model, extra, rc, null);
-  }
+  // Per-harness pool leg via the optional poolLaunch? hook; its documented
+  // default (hook absent, e.g. claude) is the claude-shaped pool env path
+  // below. Unknown app falls back to claudeHarness like the other wrappers.
+  const harness = harnessFor(app);
+  if (typeof harness.poolLaunch === "function")
+    return harness.poolLaunch({ machine, profile, where, model, extra, rc, info });
   // the unknown-id valves: CLAUDE_CODE_MAX_CONTEXT_TOKENS is the client's
   // own remedy for a model id it does not know (the launch ⚠ + a hard-coded
   // 1m assumption) — with it set, the unknown id stays
@@ -3056,38 +3247,14 @@ function urlHostIsLoopback(u) {
 /// manager one (D7; audit §4's mis-carried reason). codex table values are
 /// TOML raw (JSON-quoted strings) — stripped here before the host test.
 export function crossSourceClass(card, app) {
+  // App-independent early returns stay in the thin wrapper; the per-harness
+  // endpoint/route rule lives on HARNESS[app].crossSourceClass (unknown app
+  // falls back to claudeHarness, preserving the prior default slot).
   if (card?.kind === "pool-provider" || card?.kind === "pool-group") return "pool";
   if (card.official === "plain" || card.official === "account-dir"
     || card.official === "live-home" || card.official === "not-current") return "official";
-  if (app === "codex") {
-    if (card.launchable === false || card.reason === "router") return "manager";
-    for (const [k, v] of Object.entries(card.table ?? {}))
-      if ((k === "base_url" || k.endsWith(".base_url")) && urlHostIsLoopback(String(v ?? "").replace(/^["']|["']$/g, "")))
-        return "manager";
-    return "vendor";
-  }
-  if (app === "grok") {
-    // the grok row's endpoint slot is top-level (no env block): a loopback
-    // base_url is manager-anchored exactly like codex's route table (D7) —
-    // carried to a gateway machine it would hand the card's key to the
-    // target's own local service
-    if (typeof card?.settings?.base_url === "string" && urlHostIsLoopback(card.settings.base_url))
-      return "manager";
-    return "vendor";
-  }
-  if (app === "pi") {
-    // the Pi provider node's endpoint slots (provider-level baseUrl and
-    // per-model baseUrl overrides): a loopback endpoint is manager-anchored
-    // exactly like grok's base_url / codex's route table (D7)
-    const s = card?.settings ?? {};
-    const urls = [typeof s.baseUrl === "string" ? s.baseUrl : ""]
-      .concat(Array.isArray(s.models) ? s.models.map(m => typeof m?.baseUrl === "string" ? m.baseUrl : "") : []);
-    if (urls.some(u => u && urlHostIsLoopback(u))) return "manager";
-    return "vendor";
-  }
-  if (typeof card?.settings?.env?.ANTHROPIC_BASE_URL === "string" && urlHostIsLoopback(card.settings.env.ANTHROPIC_BASE_URL))
-    return "manager";
-  return "vendor";
+  const harness = harnessFor(app);
+  return harness.crossSourceClass(card);
 }
 
 /// The directory a copied session must land in so an official leg's launch
@@ -3103,13 +3270,11 @@ export function crossSourceClass(card, app) {
 /// resolver (claudeAccountLeg) serves both this and the launch leg — the
 /// id-space logic exists once.
 export async function officialSessionRoot(card, app, machine) {
-  if (app === "codex" && card.official === "live-home")
-    return (await ccOverrideDir(machine, "codex_config_dir", ".codex")).replace(/\/+$/, "");
-  if (app === "claude" && card.official === "account-dir") {
-    const leg = await claudeAccountLeg(card, machine);
-    if (!leg) notOnDevice(card);
-    return leg.dir ?? null;
-  }
+  // Optional hook: absent (grok/pi/unknown app) defaults to null = default
+  // placement root.
+  const harness = harnessOwn(app);
+  if (harness && typeof harness.officialSessionRoot === "function")
+    return harness.officialSessionRoot(card, machine);
   return null;
 }
 
@@ -3141,44 +3306,10 @@ async function officialLiveHome(machine, key, fallbackName) {
 /// claude_accounts.json read across that machine's bound cards. null for
 /// anything that is not an official card shape — callers render nothing.
 export async function officialLoginFact(card, app, machine, memo = null) {
-  if (app === "claude" && card?.official === "account-dir") {
-    const s = await claudeAccountShape(card, machine, memo);
-    if (s.shape === "dir-login" || s.shape === "default-slot")
-      return { state: "present", label: s.email || "auth present" };
-    // shape ③: the account's dir is on the machine but carries no login and
-    // the default slot is another account — the CLI would run its login flow
-    // there, so the honest presence fact is absence, never a validity claim
-    if (s.shape === "dir-bare") return { state: "absent", label: "no login on device" };
-    return { state: "off-device", label: "not on device" };
-  }
-  if (app === "claude" && card?.official === "plain") {
-    const slot = await claudeSlotLogin(machine);
-    return slot ? { state: "present", label: slot.email || "auth present" }
-      : { state: "absent", label: "no login on device" };
-  }
-  if (app === "codex" && (card?.official === "live-home" || card?.official === "not-current")) {
-    const live = await officialLiveHome(machine, "codex_config_dir", ".codex");
-    return (await codexLiveLogin(machine, live))
-      ? { state: "present", label: "auth present" }
-      : { state: "unverified", label: "login unverified" };
-  }
-  if (app === "grok" && (card?.official === "live-home" || card?.official === "not-current")) {
-    const live = await officialLiveHome(machine, "grok_config_dir", ".grok");
-    const present = (await readTextFile(live + "/auth.json", { on: machine }).catch(() => null)) != null;
-    return present ? { state: "present", label: "auth present" }
-      : { state: "unverified", label: "login unverified" };
-  }
-  if (app === "pi" && (card?.official === "live-home" || card?.official === "not-current")) {
-    // pi creates an empty {} auth.json on startup; a login is present only
-    // when the file parses to an object carrying at least one credential
-    const live = await officialLiveHome(machine, "pi_config_dir", ".pi/agent");
-    const text = await readText(machine, live + "/auth.json", live + "/auth.json");
-    const auth = text ? parse(text, null) : null;
-    const present = !!auth && typeof auth === "object" && !Array.isArray(auth) && Object.keys(auth).length > 0;
-    return present ? { state: "present", label: "auth present" }
-      : { state: "unverified", label: "login unverified" };
-  }
-  return null;
+  // Per-harness presence fact; unknown app returns null (the prior behavior).
+  const harness = harnessOwn(app);
+  if (!harness) return null;
+  return harness.officialLoginFact(card, machine, memo);
 }
 
 /// Validate the Connect-pool form (pure, for the rig): a null return means
@@ -3257,7 +3388,7 @@ function applyOfficial(card, app, meta) {
 
 /// Throws when sqlite3 or the database is missing — callers show a hint row.
 export async function readProviders(machine, app = "claude") {
-  const harness = HARNESS[app] ?? claudeHarness;
+  const harness = harnessFor(app);
   const rows = await query(machine,
     "SELECT name, category, settings_config, meta, is_current FROM providers"
     + " WHERE app_type IN (" + (harness.appTypes ?? [app]).map(t => "'" + t + "'").join(",") + ") ORDER BY is_current DESC, sort_index ASC, name ASC");
@@ -3271,7 +3402,7 @@ export async function readProviders(machine, app = "claude") {
     // opted in (meta.commonConfigEnabled), and it wins over the provider's own.
     const merged = meta.commonConfigEnabled && !commonEmpty ? harness.mergeCommon(settings, common) : settings;
     const card = { name: String(row.name), current: Number(row.is_current) === 1, settings: merged, ...harness.classify(merged, meta, row.category) };
-    if (row.category === "official") applyOfficial(card, app, meta);
+    if (row.category === "official") (harness.applyOfficial ?? applyOfficial)(card, app, meta);
     return card;
   });
   // §7.5 login-state display (docs/official-cards-audit.md §6): official
@@ -3315,7 +3446,7 @@ export async function launchArgv(provider, extra = [], machine = null, app = "cl
     throw new Error("launchArgv requires info — the carry audit rides it; pass an object ({} when you discard it)");
   if (await machinePlatform(machine) === "windows")
     throw new Error("this machine runs Windows — provider launches need the Windows recipes (not built yet). Plain agent rows still work.");
-  const harness = HARNESS[app] ?? claudeHarness;
+  const harness = harnessFor(app);
   return harness.launch(provider, machine, extraArgs(machine, extra), await rcMode(machine),
     await mcpContext(machine, src, app), src, info);
 }

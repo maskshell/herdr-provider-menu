@@ -4458,3 +4458,182 @@ async function withDeadShm(tmpdir, run) {
   ok("LB1 behavioral (negative side): the same form off loopback still refuses without a launch key — the non-loopback requirement survives (providers.js:2882)");
   ok("LB1: loopback credential truth (D-B′) — the admin key is required everywhere but minted at level local on loopback (magpie trusts loopback peers with any token, admin.go:55-75), the launch key retires there and the save stamps the gateway's published placeholder \"magpie\", other machines keep “any” + a regular launch key, and both doc comments state the truths; the readCards not-admin pin above rode this round as its one honest co-change");
 }
+
+// --- HARNESS capability registry + meta-tests [HARNESS-REG] (architecture
+// assessment docs/architecture-pattern-assessment.md): every per-harness
+// capability lives on the strategy object; HARNESS_AGENTS is derived; the
+// remaining dispatch comparison literals are registered keys and the residual
+// branch ledger is truthful.
+{
+  const prov = await import("./providers.js");
+  const keys = Object.keys(prov.HARNESS);
+  assert.deepEqual(keys, ["claude", "codex", "grok", "pi"], "HARNESS keys stay claude/codex/grok/pi in order");
+  const expected = {
+    claude: { title: "Claude", agents: ["claude"], mcpColumn: "enabled_claude", auditShape: "claude" },
+    codex: { title: "Codex", agents: ["codex"], mcpColumn: "enabled_codex", auditShape: "codex" },
+    grok: { title: "Grok", agents: ["grok", "cursor"], mcpColumn: null, auditShape: "codex" },
+    pi: { title: "Pi", agents: ["pi"], mcpColumn: "enabled_pi", auditShape: "codex" },
+  };
+  const expectedNotes = {
+    claude: {
+      "not-on-device": "binds a Claude account that is not on this machine — add the account in cc-switch's auth center, or launch the card from a machine that has it.",
+    },
+    codex: {
+      "not-current": "binds an account that is not the current one — Codex refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
+      router: "needs cc-switch's local router — switch there, not here.",
+      "no-key": "has no API key — add one in cc-switch first.",
+      "no-table": "has no route table (base_url) — fix the card in cc-switch first.",
+      "follows-login": "has no route of its own — switch to it in cc-switch first.",
+      builtin: "selects a built-in provider — switch to it in cc-switch first.",
+    },
+    grok: {
+      "not-current": "binds an account that is not the current one — Grok refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
+      "no-key": "has no API key — add one as the grok row's api_key in cc-switch first.",
+    },
+    pi: {
+      "not-current": "binds an account that is not the current one — Pi refreshes its token in cc-switch's own home, and a second copy would rotation-desync it. Switch to it in cc-switch first.",
+      "no-key": "has no API key — add one to the Pi provider in cc-switch first.",
+      "no-table": "has no base URL — add one to the Pi provider in cc-switch first.",
+      "no-model": "has no model list — add models to the Pi provider in cc-switch first.",
+      "no-api": "names no wire protocol (api) — add one to the Pi provider in cc-switch first.",
+    },
+  };
+  for (const app of keys) {
+    const h = prov.HARNESS[app];
+    assert.equal(typeof h.title, "string", app + ".title is a string");
+    assert(h.title.length > 0, app + ".title is non-empty");
+    assert(Array.isArray(h.appTypes) && h.appTypes.length > 0 && h.appTypes.every(t => typeof t === "string" && t), app + ".appTypes is a non-empty string array");
+    assert.equal(typeof h.mergeCommon, "function", app + ".mergeCommon is a function");
+    assert.equal(typeof h.classify, "function", app + ".classify is a function");
+    assert.equal(typeof h.launch, "function", app + ".launch is a function");
+    assert(Array.isArray(h.agents) && h.agents.length > 0 && h.agents.every(a => typeof a === "string" && a), app + ".agents is a non-empty string array");
+    assert(h.mcpColumn === null || (typeof h.mcpColumn === "string" && /^enabled_[a-z0-9_]+$/.test(h.mcpColumn)), app + ".mcpColumn is a column name or explicit null");
+    assert(h.auditShape === "codex" || h.auditShape === "claude", app + ".auditShape is 'codex' or 'claude'");
+    assert(h.notes && typeof h.notes === "object" && !Array.isArray(h.notes) && Object.entries(h.notes).every(([k, v]) => typeof k === "string" && typeof v === "string"), app + ".notes is Record<string,string>");
+    assert.equal(typeof h.crossSourceClass, "function", app + ".crossSourceClass is a function");
+    assert.equal(typeof h.officialLoginFact, "function", app + ".officialLoginFact is a function");
+    for (const hook of ["poolLaunch", "officialSessionRoot", "applyOfficial"]) {
+      if (hook in h) assert.equal(typeof h[hook], "function", app + "." + hook + " optional hook is a function when present");
+    }
+    assert.equal(h.title, expected[app].title, app + ".title matches the contract");
+    assert.deepEqual({ agents: h.agents, mcpColumn: h.mcpColumn, auditShape: h.auditShape },
+      { agents: expected[app].agents, mcpColumn: expected[app].mcpColumn, auditShape: expected[app].auditShape }, app + " capability values match the contract");
+    assert.deepEqual(h.notes, expectedNotes[app], app + ".notes preserves every migrated reason→sentence verbatim");
+    for (const [reason, sentence] of Object.entries(expectedNotes[app]))
+      assert.equal(prov.cardNote({ name: "X", reason }, app), "X " + sentence, app + " cardNote renders " + reason + " verbatim");
+  }
+  // HARNESS_AGENTS is a derived view of HARNESS[app].agents (single source).
+  assert.deepEqual(prov.HARNESS_AGENTS, Object.fromEntries(keys.map(app => [app, prov.HARNESS[app].agents])), "HARNESS_AGENTS derives from HARNESS[app].agents");
+  // cardNote renders every strategy note verbatim above; unknown apps/reasons
+  // keep the shared fallback sentence.
+  assert(prov.cardNote({ name: "X", reason: "mystery" }, "mystery-app").includes("not an env-form API card"), "unknown app/reason keeps the shared fallback sentence");
+
+  // Meta-test (b): dispatch comparison literals in the four source files must
+  // all be registered HARNESS keys; the exemption ledger is a branch ledger
+  // (not a scan skip) and its entries are present and registered.
+  const ROOT2 = path.join(ROOT, "..", "..");
+  const scanFiles = [
+    "provider-menu/mods/provider-menu/providers.js",
+    "provider-menu/mods/provider-menu/main.js",
+    "agent-menu/mods/agent-menu/main.js",
+    "provider-menu/mods/provider-menu/migrate.js",
+  ];
+  // Strip JS comments so documentation comments cannot satisfy or trip the
+  // dispatch-literal scan; strings are preserved because the literal values
+  // being checked live inside strings. Comment characters become spaces
+  // (newlines kept) so the stripped source has the same length; an unterminated
+  // quote (e.g. a regex literal with an odd quote count) throws instead of
+  // silently swallowing later dispatch literals.
+  const stripJsComments = src => {
+    let out = "", i = 0, q = null;
+    const s = String(src);
+    while (i < s.length) {
+      const c = s[i], n = s[i + 1];
+      if (q) {
+        out += c;
+        if (c === "\\") { out += n ?? ""; i += 2; continue; }
+        if (c === q) q = null;
+        i++; continue;
+      }
+      if (c === "/" && n === "/") { while (i < s.length && s[i] !== "\n") { out += " "; i++; } continue; }
+      if (c === "/" && n === "*") {
+        out += "  "; i += 2;
+        while (i < s.length && !(s[i] === "*" && s[i + 1] === "/")) { out += s[i] === "\n" ? "\n" : " "; i++; }
+        if (i < s.length) { out += "  "; i += 2; }
+        continue;
+      }
+      if (c === '"' || c === "'" || c === "`") { q = c; out += c; i++; continue; }
+      out += c; i++;
+    }
+    if (q) throw new Error("stripJsComments: unterminated string/regex literal — quote-state desync at EOF");
+    assert.equal(out.length, s.length, "stripJsComments preserves source length (desync tripwire)");
+    return out;
+  };
+  const scanDispatchLiterals = src => [...stripJsComments(src).matchAll(/\b(?:app|bApp)\s*(?:===|!==)\s*["']([^"']+)["']/g)].map(m => m[1]);
+  assert.throws(() => {
+    const lits = scanDispatchLiterals('if (app === "unregistered-agent") {}');
+    for (const l of lits) assert(keys.includes(l), "unregistered-agent is not a HARNESS key");
+  }, /unregistered-agent/, "the scanner fails on an unregistered dispatch literal (negative self-test)");
+  assert.throws(() => stripJsComments(`const re = /["']/;`), /unterminated string\/regex/,
+    "the scanner quote-state tripwire fires on an odd-quote regex literal instead of swallowing later code");
+  const found = {};
+  for (const rel of scanFiles) {
+    const src = fs.readFileSync(path.join(ROOT2, rel), "utf8");
+    const lits = scanDispatchLiterals(src);
+    found[rel] = lits;
+    for (const lit of lits) assert(keys.includes(lit), rel + ": dispatch comparison literal " + JSON.stringify(lit) + " must belong to HARNESS keys");
+  }
+  // providers.js keeps only the applyOfficial default's two claude
+  // comparisons (exact multiset: a new per-app branch anywhere in the
+  // registry file must update this pin); every per-harness branch otherwise
+  // lives on its HARNESS strategy object.
+  const pvLits = found["provider-menu/mods/provider-menu/providers.js"];
+  assert.deepEqual([...pvLits].sort(), ["claude", "claude"],
+    "providers.js dispatch comparisons are exactly the applyOfficial default's two claude comparisons");
+  const EXEMPT_BRANCH_LEDGER = {
+    "provider-menu/mods/provider-menu/main.js": {
+      snippets: ['const APP_OF = { "claude-code": "claude", codex: "codex" };', 'app === "codex"', 'bApp === "pi"'],
+      literals: ["codex", "codex", "codex", "pi"],
+    },
+    "agent-menu/mods/agent-menu/main.js": { snippets: ['bApp === "pi"'], literals: ["pi"] },
+    "provider-menu/mods/provider-menu/migrate.js": { snippets: ['app === "codex"'], literals: ["codex"] },
+  };
+  for (const [rel, e] of Object.entries(EXEMPT_BRANCH_LEDGER)) {
+    const src = fs.readFileSync(path.join(ROOT2, rel), "utf8");
+    for (const snip of e.snippets) {
+      assert(src.includes(snip), "exemption ledger entry still present in " + rel + ": " + snip);
+      for (const lit of scanDispatchLiterals(snip)) assert(keys.includes(lit), "exemption ledger literal " + lit + " is a registered HARNESS key");
+    }
+    assert.deepEqual([...found[rel]].sort(), [...e.literals].sort(),
+      rel + " scanned dispatch literals match the exemption ledger exactly (a new per-app branch must update the ledger)");
+  }
+  assert(scanDispatchLiterals('// app === "unregistered-in-comment"\n').length === 0,
+    "the scanner ignores commented dispatch examples (no false positive from documentation)");
+  // The thin module wrappers stay: crossSourceClass dispatches per strategy
+  // after the app-independent pool/official early returns; unknown app falls
+  // back to claudeHarness for readProviders/launchArgv/launchPool (behavior kept).
+  assert.equal(prov.crossSourceClass({ kind: "pool-provider" }, "anything"), "pool", "crossSourceClass keeps the pool early return");
+  assert.equal(prov.crossSourceClass({ official: "live-home" }, "anything"), "official", "crossSourceClass keeps the official early return");
+  // Prototype-key unknown app ids behave like ordinary unknowns (own-property lookups).
+  for (const odd of ["toString", "constructor", "__proto__", "valueOf"]) {
+    assert.equal(prov.crossSourceClass({}, odd), "vendor", "crossSourceClass(" + odd + ") falls back to claude's rule");
+    assert.equal(prov.crossSourceClass({ settings: { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:3425/v1" } } }, odd), "manager", "crossSourceClass(" + odd + ") claude fallback still detects loopback");
+    assert.equal(await prov.officialLoginFact({ official: "plain" }, odd, "A"), null, "officialLoginFact(" + odd + ") returns null");
+    assert.equal(await prov.officialSessionRoot({ official: "live-home" }, odd, "A"), null, "officialSessionRoot(" + odd + ") returns null");
+    assert(prov.cardNote({ name: "X", reason: "no-key" }, odd).includes("not an env-form API card"), "cardNote(" + odd + ") keeps the shared fallback");
+  }
+  const protoCards = await prov.readProviders("A", "toString");
+  assert.deepEqual(protoCards, await prov.readProviders("A", "rig-unknown-app"),
+    "readProviders(prototype key) behaves like an ordinary unknown app id (pre-registry HARNESS['toString'] queried app_type 'toString' -> empty)");
+  assert(protoCards.some(c => c.name === "Rig A"),
+    "readProviders(prototype key) still reads the claude app_type rows via the harness fallback");
+  const protoArgv = await prov.launchArgv({ name: "X", settings: { env: { ANTHROPIC_AUTH_TOKEN: "sk-x" } } }, [], "A", "toString", "A", {});
+  assert(Array.isArray(protoArgv) && protoArgv.join(" ").includes("claude --settings"),
+    "launchArgv(prototype key) gets the claude fallback argv (pre-registry HARNESS['toString'] threw 'harness.launch is not a function')");
+  assert.deepEqual(await prov.readMcps("A", "toString"), await prov.readMcps("A", "claude"), "readMcps(prototype key) keeps the claude-column fallback");
+  // Invalid auditShape fails loudly rather than silently borrowing claude's shape.
+  prov.HARNESS.__rig_bad_audit__ = { ...prov.HARNESS.claude, auditShape: "bogus" };
+  await assert.rejects(() => prov.launchAudit({ settings: {} }, "B", "A", "__rig_bad_audit__"), /invalid auditShape/, "launchAudit rejects an unknown auditShape loudly");
+  delete prov.HARNESS.__rig_bad_audit__;
+  ok("HARNESS-REG: strategy capability fields complete + typed with exact notes/titles, HARNESS_AGENTS derived, dispatch-literal scan (comment-stripped) + exact exemption ledger, prototype-key fallback, invalid auditShape rejection");
+}

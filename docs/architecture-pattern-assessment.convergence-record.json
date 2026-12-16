@@ -1,0 +1,1351 @@
+{
+ "artifact": "/home/solosus/dev/ws-ai/herdr-provider-menu/docs/architecture-pattern-assessment.md",
+ "rounds": [
+  {
+   "round": 1,
+   "same_source_findings": 3,
+   "hetero_findings": 10,
+   "hetero_degraded": false,
+   "blockers": 2,
+   "verdict": "rewrite",
+   "findings": [
+    {
+     "defect_id": "F1-trigger-threshold-already-met",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §3 (line 52) vs §5 trigger table (line 89)",
+     "evidence": "§3 states \"已有真实漏接记录：Grok 的 crossSourceClass 漏项（ADR 23 外环 B1）、Pi 的 poolProvisionArgv 不认 handoffSourced、anthropic-messages 池腿双 /v1、grok not-current 登录事实补齐（ADR 29 外环）；说明靠评审兜底的成本在上升。\" while §5 makes the trigger \"同类“评审漏接分支面”连续出现 ≥2 次 | 提前执行上述收口\". DESIGN.md ADR 23 and ADR 29 confirm these four misses occurred across two consecutive harness legs (grok, then pi), so the document's own ≥2 threshold is arguably already satisfied; yet §5 \"现在：不做结构性重写\" still treats the consolidation only as \"可顺手或并入下一轮 harness 腿做\" without acknowledging that its own trigger may have fired. The \"同类\" classification is arguable (branch-face misses vs contract-shape bugs), hence warning rather than blocker.",
+     "suggestion": "Either state explicitly why the §3 misses do not count as the same class (or why the count is not yet consecutive), or acknowledge that the threshold is met and promote the consolidation from optional to triggered."
+    },
+    {
+     "defect_id": "F2-git-history-claims-unverifiable",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §2 (lines 28-32) and §1 line 23",
+     "evidence": "§2 asserts \"仓库当前 97 个提交\", \"Grok（dc49730）：providers.js +207 行，panel main +47，agent main +38，rig +158\", \"Pi（d70b624）：providers.js +367 行，panel main +8，agent main +2，rig +376；全提交 15 文件 +1527/-102\", \"两条腿都在天级落地\", and §1 asserts twin history \"历史无漂移\". These are commit-range/touch/history claims and are not adjudicable from current repository state with Read/Grep/Glob (no git channel). Current-state facts I could ground do match: providers.js 3321 lines, provider-menu main.js 1992, agent-menu main.js 462, migrate.js 688, scripts/rig/test.mjs 4460 lines with 182 ok( groups, and the twin byte-compare exit assertion at scripts/rig/test.mjs:23-26.",
+     "suggestion": "Keep the git-derived counts labeled as sourced from the commit record, or have the maintainer re-confirm them against git log/show; this review leg cannot verify them."
+    },
+    {
+     "defect_id": "F3-axiomatic-doc-characterization-unchecked",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §1 (line 24)",
+     "evidence": "§1 asserts \"docs/axiomatic-design-analysis.md 判多数子矩阵为无耦合/准耦合，唯一中危结构项（同意/审计出口散布）已由 optimization 建议 2 收拢\". I verified the second half against docs/optimization-recommendations.md (line 49 \"再造守护框架是负收益\"; line 99 建议 2 \"(c) 已实施（2026-12-11，REVIEW Pass 91）\"), but I did not read docs/axiomatic-design-analysis.md itself to verify the \"多数子矩阵为无耦合/准耦合，唯一中危结构项\" characterization.",
+     "suggestion": "Spot-check the axiomatic-design-analysis.md matrix verdicts and quote the unique medium-risk item verbatim in the artifact, or link its specific section."
+    },
+    {
+     "defect_id": "het-novel-1",
+     "severity": "blocker",
+     "kind": "authority-chain-break",
+     "location": "§6 明确“过度设计”清单与 L1 红线，第 4 条（line 103）",
+     "evidence": "Doc: “现在拆模块/引入 bundler/再造结果框架：成本（孪生同步、rig 路径假设、构建链维护）高于当前收益；已有 analysis 文档的“明确不建议”同判。” Source checked: the section “明确不建议（避免过度工程）” lives in docs/optimization-recommendations.md (lines 47–52) and has exactly three bullets — “不把顶层矩阵强推成对角…再造守护框架是负收益。”, “不给 R1/R2 加运行时探测”, “不清 FOLD 死键” — none of which mentions splitting modules or a bundler. The string “明确不建议” does not occur in docs/axiomatic-design-analysis.md at all (the doc's own §1 line 24 attributes it to optimization-recommendations.md), and grep for 拆/bundler/打包/多模块/模块化 across both files returns no hits. So the record only co-judges the guard-framework item, not module splitting or bundler.",
+     "suggestion": "Limit the “同判” clause to 再造结果框架 and attribute it to docs/optimization-recommendations.md; drop it for 拆模块/bundler or cite a source that actually says so."
+    },
+    {
+     "defect_id": "het-novel-2",
+     "severity": "blocker",
+     "kind": "contradiction",
+     "location": "§5 建议第 1 条（line 81）及其引言（line 79），对照 §3 表（lines 42、48）",
+     "evidence": "Doc line 79: “它把 §3 的缺口密度直接关掉”; line 81 enumerates “`mcpColumn`、`poolLaunch?`、`crossSourceClass?`、`officialLoginFact?`、`officialSessionRoot?`、`agents`、迁移钩子”. §3's table lists two provider-side faces with no counterpart in that list: “审计形状 | `launchAudit`（`:1922`） | `codex|grok|pi` 同形，claude 另一形” and “官方卡后处理 | `applyOfficial`（`:3242`） | claude 与其余分支”. The only §3 face the doc explicitly excludes is cardNote (“已表驱动（按 app 字典，形态最好）”), so these two are dropped without explanation while the text claims §3's gaps are closed; the meta-test's “检查必需面存在” also has no defined 必需面 for them.",
+     "suggestion": "Add audit-shape and official post-step to the §5.1 list (or state why they stay out), and name which faces the meta-test treats as required."
+    },
+    {
+     "defect_id": "het-novel-3",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "§2 增长事实与轨迹，line 30–31（grok / pi 实测成本）",
+     "evidence": "Doc: “Grok（`dc49730`）：`providers.js` +207 行，panel main +47，agent main +38，rig +158” and “Pi（`d70b624`）：`providers.js` +367 行，panel main +8，agent main +2，rig +376；全提交 15 文件 +1527/-102”. `git show --numstat dc49730`: providers.js 200 added / 7 deleted, panel main.js 30/17, agent main.js 32/6, rig 158/0. `git show --numstat d70b624`: providers.js 349/18, panel main.js 5/3, agent main.js 2/0, rig 375/1. The doc's providers.js figures equal insertions+deletions (200+7, 349+18), i.e. churn, while the same bullet uses insertion/deletion notation (+1527/-102) for the commit total.",
+     "suggestion": "State the metric (e.g. “+200/-7”) or relabel the figures as changed lines."
+    },
+    {
+     "defect_id": "het-novel-4",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "§5 触发阈值表第 1 行（line 88）、§4 表第 4 行（line 68）、§7（line 108）",
+     "evidence": "Doc line 88: “第 5 条 harness 进入 fit gate，或单腿需改 >5 个 app 分派点”; line 68: “值得做（阈值触发或顺手）”; line 108: “阈值表是预先约定的触发条件，不是既成事实”. Repo: `git show d70b624 -- providers.js` adds per-app branches in seven of §3's own faces — `const col = app === \"codex\" ? \"enabled_codex\" : app === \"pi\" ? \"enabled_pi\" : \"enabled_claude\";` (readMcps), `if (app === \"codex\" || app === \"grok\" || app === \"pi\")` (launchAudit), `export const HARNESS_AGENTS = { claude: [\"claude\"], codex: [\"codex\"], grok: [\"grok\", \"cursor\"], pi: [\"pi\"] };`, cardNote, launchPool, crossSourceClass, officialLoginFact — so the second disjunct is already satisfied by the 4th leg. The timing is also stated four ways: §3 line 52 “近期排期、第 5 条 harness 前必做”, §5 line 79 “可在下一轮或第 5 条 harness 进入 fit gate 之前落地”, line 88 trigger “第 5 条 harness 进入 fit gate”, line 89 “不等满足次数”.",
+     "suggestion": "Say explicitly that the >5 trigger is already met at d70b624 (7 faces for Pi) and settle on one deadline wording."
+    },
+    {
+     "defect_id": "het-novel-5",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "§5 触发阈值表第 3 行（line 90）",
+     "evidence": "Doc: “统一 agent-menu 的 `\"gateway\"` 与内部 `\"magpie\"` 命名；不引入 Repository”. Code agent-menu/mods/agent-menu/main.js:110: `this.src = src === \"magpie\" ? \"gateway\" : \"cc-switch\";` with the comment at :257 “gateway, never pool (ADR 18)”. DESIGN.md ADR 18: “用户可见文案层收敛为 gateway” and “pool 保留为内部名词…零迁移成本，改动只在文案与文档”. The two names are ADR 18's deliberate display-vs-internal split (agent-menu picks its user-visible sentences off `this.src`), not an inconsistency; the doc neither cites ADR 18 nor says which direction “统一” goes, and one reading would undo the ADR's ruling.",
+     "suggestion": "Drop the item or reword as “third source needs its own display word under ADR 18's visible=gateway / internal=source-key rule”."
+    },
+    {
+     "defect_id": "het-novel-6",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§3 末段（line 52）与 §5 触发阈值表第 2 行（line 89）",
+     "evidence": "Doc line 52: “严格属于“新增 harness 分支面漏接”的是 Grok `crossSourceClass`（1 次明确记录）；grok `not-current` 登录事实缺口在 Pi 轮暴露（属既有分支面遗漏），Pi 池腿的 `handoffSourced`/双 `/v1` 属相邻的隐式脚本契约与外部 API 适配缺口。严格口径下“同类漏接 ≥2 次”尚未完全满足”; line 89: “同类“新增 harness 分支面漏接”连续出现 ≥2 轮 | 严格口径目前 1 次（Grok `crossSourceClass`）”. The doc never defines “新增 harness 分支面漏接” versus “既有分支面遗漏” versus “相邻缺口”, and counts 次 in §3 but 轮 in §5. DESIGN.md ADR 29 records “poolProvisionArgv 不认 Pi handoffSourced 形” — a new leg's shape not recognized by an existing per-app function that §3 itself lists (poolProvisionArgv, :2872) — and the doc excludes it from the strict count without a criterion, so a reader cannot reproduce “1 次”.",
+     "suggestion": "Give the counting rule (what qualifies, what a 轮 is) or drop the strict/adjacent split and report the raw miss list."
+    },
+    {
+     "defect_id": "het-novel-7",
+     "severity": "warning",
+     "kind": "coverage-gap",
+     "location": "§1 第 1 条（line 18）与 §4 表第 4 行（line 68）",
+     "evidence": "Doc line 18: “`docs/guide-harness.md` 把这条契约写成硬规则”; line 68 says only “需同步少量指南/RECIPE 与 rig 文本 pin”. The guide itself says “the faces that DO branch by app today are named in The strategy contract” (line 11) and “A new leg touches: its HARNESS entry, its classify/launch, cardNote reasons, an optional pool argument builder, and the docs” (line 110); its “The strategy contract” section names only classify/cardNote, launch and launchPool. §3's table and the Pi commit show a leg also touches readMcps, launchAudit, crossSourceClass, officialLoginFact and HARNESS_AGENTS, so the cited “硬规则” under-enumerates the very faces the doc finds, and the doc does not say which guide text is incomplete.",
+     "suggestion": "State that guide-harness.md's strategy contract / Parallel boundaries list is narrower than §3's table and name the sections the sync must amend."
+    },
+    {
+     "defect_id": "het-novel-8",
+     "severity": "warning",
+     "kind": "authority-chain-break",
+     "location": "§1 末条“已有方法论输入”（line 24）",
+     "evidence": "Doc: “已有方法论输入：`docs/axiomatic-design-analysis.md` §7.1 判多数设计点为独立/准耦合，残余耦合中唯一的「中」级以上结构项是顶层守护散布（同意/审计出口，FR7 五列 X/agent-menu 口全空）；该支已由 optimization 建议 2 收拢并落地于 `REVIEW.md` Pass 91”. The source's header reads “对象与版本 | herdr-provider-menu，master `bca5b46`（2026-12-10）” with evidence base “DESIGN.md（ADR 1–22）”, “providers.js（2172 行，双包字节相同）”, “REVIEW.md（Pass 1–89）” — a pre-grok/pre-pi snapshot — while the doc's object is d70b624 (3321 lines, ADR 29, four harnesses). The doc presents §7.1's residual inventory as current-state support without the baseline, and §7.1's other residuals (“②反馈弱网（FR8 九列弱，R10 无强制清单）”, “③gateway 支 FR11.4/FR11.5 的目录读互为因果”) are not carried into §3's dual-source discussion.",
+     "suggestion": "Add the analysis's object commit next to the citation and note that its residual list predates the grok/pi legs."
+    },
+    {
+     "defect_id": "het-novel-9",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "§3 表第 5 行“跨源分类”（line 45）",
+     "evidence": "Doc: “跨源分类 | `crossSourceClass`（`:3058`） | `codex`/`grok`/`pi` 各自的 loopback 端点槽”. providers.js:3058–3091 also has an app-independent early return (`if (card.official === \"plain\" || card.official === \"account-dir\" || card.official === \"live-home\" || card.official === \"not-current\") return \"official\";`) and a claude fallback slot: `if (typeof card?.settings?.env?.ANTHROPIC_BASE_URL === \"string\" && urlHostIsLoopback(card.settings.env.ANTHROPIC_BASE_URL)) return \"manager\";`. The table's own convention names the fallback leg in the neighbouring rows (“兜底 claude”, “claude 与其余分支”), so this row under-describes the face.",
+     "suggestion": "Add the claude env slot and the official early return to the 形态 cell."
+    },
+    {
+     "defect_id": "het-novel-10",
+     "severity": "warning",
+     "kind": "coverage-gap",
+     "location": "头部表“方法”行（line 7）",
+     "evidence": "Doc: “方法 | solidforge:architect 评估 + 仓内证据复核（代码、git 历史、DESIGN.md ADR、docs/axiomatic-design-analysis.md、docs/optimization-recommendations.md）；静态分析，未跑运行时实验”. The body additionally rests on CLAUDE.md's L1 red lines (§4 lines 65–66 “易制造 emergent coupling（L1 红线）”, §6 lines 100–101), docs/guide-harness.md (line 18), docs/guide-bus.md (line 33), REVIEW.md Pass 91 (line 24) and scripts/rig/test.mjs (line 23), none of which are listed in the evidence base.",
+     "suggestion": "List CLAUDE.md (L1), the two guides and REVIEW.md in the 方法 row."
+    }
+   ],
+   "dispositions": [
+    {
+     "defect_id": "F1-trigger-threshold-already-met",
+     "action": "fixed",
+     "note": "reconciled in artifact §3 + §5: §3 now classifies the misses precisely (strict 'new-harness branch-face miss' count 1 = Grok crossSourceClass; grok not-current existing branch gap surfaced in Pi round; Pi poolProvisionArgv / double-v1 adjacent contract/API gaps), §5 promotes registry consolidation from optional '顺手' to '近期排期、第 5 条 harness 前必做', and the trigger table row now states the strict count (1) plus the density rationale — no internal contradiction remains."
+    },
+    {
+     "defect_id": "F2-git-history-claims-unverifiable",
+     "action": "rejected",
+     "note": "coverage disclosure closed by orchestrator execution: git rev-list --count HEAD = 97; git show --stat dc49730 / d70b624 confirmed the diffstats (207/158 and 367/376, 15 files +1527/-102); line counts verified by wc -l. Artifact §2 now labels commit count/diffstat as git-record-derived and line counts/group as directly re-verifiable."
+    },
+    {
+     "defect_id": "F3-axiomatic-doc-characterization-unchecked",
+     "action": "fixed",
+     "note": "orchestrator read docs/axiomatic-design-analysis.md §7.1 残余耦合: the unique medium+ structural item is ①顶层守护散布 (FR7 五列 X, agent-menu 口全空), and it is closed by optimization suggestion 2 implemented in REVIEW.md Pass 91 (agent-menu consent gate + INFO_REQUIRED + pool audit + readFailureKind); artifact §1 now cites §7.1 and Pass 91 explicitly."
+    },
+    {
+     "defect_id": "het-novel-1",
+     "action": "fixed",
+     "note": "verified optimization-recommendations.md:47-53 lists exactly three 明确不建议 bullets (none about splitting/bundling); §1 now attributes only 再造结果/守护框架 to it and labels split/bundler as this assessment's own cost judgment; §6 item 4 corrected."
+    },
+    {
+     "defect_id": "het-novel-2",
+     "action": "fixed",
+     "note": "verified §3 table rows launchAudit (:1922) and applyOfficial (:3242) have no counterpart in §5 item 1; added auditShape and applyOfficial? hooks + cardNote ownership + required meta-test face list (title/appTypes/mergeCommon/classify/launch/agents/mcpColumn/auditShape/cardNote), and rewrote 'closes §3 gaps' to match the enumerated faces."
+    },
+    {
+     "defect_id": "het-novel-3",
+     "action": "fixed",
+     "note": "verified git show --numstat: dc49730 providers.js 200/7, panel main 30/17, agent main 32/6, rig 158/0; d70b624 providers.js 349/18, panel main 5/3, agent main 2/0, rig 375/1; artifact §2 now states +A/-D from numstat (not churn) and total +1773/-54 / +1527/-102; frame C2 refreshed."
+    },
+    {
+     "defect_id": "het-novel-4",
+     "action": "fixed",
+     "note": "verified d70b624 touches 7 provider dispatch faces (readMcps, launchAudit, HARNESS_AGENTS, cardNote, launchPool, crossSourceClass, officialLoginFact); artifact now states the >5 trigger is already satisfied, promotes consolidation to scheduled with one deadline wording (最迟第 5 条 harness 前), and §7 scopes threshold claims."
+    },
+    {
+     "defect_id": "het-novel-5",
+     "action": "fixed",
+     "note": "verified agent-menu main.js:110/257 and DESIGN.md ADR 18: 'gateway' is the deliberate user-visible word vs internal 'magpie' source key; trigger row reworded to require ADR 18-consistent naming for a third source instead of 'unifying' the two."
+    },
+    {
+     "defect_id": "het-novel-6",
+     "action": "fixed",
+     "note": "dropped the strict/adjacent counting split and 次/轮 mismatch: §3 end now reports the raw miss list and states the measurable trigger facts (7 faces touched by Pi; two consecutive legs with review-caught misses); §5 trigger table rows aligned to the same raw facts."
+    },
+    {
+     "defect_id": "het-novel-7",
+     "action": "fixed",
+     "note": "verified guide-harness.md The strategy contract / Parallel boundaries name only a narrower leg-touch list; §5 item 1 now explicitly requires amending guide-harness.md's leg list (plus RECIPE/rig text pins) alongside the registry consolidation."
+    },
+    {
+     "defect_id": "het-novel-8",
+     "action": "fixed",
+     "note": "verified axiomatic-design-analysis.md header pins master bca5b46 (2026-12-10), ADR 1-22, providers.js 2172, REVIEW Pass 1-89; artifact §1 now discloses the pre-grok/pi baseline and that the other residuals (FR8 weak network, gateway circular read) are outside this assessment's closure scope."
+    },
+    {
+     "defect_id": "het-novel-9",
+     "action": "fixed",
+     "note": "verified crossSourceClass (:3058-3091) includes official early return and claude env.ANTHROPIC_BASE_URL fallback; §3 table cell now names both; frame C3 refreshed."
+    },
+    {
+     "defect_id": "het-novel-10",
+     "action": "fixed",
+     "note": "artifact method row now lists CLAUDE.md L1, docs/guide-harness.md, docs/guide-bus.md, REVIEW.md and scripts/rig/test.mjs as evidence base."
+    }
+   ]
+  },
+  {
+   "round": 2,
+   "same_source_findings": 3,
+   "hetero_findings": 7,
+   "hetero_degraded": false,
+   "blockers": 2,
+   "verdict": "rewrite",
+   "findings": [
+    {
+     "defect_id": "F1-result-kind-vs-guard-framework",
+     "severity": "warning",
+     "kind": "authority-chain-break",
+     "location": "docs/architecture-pattern-assessment.md §4 table row '结果种类/守护框架' and §6 bullet 4",
+     "evidence": "The artifact writes '结果种类/守护框架 | 过度设计 | readFailureKind 单源与 INFO_REQUIRED 哨兵已覆盖主要缺口；optimization 建议已否决再造框架' and '现有 docs/optimization-recommendations.md 的“明确不建议”只同判“再造结果/守护框架”一项'. But docs/optimization-recommendations.md 建议 3 is '结果种类单一事实来源 —— 针对 R10、FR8 弱网' (priority 中) and states its direction as '集中登记一处（结果种类清单），两呈现面与 rig 同源取'; REVIEW.md Pass 91 records its implementation ('建议 3=readFailureKind 单源'). The 明确不建议 section rejects only '再造守护框架' ('再造守护框架是负收益'), not a result-kind single source. So '结果种类' is not a rejected optimization item and '再造结果/守护框架' overstates the record.",
+     "suggestion": "Reword the row/§6 bullet to separate the rejected guard framework from the recommended and implemented result-kind single source (readFailureKind), e.g. '守护框架过度设计；结果种类单源已由 readFailureKind 落地'."
+    },
+    {
+     "defect_id": "F2-git-and-runtime-claims-unverifiable",
+     "severity": "coverage",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md §2 (commits, diffstats, day-scale, 182 groups), §1 ('历史无漂移'), §3 line 52 (Pi-leg touch attribution)",
+     "evidence": "The artifact states '仓库当前 **97 个提交**（git rev-list --count HEAD 统计）', 'Grok（dc49730，git show --numstat）：providers.js +200/-7 ... 全提交 28 文件 +1773/-54', 'Pi（d70b624，git show --numstat）：... 全提交 15 文件 +1527/-102', '两条腿都在天级落地', '历史无漂移', and 'Pi 这一腿在 §3 的 7 个 provider 分派面 ... 上都加了分支/条目'. This toolset has no git channel, so commit counts, numstat/diffstat values, commit-duration claims, historical twin-drift claims, and which commit introduced the pi branches cannot be verified with Read/Grep/Glob. Current repository state does verify the line counts (providers.js 3321, panel main.js 1992, agent-menu main.js 462, migrate.js 688, rig test.mjs 4460), the presence of pi branches in all 7 named surfaces, and REVIEW.md Pass 116's recorded 'rig 182/0'; current twin byte equality was checked only via equal line counts and the test.mjs comparison source, not a byte hash, and the 182 ok-group count is a runtime rig output not re-run here.",
+     "suggestion": "Keep git-derived numbers explicitly labelled as git-record-derived with their commit ids, and cite REVIEW Pass 116 for the recorded rig count; do not present them as re-verified current-state facts without a git/rig channel."
+    },
+    {
+     "defect_id": "F3-source-detect-literal-dispatch-overstatement",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §3 bullet '双源分派硬编码'",
+     "evidence": "The artifact says 'sourceDetect（:2228）、activeSource（:2243）、readCards（:2259）、panelRows（:2978）均按 \"cc-switch\" / \"magpie\" 字面分派'. In providers.js:2228-2234, sourceDetect hardcodes the two probes and returns booleans, with no 'cc-switch' / 'magpie' literal dispatch. activeSource (2243-2250), readCards (2259-2265), and panelRows (2978-2980) do dispatch on those literal strings, and sourceTabs (panel main.js:826-846) hardcodes two tabs as claimed.",
+     "suggestion": "Reword to distinguish: sourceDetect hardcodes the two source probes, while activeSource/readCards/panelRows/sourceTabs branch on the 'cc-switch' / 'magpie' literals."
+    },
+    {
+     "defect_id": "het-r2-novel-1",
+     "severity": "blocker",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §5 触发阈值表第 2 行（line 89）vs §7 边界与待实测项（line 108）",
+     "evidence": "Artifact §5 trigger table, row 2: \"连续两轮 harness 变更均出现需评审兜底的漏接 | **已满足**：Grok 轮 `crossSourceClass`，Pi 轮 `poolProvisionArgv`/双 `/v1`/`not-current`（§3）——与上行合并为排期理由，不再细分计数口径\" — and §3: \"且连续两轮（Grok、Pi）都出现需评审兜底的漏接\". Artifact §7: \"唯一已被 Pi 轮满足的阈值是“单腿改 >5 个 app 分派点”（7 面），其余触发条件仍是预期。\" The two cannot both hold: §5 marks a second trigger row as met, §7 says exactly one is met and the rest are still expectations. Source check (DESIGN.md): ADR 23 外环 \"B1 crossSourceClass 从未查 grok 的端点槽\" and ADR 29 外环 \"poolProvisionArgv 不认 Pi handoffSourced 形 → 两种 handoff 提取形都认并钉链；anthropic-messages baseUrl 双 /v1\" confirm that row 2's \"已满足\" is the grounded side, so §7's \"唯一…其余\" is the wrong side.",
+     "suggestion": "Make §7 name both met rows (the >5-faces row and the two-consecutive-rounds row), or drop the exclusivity claim."
+    },
+    {
+     "defect_id": "het-r2-novel-2",
+     "severity": "blocker",
+     "kind": "authority-chain-break",
+     "location": "docs/architecture-pattern-assessment.md §2 增长事实与轨迹（line 32）",
+     "evidence": "Artifact §2: \"提交记录显示两条腿都在天级落地，说明注册表形态本身吸收新 harness 的速度仍然很快\". Source check (git log): each leg is a single commit — `dc49730 2026-12-15 10:51:54 +0000` (parent `e5e1d8f 2026-12-11 06:19:44 +0000`) and `d70b624 2026-12-15 14:30:29 +0000` (parent `504e21e 2026-12-15 11:53:05 +0000`); six further commits (e804d6b…344d5d8) carry timestamps within one second of dc49730, a rebase signature, and the repo's own docs/axiomatic-design-analysis.md evidence table records \"git log（v0.5.0→v0.7.2 两次 squash 重写史）\" and \"squash 前的逐提交史已重写，仅按轮追\". Commit timestamps carry no duration, so the cited record shows only the gap to the previous commit (4 days / 2.6 hours), not that either leg took a day; the day-scale claim would need the maintainer's account or the ADR dates (ADR 23 is dated 2026-12-12, ADR 29 2026-12-15), neither of which is cited here.",
+     "suggestion": "Attribute the day-scale claim to its real source (maintainer's account, or ADR 23/29 dates) or drop \"提交记录显示\"."
+    },
+    {
+     "defect_id": "het-r2-novel-3",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §3 其他结构性事实第 4 条（line 59）、§5 触发阈值表 poolProvisionArgv 行（line 95）、§7（line 108）",
+     "evidence": "Artifact §3: \"`poolProvisionArgv` 仍以正则重解析 launch 脚本（`:2872`）：Pi 轮刚为第二种 handoff 形状打补丁\"; §5 trigger row: \"下次再动 `poolProvisionArgv` 的脚本形状契约 | 用结构化传递（环境变量/参数文件）替代正则重解析，同时更新 rig pin\"; §7: \"其余触发条件仍是预期\". Source: the record the doc cites for this item, docs/optimization-recommendations.md:41 (建议 6), says \"方向：环境变量或参数文件传递。触 join 脚本契约，需 rig 重钉；除非近期动供给脚本，否则挂起。\" — and `git show d70b624 -- provider-menu/mods/provider-menu/providers.js` shows the Pi round did touch that contract, replacing the single `const lm = launch.match(...)` with a two-alternative match whose added line is \"+      || launch.match(/^\\[ -f '([^']+)' \\] \\|\\|/);\". The event the row names as its trigger has already occurred once, in the Pi round the doc itself cites, so calling it an expectation — without saying whether the Pi round counted as the \"下次\" — conflicts with §3's own account.",
+     "suggestion": "State whether the Pi-round patch counts as the trigger event (and why the structured passing was not done then), or reword the trigger as \"next change after the Pi round\"."
+    },
+    {
+     "defect_id": "het-r2-novel-4",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "docs/architecture-pattern-assessment.md §3 末段（line 52）与 §5 触发阈值表第 1 行（line 88）",
+     "evidence": "Artifact §5 row 1: \"单腿需改 >5 个 app 分派点，或第 5 条 harness 进入 fit gate\"; §3: \"Pi 这一腿在 §3 的 7 个 provider 分派面（`readMcps`、`launchAudit`、`HARNESS_AGENTS`、`cardNote`、`launchPool`、`crossSourceClass`、`officialLoginFact`）上都加了分支/条目，已超过“单腿需改 >5 个 app 分派点”的阈值\". The unit \"app 分派点\" is never defined, and §3's own table classifies two of the seven as tables rather than dispatch: \"已表驱动（按 app 字典，形态最好）\" (cardNote) and \"与 `HARNESS` 平行的手写表\" (HARNESS_AGENTS). Source (`git show d70b624 -- provider-menu/mods/provider-menu/providers.js`): only five of the seven are `app === \"pi\"` branch additions — readMcps (`const col = app === \"codex\" ? \"enabled_codex\" : app === \"pi\" ? \"enabled_pi\" : \"enabled_claude\";`), launchAudit, launchPool (`+  if (app === \"pi\") {`), crossSourceClass, officialLoginFact — while HARNESS_AGENTS and cardNote gain a table row (`pi: [\"pi\"]`, `pi: {`). Under a branches-only reading the count is exactly 5, which is not >5, so the load-bearing \"触发已满足\" verdict cannot be reproduced from the stated rule.",
+     "suggestion": "Define what counts as an \"app 分派点\" (branch site vs table row), state the count under that rule, and put the rule in the trigger wording."
+    },
+    {
+     "defect_id": "het-r2-novel-5",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §5 第 1 条（line 81）、第 2 条（line 82）vs §5 触发阈值表第 6 行（line 93）",
+     "evidence": "Artifact §5.1 (the consolidation to schedule now): \"`HARNESS_AGENTS`/`APP_OF` 从同一事实源派生\" together with \"迁移钩子\"; §5.2: \"Pi/Grok 可先声明 `migrate: false`\". Artifact §5 trigger table: \"首次出现 grok/pi 会话复制需求 | 把 `migrate.js` 的 find/place/resume 与 `APP_OF` 数据化到能力表\"; §7: \"其余触发条件仍是预期\". The same APP_OF data-ization is both part of the consolidation to schedule now and the action gated on a trigger the doc says has not fired. The \"同一事实源\" is also not identified, and the two tables do not share a key space: main.js:28 `const APP_OF = { \"claude-code\": \"claude\", codex: \"codex\" };` keys on the session-directory name, providers.js:2031 `export const HARNESS_AGENTS = { claude: [\"claude\"], codex: [\"codex\"], grok: [\"grok\", \"cursor\"], pi: [\"pi\"] };` keys on the harness, and the grok leg's own `appTypes: [\"grok\", \"grokbuild\"]` (providers.js:1324) matches neither list — so \"derive both from one source\" is not a defined step.",
+     "suggestion": "Say which of the two is intended for APP_OF (now, or on trigger), and name the field the two tables would derive from."
+    },
+    {
+     "defect_id": "het-r2-novel-6",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "docs/architecture-pattern-assessment.md §5 建议第 1 条（line 81），rig 元测试规格",
+     "evidence": "Artifact §5.1: \"把外围 per-app 面收进 `HARNESS`（或配套 leg 能力表）\" … \"`cardNote` 归属（表项或 leg 字段）\" … \"加一条 rig 元测试遍历 `Object.keys(HARNESS)` 检查必需面存在（`title`、`appTypes`、`mergeCommon`、`classify`、`launch`、`agents`、`mcpColumn`、`auditShape`、`cardNote` 表项）并对“未登记分支面”给出失败或明确豁免清单\". The step is underspecified in three ways: the target object is left open (leg fields vs a companion capability table) while the required-face list presupposes leg fields; cardNote's shape is left open while \"cardNote 表项\" is required; and \"未登记分支面\" has no stated detection mechanism (what the test scans, and what \"失败或明确豁免清单\" resolves to). Source: the four legs today carry exactly title/appTypes/mergeCommon/classify/launch (providers.js:512, :1069, :1321, :1606); `agents`, `mcpColumn`, `auditShape` exist nowhere, and cardNote is a module-level function with its own table (providers.js:2059) — so the required-face list is a design proposal written as a test spec.",
+     "suggestion": "Pick one shape (leg fields or companion table) before listing required faces, and state how the meta-test finds an \"unregistered branch face\"."
+    },
+    {
+     "defect_id": "het-r2-novel-7",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md §3 其他结构性事实第 1 条“双源分派硬编码”（line 56）",
+     "evidence": "Artifact §3: \"`activeSource`（`:2243`）、`readCards`（`:2259`）、`panelRows`（`:2978`）按 `\\\"cc-switch\\\"` / `\\\"magpie\\\"` 字面分派\". Source: panelRows (providers.js:2978-2980) contains only the \"magpie\" literal — `const source = activeSource(machine, await sourceDetect(machine));` / `if (source !== \"magpie\") return readProviders(machine, app); // cc-switch rows — loginFact rides readProviders' §7.5 post-step` — there is no \"cc-switch\" literal in it; the cc-switch side (and a null source) is the `!==` fall-through. activeSource and readCards do carry both literals.",
+     "suggestion": "Say panelRows tests the single \"magpie\" literal with cc-switch as the fall-through default."
+    }
+   ],
+   "dispositions": [
+    {
+     "defect_id": "F1-result-kind-vs-guard-framework",
+     "action": "fixed",
+     "note": "verified optimization-recommendations.md 建议 3 recommends result-kind single source and REVIEW Pass 91 implements it as readFailureKind; 明确不建议 rejects only 再造守护框架. Artifact §4 row retitled '再造统一守护框架' with result-kind single source explicitly noted as adopted (Pass 91), §6 bullet 4 reworded to attribute only guard-framework rejection."
+    },
+    {
+     "defect_id": "F2-git-and-runtime-claims-unverifiable",
+     "action": "fixed",
+     "note": "coverage leg lacks git/rig channel; orchestrator verified git rev-list --count HEAD (97), git show --numstat dc49730/d70b624, cmp twin equality, and ran rig 182/0. Artifact now labels commit/diffstat as git-record-derived, cites REVIEW Pass 116 for the 182 groups, states current cmp equality + REVIEW历史 as provenance, and says '提交记录显示' for day-scale landing."
+    },
+    {
+     "defect_id": "F3-source-detect-literal-dispatch-overstatement",
+     "action": "fixed",
+     "note": "verified providers.js:2228-2234 sourceDetect returns booleans from two hardcoded probes; activeSource/readCards/panelRows/sourceTabs do branch on literals. Artifact bullet and frame claim C4 now distinguish hardcoded probes from literal dispatch."
+    },
+    {
+     "defect_id": "het-r2-novel-1",
+     "action": "fixed",
+     "note": "verified contradiction: §5 marks both >5-faces and two-consecutive-miss rounds met, while §7 said only one met; §7 now names both met rows and lists the remaining expectations."
+    },
+    {
+     "defect_id": "het-r2-novel-2",
+     "action": "fixed",
+     "note": "verified git log timestamps/rebase note and ADR dates; removed '提交记录显示...天级落地' and replaced with ADR dates (ADR 23 2026-12-12; ADR 29 2026-12-15 ≈3 days) + numstat insertion scale; frame C2 updated."
+    },
+    {
+     "defect_id": "het-r2-novel-3",
+     "action": "fixed",
+     "note": "verified d70b624 did patch the poolProvisionArgv regex (two-alternative match); §3 now notes the Pi patch, and the trigger row is redefined as 'Pi 轮之后下一次' contract change with Pi round as boundary and rationale (leg-focused round)."
+    },
+    {
+     "defect_id": "het-r2-novel-4",
+     "action": "fixed",
+     "note": "verified d70b624 touches 5 app===branch sites + 2 table entries; §5 trigger row now defines an app 分派面 as branch site or per-app table entry, states Pi's 7 faces = 5+2, and threshold becomes >5 under that definition; frame C3/C5 updated."
+    },
+    {
+     "defect_id": "het-r2-novel-5",
+     "action": "fixed",
+     "note": "verified APP_OF keys ('claude-code'/codex) differ from HARNESS_AGENTS keys and grok appTypes; removed APP_OF derivation from §5 item 1, put APP_OF data-ization under the session-copy trigger row, kept migrate:false declaration now; named the intended single source (HARNESS[app].agents + optional migrate hook)."
+    },
+    {
+     "defect_id": "het-r2-novel-6",
+     "action": "fixed",
+     "note": "chose shape: fields directly on HARNESS[app] (no companion table); specified fields (agents/mcpColumn/auditShape/notes + optional hooks) and two-part meta-test ((a) required fields over Object.keys(HARNESS), (b) source scan of app ===/!== quoted literals against HARNESS keys + explicit UI/migrate exemption list)."
+    },
+    {
+     "defect_id": "het-r2-novel-7",
+     "action": "fixed",
+     "note": "verified panelRows (:2978) tests only 'magpie' with cc-switch fall-through; artifact §3 bullet and frame C4 corrected."
+    }
+   ]
+  },
+  {
+   "round": 3,
+   "same_source_findings": 4,
+   "hetero_findings": 9,
+   "hetero_degraded": false,
+   "blockers": 2,
+   "verdict": "rewrite",
+   "findings": [
+    {
+     "defect_id": "F1-harness-agents-apptypes-conflation",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md §5 item 1 (line 81)",
+     "evidence": "Doc says: \"键空间与 HARNESS_AGENTS（harness→herdr agent key，且 grok 还含 appTypes: [\"grok\",\"grokbuild\"] 另一维）不同\". In the repository, providers.js:2031 reads export const HARNESS_AGENTS = { claude: [\"claude\"], codex: [\"codex\"], grok: [\"grok\", \"cursor\"], pi: [\"pi\"] }; while appTypes: [\"grok\", \"grokbuild\"] is a field on the grokHarness strategy object at providers.js:1324, not part of HARNESS_AGENTS. The parenthetical places appTypes inside the HARNESS_AGENTS description and omits that HARNESS_AGENTS maps grok to [\"grok\",\"cursor\"].",
+     "suggestion": "Separate the two facts: state HARNESS_AGENTS = grok:[\"grok\",\"cursor\"] (harness to herdr agent keys) and note appTypes:[\"grok\",\"grokbuild\"] is a separate field on grokHarness (providers.js:1324)."
+    },
+    {
+     "defect_id": "r3-F2-git-history-claims-unverifiable",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §2 (lines 28-32) and §3 (line 52)",
+     "evidence": "Claims such as \"仓库当前 97 个提交\", git show --numstat figures for dc49730 and d70b624, and touch claims (\"Pi 这一腿...7 个 provider 分派面\") are commit-range/touch or git-derived claims; toolset has no git channel. Line counts matched exactly and ADR dates match DESIGN.md.",
+     "suggestion": "Have a leg with a git channel verify the commit count and numstat figures, or record them as author-supplied and out of static-verification scope."
+    },
+    {
+     "defect_id": "F3-external-docs-not-verified",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §1 (line 24), §3 (line 59), §5 (line 81), §6 (line 103)",
+     "evidence": "Authority-chain claims about docs/optimization-recommendations.md, docs/axiomatic-design-analysis.md, docs/guide-harness.md, REVIEW.md Pass 116 were not read in this review pass before time ran out.",
+     "suggestion": "Verify the quoted sections of optimization-recommendations.md and guide-harness.md against the doc's claims in a follow-up pass."
+    },
+    {
+     "defect_id": "F4-minor-anchors-regex-byte-identity-unchecked",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §1 (line 23), §3 (line 50, line 59)",
+     "evidence": "The regex quote at providers.js:2872, migrate.js anchors 507/547/624, and twin byte-identity cmp were not directly checked; other symbol anchors were confirmed.",
+     "suggestion": "Spot-check the poolProvisionArgv regex text, migrate.js lines 507/547/624, and the cmp comparison in scripts/rig/test.mjs."
+    },
+    {
+     "defect_id": "het-r3-novel-1",
+     "severity": "blocker",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §5 建议引言（line 79）与第 2 条（line 82）",
+     "evidence": "Artifact §5 intro (line 79): \"建议直接排期一个无行为变化的小收紧（最迟第 5 条 harness 进入 fit gate 之前落地，不单独开大架构轮；§3 的 >5 分派点触发已由 Pi 轮满足）\" — the colon introduces items 1 and 2 as that tightening. Item 2 (line 82): \"让会话迁移对不支持的 harness 给出诚实拒绝句（目前 `APP_OF` 只有 claude/codex，会落入“not a Claude Code or Codex session”的误导文案）；Pi/Grok 可先在能力表声明 `migrate: false`（只给拒绝句，实际 find/place/resume 数据化留到迁移触发行）\". Source: provider-menu/mods/provider-menu/main.js:1063-1065 `const app = focus ? APP_OF[focus.app] : null;` / `if (!app) {` / `this.launchNote = \"Copy: the focused terminal is not a Claude Code or Codex session.\";` — that sentence is the live user-visible copy for every focused terminal outside APP_OF, so replacing it with a per-harness refusal is a behavior (copy) change. The scheduled tightening as scoped is therefore not \"无行为变化\".",
+     "suggestion": "Scope the no-behavior-change claim to item 1 and label item 2 as a copy-only change (e.g. \"第 1 条无行为变化；第 2 条只改拒绝文案\")."
+    },
+    {
+     "defect_id": "het-r3-novel-2",
+     "severity": "blocker",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §4 候选动作表第 4 行（line 68）vs §5 第 1 条（line 81）、触发阈值表第 6 行（line 93）、§7（line 108）",
+     "evidence": "Artifact §4 row 4 (line 68): \"把外围 per-app 面收进 `HARNESS` 策略/能力表 + 注册表元测试 | **值得做（触发已满足，建议直接排期）** | 中低成本、无行为变化；让“一个策略条目”回到事实；消除散落 `if (app===…)` 与 `HARNESS_AGENTS`/`APP_OF` 双表；需同步修订指南（见 §5）/RECIPE 与 rig 文本 pin\". Artifact §5 item 1 (line 81): \"`APP_OF` **不在此轮抽取**：…`APP_OF` 归迁移触发行处理。\"; trigger row 6 (line 93) gates APP_OF data-ization on \"首次出现 grok/pi 会话复制需求\", which §7 (line 108) lists among the conditions that \"仍是预期\". So the verdict table credits the action to schedule now with eliminating the APP_OF table, while the recommendation explicitly defers APP_OF to a trigger the doc says has not fired.",
+     "suggestion": "In line 68, drop `APP_OF` from the \"双表\" the scheduled round eliminates (or say it is deferred to the session-copy trigger row)."
+    },
+    {
+     "defect_id": "het-r3-novel-3",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §5 第 1 条（line 81）与触发阈值表第 6 行（line 93）——APP_OF 的键空间描述",
+     "evidence": "Artifact §5 item 1 (line 81): \"它是会话目录名→harness key 的映射（`\"claude-code\"→\"claude\"`、`codex→codex`）\"; trigger row 6 (line 93) repeats \"`APP_OF`（会话目录名→harness key，不同键空间）\". Source: main.js:1062-1063 `focus = (await agents()).find(a => a.focused) ?? null;` / `const app = focus ? APP_OF[focus.app] : null;` — APP_OF's only use keys on the focused agent's reported `app` field, typed at provider-menu/mods/provider-menu/gpui-kit.d.ts:22560-22561 as `/** What the agent reported (OSC 7501 `app`), e.g. \"claude-code\", \"pi\", \"codex\". */ app: string | null;` (DESIGN.md ADR 12: \"找聚焦 agent（OSC 7501 app 判 harness；shell 态=诚实句子）\"). The session directories are different names: migrate.js:68 `'d=\"$HOME/.claude/projects/$1\"; f=$(ls -t \"$d\"/*.jsonl 2>/dev/null | head -1);'`, migrate.js:83 `'cd \"$HOME/.codex/sessions\" 2>/dev/null || exit 1;'`. The key is a reported agent identifier, not a directory name.",
+     "suggestion": "Describe the key as the focused agent's OSC 7501 reported `app` identifier (e.g. \"claude-code\", \"codex\"); the key-space argument still holds, but the reason given is wrong."
+    },
+    {
+     "defect_id": "het-r3-novel-4",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §5 第 1 条（line 81）vs 第 2 条（line 82）；另见结论（line 12）、§4 表（line 68）",
+     "evidence": "Artifact §5 item 1 (line 81): \"**选型：不另立伴生能力表**（会造第二事实源），直接把能力字段挂到既有 `HARNESS[app]` 策略对象上\". The next item (line 82) says: \"Pi/Grok 可先在能力表声明 `migrate: false`\". The conclusion (line 12) still reads \"把散落在外围的 per-harness 分支收进既有 `HARNESS` 策略/能力表\" and §4 row 4 (line 68) \"收进 `HARNESS` 策略/能力表\" — both leave the rejected companion table readable as an option, while line 93 uses the resolved term \"`HARNESS[app].migrate` 能力钩子\". Item 2 names the rejected table as the place to declare.",
+     "suggestion": "Use one term: \"在 `HARNESS[app].migrate` 声明 `migrate: false`\" in item 2, and \"策略对象\" (not \"策略/能力表\") in lines 12 and 68."
+    },
+    {
+     "defect_id": "het-r3-novel-5",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "docs/architecture-pattern-assessment.md §5 触发阈值表第 2 行（line 89）、§3 末段（line 52）、§7（line 108）",
+     "evidence": "Artifact §5 trigger row 2 (line 89): \"连续两轮 harness 变更均出现需评审兜底的漏接 | **已满足**：Grok 轮 `crossSourceClass`，Pi 轮 `poolProvisionArgv` 不认 `handoffSourced`/双 `/v1`/`not-current`（§3）——与上行合并为排期理由，不再细分计数口径\"; §3 (line 52): \"且连续两轮（Grok、Pi）都出现需评审兜底的漏接\". Source: DESIGN.md records harness-code rounds between the two leg rounds, both dated 2026-12-15 and both with review-caught findings — ADR 24 \"official 卡对齐轮：绑号 claude 腿按启动机账号表解析\" (\"外环评审 Finding 1（shape-② 误读 `.claude/.claude.json`，夹具照抄成自证）已修\") and ADR 25 \"audit-debts 轮…§7.5 官方卡登录态显示\" introducing \"`officialLoginFact(card, app, machine, memo)`\" (\"外环 ISSUES(2)+5 nit → 修复轮\"). Under the literal reading of \"harness 变更\" Grok and Pi are not consecutive rounds; they are consecutive only if \"轮\" is restricted to new-leg rounds — a restriction the doc never states (row 1's unit was defined in the same edit, this row's was not).",
+     "suggestion": "Define the unit in the row (e.g. \"连续两条新增 harness 腿的轮次\") or name the pair that the literal reading makes consecutive (ADR 25, ADR 29)."
+    },
+    {
+     "defect_id": "het-r3-novel-6",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "docs/architecture-pattern-assessment.md §3 末段（line 52）与 §5 第 1 条（line 81）——触发证据与拟议机制之间缺映射",
+     "evidence": "Artifact §3 (line 52) gives the reason for scheduling: \"已有真实漏接记录：Grok 的 `crossSourceClass` 漏项（ADR 23 外环 B1）；Pi 的 `poolProvisionArgv` 不认 `handoffSourced`…；说明靠评审兜底的成本在上升\". Artifact §5 item 1 (line 81) proposes \"以及可选钩子 `poolLaunch?`/`crossSourceClass?`/`officialSessionRoot?`/`officialLoginFact?`/`applyOfficial?`/`migrate?`\" plus \"rig 元测试两条：(a) 遍历 `Object.keys(HARNESS)` 断言必需字段存在且类型正确；(b) 源码扫描 `providers.js` 中 `app === \"…\"` / `app !== \"…\"` 的引号字面量必须属于 `HARNESS` 键集合\". Source: DESIGN.md ADR 23 records the miss as \"B1 crossSourceClass 从未查 grok 的端点槽\" — a new leg with no branch, not an unknown literal. As specified, a leg that omits an optional hook satisfies both (a) and (b); the doc never says which element of the proposal covers which cited miss, nor that optional hooks remain review-dependent.",
+     "suggestion": "Add one sentence mapping each cited miss to the element that would catch it, and state plainly that a missing optional hook is outside both meta-tests."
+    },
+    {
+     "defect_id": "het-r3-novel-7",
+     "severity": "warning",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §5 触发阈值表第 3 行（line 90）——第三条 bus 的派生面清单",
+     "evidence": "Artifact §5 trigger row 3 (line 90): \"小源注册表：`sourceDetect`/`activeSource`/`readCards`/`panelRows`/source tabs 由源表派生；新增源的显示词按 ADR 18 的“可见层 gateway / 内部 source key”规则映射（agent-menu 的 `src === \"magpie\" ? \"gateway\"` 是刻意分层，不是待清不一致）；不引入 Repository\". Source: agent-menu/mods/agent-menu/main.js:110 `this.src = src === \"magpie\" ? \"gateway\" : \"cc-switch\";` — the same two-source hardcode with cc-switch fall-through that the doc flags for panelRows (providers.js:2979 `if (source !== \"magpie\") return readProviders(machine, app);`); further untested literals at agent-menu main.js:188 `cross = await panelSource(dst === \"\" ? null : dst) === \"magpie\";`, :259 `if (this.src !== \"cc-switch\")`, and panel main.js:482/:518 `panelSource(…) === \"magpie\"`. A third source would be labelled \"cc-switch\" by agent-menu's fall-through, and none of these sites is in the row's list of surfaces to derive from the source table.",
+     "suggestion": "Add the agent-menu source mapping and the `panelSource(…) === \"magpie\"` cross checks to the row's list, and note agent-menu's `: \"cc-switch\"` fall-through."
+    },
+    {
+     "defect_id": "het-r3-novel-8",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "docs/architecture-pattern-assessment.md §5 第 1 条（line 81），rig 元测试 (b) 的扫描范围与豁免清单",
+     "evidence": "Artifact §5 item 1 (line 81), meta-test (b): \"源码扫描 `providers.js` 中 `app === \"…\"` / `app !== \"…\"` 的引号字面量必须属于 `HARNESS` 键集合（新腿不可能再以未登记 app id 分支），UI/migrate 的少量非分派引用（APP_OF/session move）进显式豁免清单并与文档同步\". Source: `APP_OF` exists only at provider-menu/mods/provider-menu/main.js:28 (`const APP_OF = { \"claude-code\": \"claude\", codex: \"codex\" };`, used at main.js:1063); the session-move references are main.js:1093 `const session = app === \"codex\" ? await findCodexSession(machine, cwd) : await findClaudeSession(machine, cwd);`, main.js:1261 `if (m.app === \"codex\") resumeId = await placeCodexSession(…)`, migrate.js:624 `export function resumeArgs(app, id, prompt) {` — none is in providers.js, so a providers.js-only scan can never produce an entry for the exemption list. Meanwhile the UI per-app branch the doc itself lists in §3 lives at main.js:1622 and agent-menu/mods/agent-menu/main.js:368 (`.when(this.bApp === \"pi\", …)`), outside the scan and outside the exemption list.",
+     "suggestion": "Either widen the scan to main.js/migrate.js and enumerate the real exemptions (APP_OF, session move, the borrowDialog `bApp` branch), or drop the exemption clause from the providers.js-only scan."
+    },
+    {
+     "defect_id": "het-r3-novel-9",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md §5 第 1 条（line 81）——对 docs/guide-harness.md 两节的引用",
+     "evidence": "Artifact §5 item 1 (line 81): \"收口轮同时修订 `docs/guide-harness.md`：其 The strategy contract / Parallel boundaries 的 leg 清单（目前只点名 launch/launchPool/readMcps/cardNote 等）窄于 §3 实际面\". Source: docs/guide-harness.md — \"### The strategy contract\" (lines 44-48) names `classify`, `launch`, `cardNote` and `launchPool`; \"## Parallel boundaries\" (line 110) names \"its HARNESS entry, its classify/launch, cardNote reasons, an optional pool argument builder, and the docs\". `readMcps` appears nowhere in those two sections; its only occurrence is line 93, under \"### Pi coding agent — the measured launch surface (H-pi spike, 2026-12-15)\": \"`readMcps` reads cc-switch's `enabled_pi` column.\"",
+     "suggestion": "Drop `readMcps` from the list attributed to those two sections, or say it is named only in the Pi measured-surface section."
+    }
+   ],
+   "dispositions": [
+    {
+     "defect_id": "F1-harness-agents-apptypes-conflation",
+     "action": "fixed",
+     "note": "verified providers.js:2031 HARNESS_AGENTS grok:[\"grok\",\"cursor\"] and grokHarness appTypes:[\"grok\",\"grokbuild\"] (:1324); artifact §5 item 1 now states both separately and identifies three distinct key spaces (session-dir→harness, harness→agent key, app_type spellings)."
+    },
+    {
+     "defect_id": "r3-F2-git-history-claims-unverifiable",
+     "action": "rejected",
+     "note": "coverage disclosure closed by orchestrator git execution: rev-list count=97, numstat dc49730/d70b624 match artifact, Pi branch sites/table rows present; artifact already labels git-derived figures as such and cites REVIEW Pass 116 for 182 groups."
+    },
+    {
+     "defect_id": "F3-external-docs-not-verified",
+     "action": "rejected",
+     "note": "coverage disclosure closed by orchestrator reads: optimization-recommendations 建议3/6/明确不建议, axiomatic §7.1 baseline bca5b46/Pass91 closure, guide-harness leg list, REVIEW Pass 116 all verified in earlier rounds and reflected in the reconciled artifact."
+    },
+    {
+     "defect_id": "F4-minor-anchors-regex-byte-identity-unchecked",
+     "action": "rejected",
+     "note": "coverage disclosure closed by orchestrator checks: providers.js:2872-2899 regex text matches the artifact quote; migrate.js:507/547/624 symbol lines verified; cmp provider-menu/agent-menu providers.js returned identical (cmp-ok)."
+    },
+    {
+     "defect_id": "het-r3-novel-1",
+     "action": "fixed",
+     "note": "verified main.js:1063-1065 APP_OF fallback copy is user-visible behavior/copy; §5 intro now says item 1 no behavior change, item 2 copy-only refusal sentence change."
+    },
+    {
+     "defect_id": "het-r3-novel-2",
+     "action": "fixed",
+     "note": "consistent with r2-novel-5: §4 row 4 no longer claims APP_OF elimination; it says HARNESS_AGENTS parallel table only and APP_OF deferred to migration trigger."
+    },
+    {
+     "defect_id": "het-r3-novel-3",
+     "action": "fixed",
+     "note": "verified main.js:1062-1063 keys APP_OF on focus.app (OSC 7501 reported app, gpui-kit.d.ts:22560-22561), not session directory; §5 item 1 and trigger row 6 now describe it as OSC 7501 reported app identifier."
+    },
+    {
+     "defect_id": "het-r3-novel-4",
+     "action": "fixed",
+     "note": "unified terminology: conclusion and §4 row 4 now say HARNESS strategy object (not 策略/能力表); item 2 declares migrate:false on HARNESS[app].migrate."
+    },
+    {
+     "defect_id": "het-r3-novel-5",
+     "action": "fixed",
+     "note": "trigger row 2 and §3 now define the unit as consecutive new-leg rounds (Grok ADR 23, Pi ADR 29), explicitly excluding intervening harness-code fix rounds ADR 24/25."
+    },
+    {
+     "defect_id": "het-r3-novel-6",
+     "action": "fixed",
+     "note": "added evidence-to-mechanism mapping in §5 item 1: crossSourceClass miss caught by required-field/optional-hook presence + fixture only, poolProvisionArgv by structured-contract trigger row, not-current login fact by field + per-leg fixture; stated plainly that missing optional hooks are outside both meta-tests."
+    },
+    {
+     "defect_id": "het-r3-novel-7",
+     "action": "fixed",
+     "note": "verified agent-menu main.js:110/:188/:259 and panel main.js:482/:518 source literals; trigger row 3 now lists agent-menu source mapping + panelSource cross-checks and notes cc-switch fall-through mislabels a third source."
+    },
+    {
+     "defect_id": "het-r3-novel-8",
+     "action": "fixed",
+     "note": "widened meta-test (b) scan to providers.js + both main.js + migrate.js, enumerated real exemptions (APP_OF main.js:28, session-move branches main.js:1093/:1261 & migrate.js:624, borrowDialog bApp copy panel main.js:1622 / agent-menu main.js:368); dropped mismatch where providers-only scan could never match UI exemptions."
+    },
+    {
+     "defect_id": "het-r3-novel-9",
+     "action": "fixed",
+     "note": "partial verification: guide-harness The strategy contract line 48 DOES name readMcps (launchPool + readMcps), while Parallel boundaries line 110 names HARNESS entry/classify-launch/cardNote/optional pool builder/docs; round-3 rewrite dropped readMcps incorrectly and round-4 pre-check corrected the artifact to state The strategy contract names classify/cardNote/launch/launchPool/readMcps and Parallel boundaries names the narrower list, combined still narrower than §3."
+    }
+   ]
+  },
+  {
+   "round": 4,
+   "same_source_findings": 11,
+   "hetero_findings": 13,
+   "hetero_degraded": false,
+   "blockers": 0,
+   "verdict": "pass",
+   "findings": [
+    {
+     "defect_id": "F1-migrate-hook-unreachable",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "docs/architecture-pattern-assessment.md §5 item 2 vs item 1",
+     "evidence": "Item 2 recommends now: Pi/Grok 可先在 HARNESS[app].migrate 声明 migrate: false, while item 1 says APP_OF 不在此轮抽取. Current code resolves harness only through APP_OF: main.js:1063 const app = focus ? APP_OF[focus.app] : null; and gpui-kit.d.ts OSC 7501 app values include pi; a focused Pi/Grok terminal yields app=null and never reaches HARNESS[app].migrate unless APP_OF mapping is also added.",
+     "suggestion": "State resolution step in item 2 or move the honest-refusal change to the migration trigger row."
+    },
+    {
+     "defect_id": "F2-exit-99-fossil",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md §4 table 全插件架构 row",
+     "evidence": "Artifact says rig 文本/exit-99 pin; scripts/rig/test.mjs has no exit-99 assertion for admin-in-argv (only exit 99 in fake magpie stub); live pins are assert(!JSON.stringify(argv...).includes('mk-rig')) at :1587 and :2955/:3266; REVIEW.md:591 records the exit-99 pin fossil.",
+     "suggestion": "Describe actual argv text assertions (admin key absent from launch argv) instead of exit-99 pin."
+    },
+    {
+     "defect_id": "F3-officialfact-optional-existence-check",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §5 item 1",
+     "evidence": "Artifact declares officialLoginFact? optional and optional-hook absence outside both tests, but mechanism map says not-current 登录事实由 officialLoginFact 策略字段的存在性检查 + fixture 捕获.",
+     "suggestion": "Either make officialLoginFact required or reword the mapping to rely only on fixture without field-existence check."
+    },
+    {
+     "defect_id": "F4-sourcedetect-boolean-claim",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §3 其他结构性事实",
+     "evidence": "Artifact says sourceDetect returns boolean fields; providers.js:2226-2233 says unreachable machine reads ccswitch null and returns { ccswitch, magpie: ... }; ccswitch is true/false/null tri-state.",
+     "suggestion": "Say ccswitch is three-state (true/false/null) while magpie is boolean."
+    },
+    {
+     "defect_id": "F5-borrowdialog-anchor-label",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md §3 table UI side row",
+     "evidence": "Artifact lists 借用弹窗 Pi 文案分支（main.js:1577、agent-menu/.../main.js:324）; those lines are borrowDialog() method definitions; Pi copy branch is main.js:1622 / agent-menu main.js:368.",
+     "suggestion": "Cite 1622/368 for Pi copy branch or relabel 1577/324 as mirrored borrowDialog functions."
+    },
+    {
+     "defect_id": "F6-pass91-attribution",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "docs/architecture-pattern-assessment.md §1 vs §4",
+     "evidence": "§1 groups readFailureKind 单一来源 inside 建议 2 Pass 91 parenthetical; optimization-recommendations.md:99 and REVIEW Pass 91 title attribute readFailureKind single source to 建议 3 (Pass 91 = 建议 2+3 c round).",
+     "suggestion": "Attribute Pass 91 to suggestions 2+3 or move readFailureKind out of the 建议 2 parenthetical."
+    },
+    {
+     "defect_id": "F7-per-leg-cost-unsupported",
+     "severity": "warning",
+     "kind": "authority-chain-break",
+     "location": "docs/architecture-pattern-assessment.md §2",
+     "evidence": "Artifact concludes 主要成本在外部 CLI...而非内部抽象阻力 from numstat line counts and ADR date gap, neither measuring effort/time by category.",
+     "suggestion": "Label as inference rather than measured growth fact or add effort/time evidence."
+    },
+    {
+     "defect_id": "F8-metatest-exemption-underspecified",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "docs/architecture-pattern-assessment.md §5 item 1 meta-test (b)",
+     "evidence": "Artifact specifies source scan across four files with exemptions; code contains non-HARNESS literals appTypes ['grok','grokbuild'], HARNESS_AGENTS 'cursor', main.js:1095 'codex rollout' outside cited 1093 anchor; scanned literal vocabulary undefined.",
+     "suggestion": "Define scanned literal vocabulary and how appTypes/grokbuild and agent keys/cursor are treated; extend exemption list or narrow scan to dispatch comparisons and cover main.js:1095."
+    },
+    {
+     "defect_id": "F9-commit-history-coverage",
+     "severity": "coverage",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md header/§2/§3/§5",
+     "evidence": "Git-derived commit count/numstat/touch claims not verifiable with Read/Grep/Glob; current-state line counts and Pi entries in 7 faces verified.",
+     "suggestion": "Verify with git rev-list/git show or treat as unverified by static review."
+    },
+    {
+     "defect_id": "F10-twin-byte-identity-coverage",
+     "severity": "coverage",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md §1",
+     "evidence": "cmp/byte identity and history cannot be established via Read/Grep/Glob; test.mjs first assertion source verified.",
+     "suggestion": "Run cmp/node or rig assertion and cite output, or label as recorded rig expectation."
+    },
+    {
+     "defect_id": "F11-section7-trigger-summary-gap",
+     "severity": "warning",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §7 vs §5 trigger table",
+     "evidence": "§7 parenthetical of remaining triggers omits 跨面改动频繁冲突, 第三处对话框镜像, and framework-proposal refusal condition.",
+     "suggestion": "Add omitted clauses or state non-exhaustive."
+    },
+    {
+     "defect_id": "het-hetero-r4-01-trigger-row4",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "§5 建议 第 1 条，「证据到机制的映射」句（docs/architecture-pattern-assessment.md:81）",
+     "evidence": "Artifact: \"`poolProvisionArgv` 的 handoff 形兼容属脚本契约，归触发行 4 的结构化改造；\". In the same doc's 触发阈值路线 table, row 4 (line 90) is \"`providers.js` >4500 行，或跨面改动频繁冲突 | 按平面拆模块（handoff/bus/harness/copy），同步孪生复制与 rig 自同步\" — a module split, not the structured handoff refactor. The structured poolProvisionArgv refactor is the 8th row (line 94): \"**Pi 轮之后**下一次再动 `poolProvisionArgv` 的 launch 脚本形状契约 | 用结构化传递（环境变量/参数文件）替代正则重解析\". The internal cross-reference points at the wrong row.",
+     "suggestion": "改为「归触发行 8」，或直接点名「Pi 轮之后下一次再动 poolProvisionArgv」那一行。"
+    },
+    {
+     "defect_id": "het-hetero-r4-02-third-bus-surface",
+     "severity": "warning",
+     "kind": "coverage-gap",
+     "location": "§5 触发阈值路线 第 3 行「第三条 credential source」（docs/architecture-pattern-assessment.md:89）",
+     "evidence": "Artifact: \"小源注册表：`sourceDetect`/`activeSource`/`readCards`/`panelRows`/panel `sourceTabs` 由源表派生；同时覆盖 agent-menu 的源映射（`agent-menu/main.js:110` 的 `src === \\\"magpie\\\" ? \\\"gateway\\\" : \\\"cc-switch\\\"` 中 `\\\"cc-switch\\\"` 是 fall-through，会把第三源误标成 cc-switch）、agent-menu 的 `panelSource(...) === \\\"magpie\\\"` 检查（`:188`）与 `this.src !== \\\"cc-switch\\\"`（`:259`）、panel 的 `panelSource(...) === \\\"magpie\\\"`（`main.js:482/:518`）\". The same hardcoded source surface has further comparison sites in those two files that the row does not list, including the panel's own twin of the agent-menu:110 mapping: provider-menu/mods/provider-menu/main.js:388 `if (this.source === \\\"magpie\\\") return \\\"gateway\\\";` (srcLabel — a third source falls through to the cc-switch label exactly as at agent-menu:110); main.js:335 `const noPools = this.source === \\\"magpie\\\" && Object.keys(poolProfiles()).length === 0;`; main.js:1963-1965 `.when(this.source !== \\\"magpie\\\", el => el.child(this.mcpRow()))` / `.when(this.source === \\\"magpie\\\", el => el.child(this.poolRow()))`; agent-menu/mods/agent-menu/main.js:273-274 `this.src === \\\"gateway\\\" ? \\\"Reading gateway providers…\\\"` / `: this.src === \\\"cc-switch\\\" ? \\\"Reading cc-switch…\\\"` and :298 `this.src === \\\"gateway\\\" ? \\\"gateway\\\" : \\\"cc-switch\\\"`. A third source falls through every one of these the way cc-switch does today, so the registry scope as enumerated is incomplete.",
+     "suggestion": "把 panel srcLabel()/渲染门（main.js:335/350/388/1905/1953/1963-1965/1975/1977）与 agent-menu 的 `this.src === \\\"gateway\\\"/\\\"cc-switch\\\"` 呈现分支（:112/:273-274/:280/:298/:310-311）补入该行，或改成「两 UI 文件中全部 source 字面比较」的类别式表述。"
+    },
+    {
+     "defect_id": "het-hetero-r4-03-face-count-scope",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "§5 触发阈值路线 第 1 行（:87）对照 §3 表「UI 侧」行（:50）与 §3 正文（:52）",
+     "evidence": "Artifact §5: \"单腿触及 >5 个 §3 中的 app 分派面（定义：分支点或 per-app 表项均计——Pi 轮 7 面 = 5 处分支 `readMcps`/`launchAudit`/`launchPool`/`crossSourceClass`/`officialLoginFact` + 2 个表项 `HARNESS_AGENTS`/`cardNote`）\" — the rule is scoped to §3's faces and counts every 分支点. But §3's own table lists a Pi-round branch in its UI row: \"借用弹窗镜像（`main.js:1577`、`agent-menu/.../main.js:324`）及其 Pi 文案分支（`main.js:1622`、`agent-menu/.../main.js:368`）\", while §3's prose narrows the tally to \"§3 的 7 个 provider 分派面\". Repo: `git show d70b624 -- provider-menu/mods/provider-menu/main.js agent-menu/mods/agent-menu/main.js` adds `+      .when(this.bApp === \\\"pi\\\", el => el.child(div().pt(6).text_size(11.5).text_color(t.dim)` to both copies (panel main.js:1622, agent-menu main.js:368) — an app-dispatch branch the Pi leg added in a §3-listed face that the 7-face tally omits. The threshold's scope is stated two ways (provider-only in §3, §3-wide in §5); the >5 verdict is unaffected either way.",
+     "suggestion": "统一口径：§5 行首写明「仅计 §3 表的 provider 行，UI 侧另计」，或把 borrowDialog 的 Pi 分支计入（8 面）。"
+    },
+    {
+     "defect_id": "het-hetero-r4-04-axiomatic-majority",
+     "severity": "warning",
+     "kind": "authority-chain-break",
+     "location": "§1 现状 第 7 条「已有方法论输入」（docs/architecture-pattern-assessment.md:24）",
+     "evidence": "Artifact: \"§7.1 判多数设计点为独立/准耦合，残余耦合中唯一的「中」级以上结构项是顶层守护散布\". The cited §7.1 (docs/axiomatic-design-analysis.md:489) says only \"保持独立的设计点（逐条带证据）：cc-switch 分支经 source seam 逐字包装、零漂移（providers.js:1461；rig 回归钉）；隔离支双 harness 物理集成互不波及（3.5；Pass 8 先例）；迁移支强读法准耦合且序列由 await 强制（3.6、4.1）；供给支序列大部分强制（4.1）；通道族七处调用点归一、无内联绕过（4.2 FR5 核对）；codex 合成支生产链 await 强制（3.4/4.1）。\" — six points enumerated, no 「多数」 quantifier; the same report's independence table (docs/axiomatic-design-analysis.md:326) judges the top-level matrix \"| 3.1 只计强耦合 | 耦合（coupled design） | 定理（theorem）3（DP 13>FR 12\". The 「中危以上唯一结构项」 half is verbatim-supported; the 「多数设计点为独立/准耦合」 half is the assessment's summary presented as §7.1's verdict, and the doc's own closing clause says it cites only \"其“中危以上唯一结构项”结论与 Pass 91 闭合事实\".",
+     "suggestion": "把「多数设计点为独立/准耦合」标为本评估的概括并注明依据（该报告 §4 表 3.2–3.7 强耦合口径为无耦合/准耦合、3.1 顶层为耦合），或删去该分句只留「中危以上唯一结构项」。"
+    },
+    {
+     "defect_id": "het-hetero-r4-05-migrate-hook-now-round",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§5 建议 第 1 条 策略对象字段清单（:81）对照 触发阈值路线 第 6 行（:92）",
+     "evidence": "Artifact §5.1 (the now-round, described as \"无行为变化的小收紧\"): \"以及可选钩子 `poolLaunch?`/`crossSourceClass?`/`officialSessionRoot?`/`officialLoginFact?`/`applyOfficial?`/`migrate?`\". The doc defines no content or behavior for `migrate?` in this round; the only sentence that defines `HARNESS[app].migrate` is the trigger row: \"把 `migrate.js` 的 find/place/resume 与 `APP_OF`（聚焦 agent 的 OSC 7501 app 标识→harness key，不同键空间）数据化到 `HARNESS[app].migrate` 策略钩子，并补上非 claude/codex 的 app 识别/诚实拒绝句——当前 `APP_OF` 无 grok/pi 键时 `focus.app` 直接落入 app=null，无法到达 `HARNESS[app].migrate`，故识别与拒绝句必须与本触发行同做\". Repo: provider-menu/mods/provider-menu/main.js:1063 `const app = focus ? APP_OF[focus.app] : null;` — by the trigger row's own premise no leg can reach the hook before the trigger fires, so in the now-round `migrate?` is a field with nothing to hold and no reader (a leftover from the round-3 item that declared `migrate: false` for the refusal sentence).",
+     "suggestion": "把 `migrate?` 从本轮字段清单移入迁移触发行，或写明本轮只声明占位、不读不写及其理由。"
+    },
+    {
+     "defect_id": "het-hetero-r4-06-grok-numstat-note",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "§2 增长事实与轨迹 第 2 条（:30）对照第 3 条（:31）",
+     "evidence": "Artifact Grok bullet: \"全提交 28 文件 +1773/-54（文档与研究另计）\" versus the parallel Pi bullet \"全提交 15 文件 +1527/-102（含研究、指南、RECIPE、README、ADR）\" — the same relation (whole-commit total that includes docs) is annotated with opposite-looking accounting words. Repo: `git show --numstat dc49730` totals 28 files +1773/-54 and that total includes docs/guide-pair.convergence-record.json +419, docs/guide-harness.research.json +238, docs/guide-harness.md +108, docs/guide-bus.md +93, .claude/parallel-dev/grok-leg.blueprint.md +25 (roughly 1,100 of the 1,773 inserted lines are docs/research), so 「另计」 read as \"not included\" contradicts the numstat.",
+     "suggestion": "把 Grok 条括注改成与 Pi 条一致的「含文档与研究」，或写明「上列四个代码文件之外另含文档与研究」。"
+    },
+    {
+     "defect_id": "het-hetero-r4-07-agent-app-type",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "§5 建议 第 1 条，APP_OF 键空间说明（:81）",
+     "evidence": "Artifact: \"它是聚焦 agent 的 OSC 7501 上报 `app` 标识→harness key 的映射（`\\\"claude-code\\\"→`claude`、`codex→codex`；来源 gpui-kit `Agent.app`）\". Repo: provider-menu/mods/provider-menu/gpui-kit.d.ts:22545 declares `export interface AgentInfo {`, whose field at :22561 is `app: string | null;` (the other `app: string | null;` at :22605 belongs to `export interface PaneInfo {` at :22589); there is no `Agent` type in the file, and the consumer main.js:1062 reads `(await agents()).find(a => a.focused)`. The mapping itself is right (main.js:28 `const APP_OF = { \\\"claude-code\\\": \\\"claude\\\", codex: \\\"codex\\\" };`); only the cited type name is wrong.",
+     "suggestion": "改为 `AgentInfo.app`（可顺带注明 `PaneInfo.app` 是另一类型）。"
+    },
+    {
+     "defect_id": "het-hetero-r4-08-optional-hook-default",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§5 建议 第 1 条，rig 元测试 (a) 与「证据到机制的映射」（:81）",
+     "evidence": "Artifact: \"以及可选钩子 `poolLaunch?`/`crossSourceClass?`/`officialSessionRoot?`/`officialLoginFact?`/`applyOfficial?`/`migrate?`\" and \"(a) 遍历 `Object.keys(HARNESS)` 断言必需字段存在且类型正确，可选钩子缺失不在 (a)/(b) 覆盖内\" and \"`crossSourceClass` 漏项——若把该面列为策略对象必需字段（或显式列进元测试必需面清单），(a) 可抓“缺字段”\". The two hooks whose absence is the cited miss class (`crossSourceClass`, `officialLoginFact`) are marked optional, the set of 必需字段 that (a) asserts is never enumerated, and the doc never says what a dispatcher does when an optional hook is absent. Repo: providers.js:1925-1931 `if (app === \\\"codex\\\" || app === \\\"grok\\\" || app === \\\"pi\\\")` … otherwise the claude shape — today's absent-hook default is \"silently ride the claude shape\", the exact failure DESIGN.md ADR 23 records (\"N launchAudit(\\\"grok\\\") 误走 claude 形（borrow 行与真 audit 分叉——修=并 codex 形 servers:null）\"). The doc discloses the test blind spot but leaves both the absent-hook semantics and the required/optional decision for the two cited-miss faces open, while the one-line conclusion sells \"加一条注册表完整性元测试\".",
+     "suggestion": "在 §5.1 列出 (a) 的必需字段全集，写明可选钩子缺失时的派发默认（保持现行 claude 形兜底或显式 throw），并对 `crossSourceClass`/`officialLoginFact` 给出必需或可选的裁定。"
+    },
+    {
+     "defect_id": "het-hetero-r4-09-mcpcolumn-encoding",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§5 建议 第 1 条 策略对象字段清单（:81）对照 §3 表「MCP 列选择」行（:41）",
+     "evidence": "Artifact: \"新增 `agents`（替代平行的 `HARNESS_AGENTS` 表，`HARNESS_AGENTS` 变为由策略对象派生的导出视图）、`mcpColumn`、`auditShape`（`launchAudit` 的 codex/grok/pi 同形 vs claude 形）、`notes`\" and §3: \"`readMcps`（`providers.js:1663`） | `grok` 早退 + `codex`/`pi`/默认三列\". A single `mcpColumn` field is named as a required field whose type (a) asserts, but the doc does not say how the MCP-none leg is encoded in it. Repo: providers.js:1671-1672 `if (app === \\\"grok\\\") return {};` / `const col = app === \\\"codex\\\" ? \\\"enabled_codex\\\" : app === \\\"pi\\\" ? \\\"enabled_pi\\\" : \\\"enabled_claude\\\";` — grok's early return exists precisely so grok \"never reads a claude-column\" (comment :1664-1666). With `mcpColumn` alone, \"leg has no MCP surface\" (null/empty) and \"new leg forgot the field\" (undefined) are distinguishable only if the value space is defined, which the doc leaves open.",
+     "suggestion": "写明 `mcpColumn` 的取值域（列名字符串 | 显式 null = 无 MCP 面）及 (a) 对 null 的类型断言。"
+    },
+    {
+     "defect_id": "het-hetero-r4-10-poolprovision-trigger",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "§3 其他结构性事实 第 4 条（:59）与 §5 触发阈值路线 第 8 行（:94）",
+     "evidence": "Artifact: \"属已知的隐式字符串契约（optimization 建议 6 曾有记录）\" and \"**Pi 轮之后**下一次再动 `poolProvisionArgv` 的 launch 脚本形状契约 | 用结构化传递（环境变量/参数文件）替代正则重解析，同时更新 rig pin；Pi 轮已为第二种 handoff 形打过补丁，作为该触发事件的分界（该轮目标是新增腿，结构化改造未做）\". The cited source's own un-park condition is \"方向：环境变量或参数文件传递。触 join 脚本契约，需 rig 重钉；除非近期动供给脚本，否则挂起。\" (docs/optimization-recommendations.md:41) — touching the provisioning script is the trigger, and the Pi round did touch it (`git show d70b624 -- provider-menu/mods/provider-menu/providers.js` hunk `@@ -2588 +2898,2 @@ export async function poolProvisionArgv(machine, poolId, install, launchArgv, agentLabel) {`, now providers.js:2898-2899). The doc re-anchors the trigger to \"the next touch after the Pi round\" with a rationale, but does not flag that its threshold is narrower than the cited source's condition, which the Pi round already met.",
+     "suggestion": "在该行补一句：建议 6 的解挂条件是「动供给脚本」，Pi 轮已触及；本评估把触发重锚到「下一次再动」是本评估自己的收窄判断。"
+    },
+    {
+     "defect_id": "het-hetero-r4-11-copy-plane",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§5 触发阈值路线 第 4 行（:90）",
+     "evidence": "Artifact: \"`providers.js` >4500 行，或跨面改动频繁冲突 | 按平面拆模块（handoff/bus/harness/copy），同步孪生复制与 rig 自同步\". The row's trigger is providers.js's size, but providers.js has no copy plane: its structure header (providers.js:4-9) reads \"Structure: one STRATEGY per harness (claude, codex, …) registered in HARNESS.\" … \"Shared plumbing (DB query, live-file reads, extras, rc mode) lives here as the context; readProviders/launchArgv are thin dispatchers.\"; the session-copy code (findClaudeSession/findCodexSession/placeClaudeSession/placeCodexSession/resumeArgs) lives in provider-menu/mods/provider-menu/migrate.js:65/81/507/547/624 and main.js:1093/:1261, and providers.js only exports the `officialSessionRoot` seam for it (\"Exported for migrate.js\", :251). The other disjunct, 「跨面改动频繁冲突」, has no stated measure.",
+     "suggestion": "把 copy 平面改述为 migrate.js/main.js 侧（不在 providers.js 拆分范围内），并给「频繁冲突」一个可测口径或删去该析取项。"
+    },
+    {
+     "defect_id": "het-hetero-r4-12-review-no-drift",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "§1 现状 第 6 条「孪生包纪律」（docs/architecture-pattern-assessment.md:23）",
+     "evidence": "Artifact: \"两份 `providers.js` 当前字节一致（`cmp` 相等；`scripts/rig/test.mjs` 首断言直接比对并在漂移时 exit）；REVIEW 历史记录无漂移（历史由 REVIEW/git 存档）\". The current-state half is verified (cmp: identical; scripts/rig/test.mjs:24-26 compares the twins and exits). The history half is literally contradicted by REVIEW.md:580 (Pass 106): \"**变异三连**（先提交 37ac78b 后变异——上轮教训第三次生效）：gate 去 !card.current、ccOverrideDir 弃覆盖、twin 漂移——全 RED，语义钉在双侧同步变异下咬合（单侧变异先撞孪生字节钉）；恢复后 129/129 EXIT=0\" — a recorded twin drift, deliberate (RED-first mutation) and restored. (Keyword search of REVIEW.md for 漂移/不一致/twin; not a full read of the history.)",
+     "suggestion": "改为「REVIEW 历史无未恢复的漂移（Pass 106 记有一次故意的 twin 变异，已恢复）」。"
+    },
+    {
+     "defect_id": "het-hetero-r4-13-rig-not-executed",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "§2 增长事实与轨迹 第 1 条（docs/architecture-pattern-assessment.md:28）",
+     "evidence": "Artifact: \"rig **4460 行 / 182 组**（行数可由当前文件复核；182 组为 `REVIEW.md` Pass 116 记录的 rig 输出；提交数、diffstat 由 git 记录取得）\". I confirmed 4460 lines by `wc -l` and the record \"rig 182/0\" in REVIEW.md:592, but did not execute scripts/rig/test.mjs, so the current pass count and the live behavior of the twin pin / exit-99-replaced-by-argv-text assertion (rig:1587 `assert(!JSON.stringify(argv1).includes(\\\"mk-rig\\\"), \\\"the admin key never appears anywhere in the launch\\\")`) are verified only as records, not as runs.",
+     "suggestion": "如需把 182 组当作当前事实而非记录，附一次 rig 运行输出。"
+    }
+   ],
+   "dispositions": [
+    {
+     "defect_id": "F1-migrate-hook-unreachable",
+     "action": "fixed",
+     "note": "verified main.js:1063 focus.app→APP_OF lookup and OSC 7501 app 'pi'; removed item 2 from §5 now list (consolidation is item 1 only, behavior-free), and trigger row 首次 grok/pi 会话复制 now requires APP_OF/harness-key resolution + honest refusal together with find/place/resume; §4 row and frame C5 updated."
+    },
+    {
+     "defect_id": "F2-exit-99-fossil",
+     "action": "fixed",
+     "note": "verified rig has argv text assertions (mk-rig absent) and review records exit-99 as fossil; §4 wording now 'rig 文本/argv 断言（admin key 不得现于 launch argv）' and §5 guide-sync notes fixing guide-harness line 48 same fossil."
+    },
+    {
+     "defect_id": "F3-officialfact-optional-existence-check",
+     "action": "fixed",
+     "note": "mapping now says not-current login fact caught by per-leg fixture; existence check on officialLoginFact only if promoted to required field; otherwise covered by the stated optional-hook blind spot."
+    },
+    {
+     "defect_id": "F4-sourcedetect-boolean-claim",
+     "action": "fixed",
+     "note": "verified providers.js:2226-2233 returns object with ccswitch tri-state true/false/null and magpie boolean; §3 corrected."
+    },
+    {
+     "defect_id": "F5-borrowdialog-anchor-label",
+     "action": "fixed",
+     "note": "verified method defs at panel main.js:1577 / agent-menu main.js:324 and Pi copy branch at 1622/368; §3 UI row now labels both separately."
+    },
+    {
+     "defect_id": "F6-pass91-attribution",
+     "action": "fixed",
+     "note": "verified REVIEW Pass 91 title = 建议2+3 (c) round; §1 now attributes Pass 91 to 建议 2 and separately notes 建议 3 readFailureKind/managerRefusalNote same round."
+    },
+    {
+     "defect_id": "F7-per-leg-cost-unsupported",
+     "action": "fixed",
+     "note": "§2 now labels cost attribution as 推断（非分项耗时实测）."
+    },
+    {
+     "defect_id": "F8-metatest-exemption-underspecified",
+     "action": "fixed",
+     "note": "narrowed meta-test (b) to dispatch comparison literals (app ===/app !==/bApp ===) so appTypes 'grokbuild' and HARNESS_AGENTS 'cursor' are outside scanned vocabulary by definition; exemption list now includes main.js:1095 alongside :1093/:1261/migrate.js:624 and borrowDialog 1622/368."
+    },
+    {
+     "defect_id": "F9-commit-history-coverage",
+     "action": "rejected",
+     "note": "coverage closed by orchestrator git execution: rev-list count 97, git show numstat dc49730/d70b624, commit hashes/ADR dates verified; artifact labels git-derived figures as git-record-derived."
+    },
+    {
+     "defect_id": "F10-twin-byte-identity-coverage",
+     "action": "rejected",
+     "note": "coverage closed by orchestrator cmp output (cmp-ok, exit 0) on provider-menu/agent-menu providers.js; artifact states current cmp equality and rig first assertion source."
+    },
+    {
+     "defect_id": "F11-section7-trigger-summary-gap",
+     "action": "fixed",
+     "note": "§7 parenthetical now includes 跨面改动频繁冲突, 第三处对话框镜像, and framework-proposal refusal condition."
+    },
+    {
+     "defect_id": "het-hetero-r4-01-trigger-row4",
+     "action": "fixed",
+     "note": "verified trigger table row numbering: structured poolProvisionArgv refactor is the 8th row not row 4; artifact now names the row by label 'Pi 轮之后下一次再动 poolProvisionArgv'."
+    },
+    {
+     "defect_id": "het-hetero-r4-02-third-bus-surface",
+     "action": "fixed",
+     "note": "verified additional source literal sites in panel/agent-menu; trigger row 3 now states category: all source literal comparisons/presentation branches in both UIs (examples listed incl panel srcLabel/noPools/mcpRow/poolRow, agent-menu Reading/label/src branches) and notes cc-switch fall-through mislabel."
+    },
+    {
+     "defect_id": "het-hetero-r4-03-face-count-scope",
+     "action": "fixed",
+     "note": "verified d70b624 adds borrowDialog bApp==='pi' branch in both UIs; unified count to 8 faces (provider 7 + UI copy 1) in §3, §5 row1, §7 and frame C3/C5."
+    },
+    {
+     "defect_id": "het-hetero-r4-04-axiomatic-majority",
+     "action": "fixed",
+     "note": "verified §7.1 lists independent/quasi points without '多数' quantifier and top matrix 3.1 is coupled; artifact now labels the majority statement as assessment summary grounded in §3/§4 matrices and keeps §7.1's verbatim supported claim (unique medium+ residual)."
+    },
+    {
+     "defect_id": "het-hetero-r4-05-migrate-hook-now-round",
+     "action": "fixed",
+     "note": "removed migrate? from §5 item 1 required/optional field list; it belongs only to migration trigger row where APP_OF/harness-key resolution is added."
+    },
+    {
+     "defect_id": "het-hetero-r4-06-grok-numstat-note",
+     "action": "fixed",
+     "note": "verified dc49730 total includes docs/research; Grok bullet annotation now '含文档与研究：整提交总数，除上列四个代码文件外含 guides/research/records' matching Pi bullet."
+    },
+    {
+     "defect_id": "het-hetero-r4-07-agent-app-type",
+     "action": "fixed",
+     "note": "verified gpui-kit.d.ts declares AgentInfo.app (PaneInfo.app separate); artifact corrected to AgentInfo.app."
+    },
+    {
+     "defect_id": "het-hetero-r4-08-optional-hook-default",
+     "action": "fixed",
+     "note": "enumerated required fields (title/appTypes/mergeCommon/classify/launch/agents/mcpColumn/auditShape/notes/crossSourceClass/officialLoginFact), promoted crossSourceClass/officialLoginFact to required, defined optional hook defaults (poolLaunch? claude-shaped env fallback documented; officialSessionRoot? null; applyOfficial? existing module behavior) and stated no silent cross-leg audit shape."
+    },
+    {
+     "defect_id": "het-hetero-r4-09-mcpcolumn-encoding",
+     "action": "fixed",
+     "note": "defined mcpColumn value domain: string column name or explicit null = no MCP surface (grok early return = null), undefined fails; (a) asserts string|null."
+    },
+    {
+     "defect_id": "het-hetero-r4-10-poolprovision-trigger",
+     "action": "fixed",
+     "note": "added explicit note that optimization suggestion 6's unpark condition ('touch provisioning script') was already met by Pi round; next-touch re-anchoring is this assessment's own narrowing judgment."
+    },
+    {
+     "defect_id": "het-hetero-r4-11-copy-plane",
+     "action": "fixed",
+     "note": "verified providers.js has no copy plane (copy lives in migrate.js/main.js); split planes now handoff/bus/harness/copy text tables with migrate/main outside scope; replaced vague frequent-conflict disjunct with measurable 'single feature touches >6 unrelated methods across providers.js and main.js'."
+    },
+    {
+     "defect_id": "het-hetero-r4-12-review-no-drift",
+     "action": "fixed",
+     "note": "verified REVIEW Pass 106 records deliberate twin mutation restored; artifact now says no unrecovered drift (Pass 106 deliberate mutation recovered) and current cmp equality."
+    },
+    {
+     "defect_id": "het-hetero-r4-13-rig-not-executed",
+     "action": "rejected",
+     "note": "coverage disclosure closed by orchestrator run of node scripts/rig/test.mjs: 182 ok groups exit 0 at d70b624; artifact labels 182 groups as REVIEW Pass 116 record and does not need to re-run in review leg."
+    }
+   ]
+  },
+  {
+   "round": 5,
+   "same_source_findings": 4,
+   "hetero_findings": 8,
+   "hetero_degraded": false,
+   "blockers": 2,
+   "verdict": "rewrite",
+   "findings": [
+    {
+     "defect_id": "F1-code-anchors-unverified",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §1, §3",
+     "evidence": "Reviewer read DESIGN.md and artifact only; did not Read/Grep the four JS files; verdict withheld pending source-grounding pass.",
+     "suggestion": "Re-run with source-grounding pass over the four JS files."
+    },
+    {
+     "defect_id": "F2-growth-facts-unverified",
+     "severity": "coverage",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md §2",
+     "evidence": "Line counts and commit numstats not checked; toolset has no git channel.",
+     "suggestion": "Route commit claims to git-capable oracle; verify line counts and 182 groups."
+    },
+    {
+     "defect_id": "F3-methodology-inputs-unverified",
+     "severity": "coverage",
+     "kind": "authority-chain-break",
+     "location": "docs/architecture-pattern-assessment.md §1/§4/§5/§6",
+     "evidence": "Reviewer did not open optimization-recommendations.md, REVIEW.md, guide-harness.md, guide-bus.md, axiomatic-design-analysis.md; DESIGN ADRs 23/29 corroborated miss history and dates.",
+     "suggestion": "Verify quoted sections/lines in those docs."
+    },
+    {
+     "defect_id": "F4-twin-and-UI-claims-unverified",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §1/§3",
+     "evidence": "Reviewer did not check twin byte-identity, Object.keys(HARNESS) lift points, APP_OF/migrate coverage, borrowDialog mirror.",
+     "suggestion": "Ground those claims in twin files and rig source."
+    },
+    {
+     "defect_id": "het-r5-hetero-1",
+     "severity": "blocker",
+     "kind": "contradiction",
+     "location": "§7 边界与待实测项 第 2 条（docs/architecture-pattern-assessment.md:107），对照 §5 触发阈值路线表 providers.js 拆分行（:90）",
+     "evidence": "§5 表：「`providers.js` >4500 行，或单次功能需跨 `providers.js` 与 `main.js` 改 >6 个不相关方法」。§7 却记为：「其余触发条件（第三条 bus、providers.js >4500 行/跨面改动频繁冲突、main.js >2500 行/第三处对话框镜像、首次 grok/pi 会话复制、Pi 轮后下一次 poolProvisionArgv 契约改动、双包功能分叉，以及第 6 条 harness/第 4 条源前对框架级提案的拒绝条件）仍是预期。」同一触发的第二个析取项两处不同：表里是可数的「单次功能…改 >6 个不相关方法」，§7 里是全文未定义的「跨面改动频繁冲突」（全文 grep 无定义、无阈值）。§7 是「哪些阈值仍是预期」的账目，却记了一条表里已不存在的条件。",
+     "suggestion": "把 §7 改成与表一致的「providers.js >4500 行/单次功能跨 providers.js 与 main.js 改 >6 个不相关方法」。"
+    },
+    {
+     "defect_id": "het-r5-hetero-2",
+     "severity": "blocker",
+     "kind": "contradiction",
+     "location": "§5 第 1 条「可选钩子与缺省语义」（docs/architecture-pattern-assessment.md:81）",
+     "evidence": "文档：「`officialSessionRoot?`（缺省 `null`，不放置 copied session）」，而同条开头称这是「无行为变化的小收紧」。源码相反：providers.js:3096-3098 注释「migrate.js consumes this, null means the default placement」；migrate.js:505-508「null (every keyed card, and the plain official leg) keeps the default home, byte-identical to the pre-official placement.」/`const home = sessionRoot ?? (await machineHome(dstMachine)) + \"/.claude\";`（codex 侧 migrate.js:545-547 同）。即 null = 会话照常落到默认家，不是「不放置」；按文档字面实现缺省就会改行为，与本条自己的「无行为变化」冲突。",
+     "suggestion": "缺省语义改为「缺省 `null` = 沿用默认落盘根（与当前 officialSessionRoot 的 null 语义一致）」。"
+    },
+    {
+     "defect_id": "het-r5-hetero-3",
+     "severity": "warning",
+     "kind": "coverage-gap",
+     "location": "§5 触发阈值路线表「第三条 credential source」行（docs/architecture-pattern-assessment.md:89）",
+     "evidence": "文档：「同时覆盖两 UI 文件中全部 source 字面比较/呈现分支（不只 `agent-menu/main.js:110` 的 `src === \"magpie\" ? \"gateway\" : \"cc-switch\"` 与 `:188/:259`、panel `main.js:482/:518` 的 `panelSource(...) === \"magpie\"`，还包括 panel 的 `srcLabel()`/noPools/`mcpRow`/`poolRow` 呈现门（如 `main.js:335/:388/:1963-1965`）与 agent-menu 的 `this.src === \"gateway\"/\"cc-switch\"` 呈现分支（如 `:273-274/:298`）」。仓库里同类门还有：panel main.js:350 `this.poolStatusRow = this.source === \"magpie\" && pool ? await poolStatus(machine, pool) : null;`、:1905 `if (!this.isToggle && !this.dialog && this.source === \"magpie\" && !this.autoRefreshing`、:1953 `.when(this.source !== \"magpie\", el => el.child(h_flex().id(\"refresh\")`、:1975 `.when(unix && !this.note && this.source === \"magpie\" && Object.keys(visiblePoolProfiles(machine)).length === 0,`、:1977 同式取反；agent-menu main.js:112 `if (src === \"magpie\") {`、:280 `const empty = this.src === \"gateway\"`。既然声明「全部」，锚点清单应可当工单用。",
+     "suggestion": "补上 :350/:1905/:1953/:1975/:1977 与 agent-menu :112/:280，或把「全部」改成「下列（示例）」。"
+    },
+    {
+     "defect_id": "het-r5-hetero-4",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§5 第 1 条 rig 元测试 (b) 的豁免清单（docs/architecture-pattern-assessment.md:81）",
+     "evidence": "文档：「未登记 app id 即失败；显式豁免清单（与文档同步）：`APP_OF` 表（`main.js:28`）、session-move 的 `app === \"codex\"` 分支及其提示词（`main.js:1093/:1095/:1261`、`migrate.js:624`）、borrowDialog 的 `bApp === \"pi\"` 文案分支（panel `main.js:1622`、agent-menu `main.js:368`）」。仓库事实：四个文件里全部 `app ===/!==` / `bApp ===` 字面比较只有 providers.js:1671-1672/1925/2712-2730/3062-3171/3246/3254、panel main.js:1093/1095/1261/1622、agent-menu main.js:368、migrate.js:626；豁免项用的字面量（`codex`、`pi`）都是已登记 HARNESS 键（providers.js:2023 `export const HARNESS = { claude: claudeHarness, codex: codexHarness, grok: grokHarness, pi: piHarness };`），`APP_OF` 表（main.js:28）根本不含比较——「未登记 app id 即失败」的扫描本就不会命中它们，「豁免」在扫描里没有操作语义。文档没说豁免是「扫描跳过」还是「允许保留的 per-app 分支账目」：按前者实现，这些站点将来新增的未登记 id（如 borrowDialog 的 `bApp === \"grok\"`）会逃过 (b)，而文档只声明了「可选钩子缺失」这一盲区。另外 `migrate.js:624` 是 `export function resumeArgs(app, id, prompt) {`，`app === \"codex\"` 比较在 :626。",
+     "suggestion": "写明豁免清单的语义（建议：账目而非扫描跳过），并把 migrate.js 锚点改为 :626。"
+    },
+    {
+     "defect_id": "het-r5-hetero-5",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§5 第 1 条 必需字段全集 / 可选钩子（docs/architecture-pattern-assessment.md:81）",
+     "evidence": "文档只给 `HARNESS_AGENTS` 写了导出兼容：「`agents`（替代平行的 `HARNESS_AGENTS` 表，`HARNESS_AGENTS` 变为由策略对象派生的导出视图）」；对函数值的必需字段「`crossSourceClass`、`officialLoginFact`（后二者按上文漏接史升为必需，避免可选钩子盲区）」与可选钩子只写了缺省（「`applyOfficial?`（缺省沿用当前模块级 `applyOfficial` 行为）」），没说钩子存在时模块级导出如何到达它。仓库里两 UI 都在导入并按 `(…, app)` 形调用模块级函数：panel main.js:473 `if (src !== null && src !== dst && crossSourceClass(p, app) !== \"official\"`、:483 `if (cross && crossSourceClass(p, app) === \"manager\") {`、:513 `const klass = crossSourceClass(p, app);`；agent-menu main.js:184/:189 同形；panel main.js:1231 `const sessionRoot = await officialSessionRoot(m.provider, m.app, dst);`。字段挂上策略对象后 `app` 形参消失，「无行为变化」所依赖的「模块级导出保留为薄分发器」这一步缺失。",
+     "suggestion": "补一句：crossSourceClass/officialLoginFact/officialSessionRoot/applyOfficial/poolLaunch 的模块级导出保留为按 `HARNESS[app]` 分发的薄封装，UI 调用点不改。"
+    },
+    {
+     "defect_id": "het-r5-hetero-6",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§5 第 1 条 必需字段全集 与 rig 元测试 (a)（docs/architecture-pattern-assessment.md:81）",
+     "evidence": "文档：「**必需字段全集（元测试 (a) 断言存在且类型正确）**」，其中「`auditShape`（`launchAudit` 的 codex/grok/pi 同形 vs claude 形）」；取值域只给了 `mcpColumn`（「`undefined` 判失败，(a) 对 `string | null` 断言」）。`auditShape` 是新字段，「同形 vs claude 形」只说明两种形状，没说是标记值、形状对象还是构造函数——(a) 对它「断言类型正确」无法照文档写出；而文档又把该字段当作防静默漂移的守卫（「可选钩子缺省不得静默改走另一腿的审计形状（`auditShape` 是必需字段）」）。`notes`、`agents` 同样没写类型。",
+     "suggestion": "给 `auditShape`（以及 `notes`/`agents`）写出取值域/类型，使 (a) 可实现。"
+    },
+    {
+     "defect_id": "het-r5-hetero-7",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§3 末段（docs/architecture-pattern-assessment.md:52）与 §5 触发阈值路线表第 2 行（:88）",
+     "evidence": "文档：「因此第 5 节把注册表收口从\"阈值触发\"改判为**触发已满足、建议直接排期**（最迟第 5 条 harness 前落地），不再按\"严格新增/相邻缺口\"口径细分计数。」表里再记「与上行合并为排期理由，不再细分计数口径」。「严格新增/相邻缺口」这一计数口径在全文没有定义（grep 无），「改判」所指的先前判断也不在本文档内——读者无法知道被放弃的口径是什么、为何放弃，而它恰是「触发已满足」这一核心判断的收尾理由。",
+     "suggestion": "删掉「不再按…口径细分计数」从句，或用一句话定义该口径并说明弃用理由。"
+    },
+    {
+     "defect_id": "het-r5-hetero-8",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "§1 孪生包纪律（docs/architecture-pattern-assessment.md:23）",
+     "evidence": "文档：「REVIEW 历史无未恢复的漂移（Pass 106 记有一次故意的 twin 变异，已恢复；历史由 REVIEW/git 存档）」。本次只核到：当前两份 providers.js `cmp` 一致；REVIEW.md 中 twin/孪生 与「漂/变异」共现处只有 Pass 106 的「twin 漂移——全 RED，语义钉在双侧同步变异下咬合（单侧变异先撞孪生字节钉）；恢复后 129/129 EXIT=0」。未逐提交遍历 97 个历史提交的树状态来核验「历史无未恢复的漂移」这一全称否定——该否定未能完整核验。",
+     "suggestion": "若保留全称否定，可补一条可复核的证据（如对 `git log -p -- '*/providers.js'` 的 twin 同步性抽查）。"
+    }
+   ],
+   "dispositions": [
+    {
+     "defect_id": "F1-code-anchors-unverified",
+     "action": "rejected",
+     "note": "coverage disclosure; all named anchors were grounded by earlier same-family rounds 1-4 and hetero rounds 1-4 (and orchestrator greps): providers.js symbols/lines match d70b624; artifact §7 already notes anchors are d70b624-time."
+    },
+    {
+     "defect_id": "F2-growth-facts-unverified",
+     "action": "rejected",
+     "note": "coverage disclosure closed by orchestrator: wc -l verified 3321/1992/462/688/4460, rig run 182 ok groups, git rev-list count 97 and git show --numstat verified; artifact labels git-derived figures."
+    },
+    {
+     "defect_id": "F3-methodology-inputs-unverified",
+     "action": "rejected",
+     "note": "coverage disclosure closed by orchestrator/earlier rounds reads: optimization-recommendations 明确不建议/建议3/建议6, REVIEW Pass 91/106/116, guide-harness sections/line48 fossil (confirmed by hetero r4-02/r4-09/r3), axiomatic baseline bca5b46 §7.1 all verified; artifact cites them."
+    },
+    {
+     "defect_id": "F4-twin-and-UI-claims-unverified",
+     "action": "rejected",
+     "note": "coverage disclosure closed by orchestrator cmp (identical), grep of Object.keys(HARNESS) lift points in panel main.js, APP_OF/migrate branches, and borrowDialog mirror; verified in rounds 1-4."
+    },
+    {
+     "defect_id": "het-r5-hetero-1",
+     "action": "fixed",
+     "note": "verified §5 table row versus §7 summary mismatch; §7 now states 'providers.js >4500 行/单次功能跨 providers.js 与 main.js 改 >6 个不相关方法' matching the table."
+    },
+    {
+     "defect_id": "het-r5-hetero-2",
+     "action": "fixed",
+     "note": "verified migrate.js:505-508/545-547 sessionRoot ?? default; §5 optional hook default corrected: officialSessionRoot? null = default placement root (current officialSessionRoot null semantics), not 'do not place'."
+    },
+    {
+     "defect_id": "het-r5-hetero-3",
+     "action": "fixed",
+     "note": "verified additional source literal sites at panel main.js:350/1905/1953/1975/1977 and agent-menu main.js:112/280; trigger row 3 anchor list now includes them."
+    },
+    {
+     "defect_id": "het-r5-hetero-4",
+     "action": "fixed",
+     "note": "verified all comparison literals are registered HARNESS keys and migrate.js comparison is :626 not :624; artifact now defines exemptions as a branch ledger (audited per-app branches allowed temporarily) not scan skips; scan still asserts literals belong to HARNESS keys; migrate.js anchor corrected to :626."
+    },
+    {
+     "defect_id": "het-r5-hetero-5",
+     "action": "fixed",
+     "note": "verified UI calls module-level crossSourceClass/officialLoginFact/officialSessionRoot functions; artifact now states module-level exports remain thin HARNESS[app] dispatchers (plus derived HARNESS_AGENTS) so UI call sites unchanged."
+    },
+    {
+     "defect_id": "het-r5-hetero-6",
+     "action": "fixed",
+     "note": "defined types/value domains: agents:string[], notes:Record<string,string>, auditShape:'codex'|'claude' (launchAudit dispatches only on field, no implicit fallback), mcpColumn:string|null; (a) assertions now specifiable."
+    },
+    {
+     "defect_id": "het-r5-hetero-7",
+     "action": "fixed",
+     "note": "removed the undefined '严格新增/相邻缺口' clause from §3 and '不再细分计数口径' from trigger row 2; conclusions now rest on defined counts only."
+    },
+    {
+     "defect_id": "het-r5-hetero-8",
+     "action": "fixed",
+     "note": "coverage note accepted: softened universal negative to the verified observation (REVIEW records only Pass 106 deliberate recovered twin mutation; full 97-commit history not individually audited); current cmp equality and rig guard stated."
+    }
+   ]
+  },
+  {
+   "round": 6,
+   "same_source_findings": 5,
+   "hetero_findings": 8,
+   "hetero_degraded": false,
+   "blockers": 0,
+   "verdict": "pass",
+   "findings": [
+    {
+     "defect_id": "F1-anchor-count-conflict",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md:50 vs :81 vs C3 claim",
+     "evidence": "Line 50 cites session-move anchors as main.js:1093、:1261-1262、migrate.js:65/81/507/547/624; line 81 cites main.js:1093/:1095/:1261; C3 claim cites main.js:1093, :1261-1266; inconsistent ranges and omitted :1095.",
+     "suggestion": "Fix session-move anchor range to one verified range across line 50 and 81."
+    },
+    {
+     "defect_id": "F2-commit-range-claims",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md:28-32",
+     "evidence": "Commit count/numstat/ADR dates/rig 182 groups are history claims; toolset has no git channel.",
+     "suggestion": "Verify with git show/rev-list."
+    },
+    {
+     "defect_id": "F3-authority-docs-unchecked",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md:24, :81, :102",
+     "evidence": "optimization-recommendations.md and guide-harness.md not opened in this pass; authority assertions unverified.",
+     "suggestion": "Re-read cited authority docs."
+    },
+    {
+     "defect_id": "F4-other-file-anchors-unverified",
+     "severity": "coverage",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md:39-52",
+     "evidence": "providers.js anchors verified matching d70b624; main.js/agent-menu main.js/migrate.js/rig anchors and counts not read in this pass.",
+     "suggestion": "Spot-check other file anchors and line counts."
+    },
+    {
+     "defect_id": "F5-providers-anchors-verified",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md:18-59",
+     "evidence": "All providers.js anchors checked match; remaining unverified subsets disclosed in F2-F4.",
+     "suggestion": "No artifact change; coverage note."
+    },
+    {
+     "defect_id": "het-r6-novel-1",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md:81 — §5 建议 第 1 条，「模块级导出保留为按 HARNESS[app] 分发的薄封装」句",
+     "evidence": "Artifact: \"**模块级导出保留为按 `HARNESS[app]` 分发的薄封装**（`crossSourceClass`、`officialLoginFact`、`officialSessionRoot`、`applyOfficial`；`poolLaunch` 钩子经既有 `launchPool` 导出分派，不新增同名导出；`HARNESS_AGENTS` 为策略对象派生视图），两 UI 调用点不改。\" Source: `applyOfficial` is not a module-level export — providers.js:3242 reads `function applyOfficial(card, app, meta) {` (no `export`) and its only caller is providers.js:3274 `if (row.category === \"official\") applyOfficial(card, app, meta);`. Of the four names only `crossSourceClass` (panel main.js:473/:483/:513, agent-menu main.js:184/:189) and `officialSessionRoot` (panel main.js:1231 only) have UI call sites; `officialLoginFact` is imported by neither UI (panel main.js:7 / agent-menu main.js:11) and is called only at providers.js:3290. So one of the four has no export to preserve and two have no UI call site to leave unchanged.",
+     "suggestion": "把 applyOfficial 改述为「模块内非导出函数（唯一调用点 readProviders）」，并把「两 UI 调用点不改」限定到确有 UI 调用点的 crossSourceClass / officialSessionRoot / HARNESS_AGENTS。"
+    },
+    {
+     "defect_id": "het-r6-novel-2",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "docs/architecture-pattern-assessment.md:81（rig 元测试 (b) 与薄封装句），对照 :79（§5 引言「无行为变化」）",
+     "evidence": "Artifact: \"**建议直接排期一个无行为变化的小收紧（最迟第 5 条 harness 进入 fit gate 之前落地，不单独开大架构轮；§3 的 >5 分派点触发已由 Pi 轮满足）**\" and \"(b) 源码扫描 `providers.js`、`provider-menu/mods/provider-menu/main.js`、`agent-menu/mods/agent-menu/main.js`、`migrate.js` 中的**分派比较字面量**（`app === \\\"…\\\"` / `app !== \\\"…\\\"` / `bApp === \\\"…\\\"`，不做全文件任意字符串扫描，故 `appTypes` 的 `\\\"grokbuild\\\"` 与 `HARNESS_AGENTS` 的 `\\\"cursor\\\"` 不在扫描词汇内），未登记 app id 即失败\". Source: both dispatchers absorb an unregistered id silently — providers.js:3260 `const harness = HARNESS[app] ?? claudeHarness;` (readProviders) and providers.js:3318 the same line in launchArgv — and the UIs do hand ids to them (panel main.js:1106 guards with `Object.keys(HARNESS).includes(app)`). (b) reads only comparison literals, so an unregistered id that is never compared (passed at a call site, or branched via `switch`/`.includes`) is invisible to (a) and (b). The doc does not say what the thin wrappers do when `HARNESS[app]` is undefined, so \"无行为变化\" is undefined for that input and \"未登记 app id 即失败\" holds only for comparison literals.",
+     "suggestion": "给薄封装补一句未登记 id 的语义（保留 `?? claudeHarness` 兜底并说明，或改为响亮失败），并把 (b) 的保证范围写成「比较字面量中的未登记 id」。"
+    },
+    {
+     "defect_id": "het-r6-novel-3",
+     "severity": "warning",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md:89 — §5 触发阈值路线 第 3 行「第三条 credential source」",
+     "evidence": "Artifact: \"同时覆盖两 UI 文件中全部 source 字面比较/呈现分支（锚点：agent-menu `main.js:110` 的 `src === \\\"magpie\\\" ? \\\"gateway\\\" : \\\"cc-switch\\\"`、`:112/:188/:259/:273-274/:280/:298`；panel `main.js:335/:350/:388/:482/:518/:1905/:1953/:1963-1965/:1975/:1977`；任何 `: \\\"cc-switch\\\"` fall-through 都会把第三源误标成 cc-switch）\". Source: a grep of both UI files for \"magpie\" / \"cc-switch\" / \"gateway\" returns sites the anchor list does not carry — panel main.js:635 `.child(div().text_size(10).text_color(t.dim).child(\"cc-switch\"));` (hardcoded row tag); panel main.js:845-846 `.child(tab(\"src-ccswitch\", \"cc-switch\", this.source === \"cc-switch\", this.avail?.ccswitch !== true, cx => pick(\"cc-switch\", cx)))` / `.child(tab(\"src-magpie\", \"magpie\", this.source === \"magpie\", false, cx => pick(\"magpie\", cx)))` (named only by the `sourceTabs` symbol); panel main.js:1783 `if (!rec[m]) { rec[m] = \"magpie\"; setShared(SOURCE, rec); }` (a default-chain write of the source key, the UI side of the 默认链 §3 names); agent-menu main.js:310-311 `: \"gateway\")` / `: p.kind === \"pool-group\" ? \"gateway\" : p.current ? \"current\" : \"\",`. So \"全部\" is not yet exhaustive.",
+     "suggestion": "把 panel :635/:845-846/:1783 与 agent-menu :310-311 补进锚点清单，或把「全部」改为「下列锚点及同文件其余 source 字面站点」。"
+    },
+    {
+     "defect_id": "het-r6-novel-4",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "docs/architecture-pattern-assessment.md:81 — §5 建议 第 1 条，必需字段 crossSourceClass 与「证据到机制的映射」（对照 §3 表「跨源分类」行 :45）",
+     "evidence": "Artifact: \"`crossSourceClass`、`officialLoginFact`（后二者按上文漏接史升为必需，避免可选钩子盲区）\" and \"`crossSourceClass` 漏项——已列为必需字段，(a) 抓“缺字段”，但“字段存在但循环没写某分支”仍需 rig fixture\". Source: crossSourceClass opens with two app-independent early returns that precede every per-app branch — providers.js:3059-3061 `if (card?.kind === \"pool-provider\" || card?.kind === \"pool-group\") return \"pool\";` and `if (card.official === \"plain\" || card.official === \"account-dir\"` … `|| card.official === \"live-home\" || card.official === \"not-current\") return \"official\";`. The doc does not state whether these stay in the thin wrapper or move into each strategy's method; if they move, a leg that omits the official early return misclassifies official cards, which is not the residual blind spot the mapping names.",
+     "suggestion": "写明 pool/official 两个 app 无关早退留在薄封装里还是迁入各策略方法；若迁入，把「official 早退缺失」补进 (a) 之外的 fixture 盲区。"
+    },
+    {
+     "defect_id": "het-r6-novel-5",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "docs/architecture-pattern-assessment.md:92 — §5 触发阈值路线「首次出现 grok/pi 会话复制需求」行",
+     "evidence": "Artifact: \"并补上非 claude/codex 的 app 识别/诚实拒绝句——当前 `APP_OF` 无 grok/pi 键时 `focus.app` 直接落入 app=null，无法到达 `HARNESS[app].migrate`，故识别与拒绝句必须与本触发行同做\". Source: in exactly that situation the code already refuses — main.js:1063-1066 `const app = focus ? APP_OF[focus.app] : null;` / `if (!app) {` / `this.launchNote = \"Copy: the focused terminal is not a Claude Code or Codex session.\";` / `cx.notify(); return;`. The row reads as if no refusal sentence exists, and it no longer says what is missing beyond that generic one (the earlier draft's \"误导文案\" rationale is gone), so the action's necessity is not derivable from the doc.",
+     "suggestion": "改为「把 main.js:1065 现有的通用句换成按 harness 识别的拒绝句」，或一句话说明现有句为何不足。"
+    },
+    {
+     "defect_id": "het-r6-novel-6",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md:23 — §1 现状 第 6 条「孪生包纪律」",
+     "evidence": "Artifact: \"REVIEW 历史记录中 twin 与“漂移/变异”共现已见仅 Pass 106 一次故意的变异（已恢复）；未逐提交核验全部 97 个历史树，当前 cmp 一致且 rig 首断言常态守护。\" Source: a plain co-occurrence scan of REVIEW.md (lines holding twin|孪生 together with 漂|变异) returns nine lines, not one — e.g. REVIEW.md:574 \"两孪生 providers.js：gatewayModels 的 auth_kind/logins 解析删除\" … \"变异验证：驱动删 `model && ` 恰在 :2712 红\"; REVIEW.md:572 \"孪生三路字节一致（mod/twin/rig 副本）\" … \"锚点漂移重钉\"; REVIEW.md:578 \"**实现**（双孪生）\" … \"变异验证（去 grokbuild 死于读取钉）\". Those are other senses (mutation testing, anchor drift), so the intended claim — a twin drift incident only at Pass 106 — holds, but the sentence states a search result a reader re-running it will not reproduce.",
+     "suggestion": "把「共现已见仅 Pass 106」改为「twin 漂移/变异事件仅见 Pass 106；其余 twin 与『漂移/变异』同现处为变异测试、锚点漂移等异义用法」。"
+    },
+    {
+     "defect_id": "het-r6-novel-7",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md:52（§3 末段）与 :88（§5 触发阈值表第 2 行）",
+     "evidence": "Artifact: \"（Grok ADR 23、Pi ADR 29；区别于其间的 harness-code 修整轮 ADR 24/25）\" and \"（§3；其间 ADR 24/25 是既有腿修整轮，不计入）\". Source: DESIGN.md's decision record between ADR 23 and ADR 29 holds five ADRs, not two — also \"**ADR 26 — 本地网关连接便利项(2026-12-15;\", \"**ADR 27 — 本地网关机器绑定与可见性收敛(2026-12-15;\" and \"**ADR 28 — loopback 凭据真相：最小特权 admin 级，launch key 于 loopback 退役（2026-12-15；\", which are gateway rounds rather than 既有腿修整轮. The \"连续两条新增 harness 腿的轮次\" count is unaffected (none of 24–28 is a new-leg round), but the parenthetical's account of \"其间\" is incomplete against the record.",
+     "suggestion": "把「其间 ADR 24/25」改为「其间 ADR 24–28（24/25 既有腿修整、26–28 本地网关轮）均非新增腿轮次，不计入」。"
+    },
+    {
+     "defect_id": "het-coverage-1",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md:28 — §2 增长事实与轨迹 第 1 条",
+     "evidence": "Artifact: \"rig **4460 行 / 182 组**（行数可由当前文件复核；182 组为 `REVIEW.md` Pass 116 记录的 rig 输出；提交数、diffstat 由 git 记录取得）\". Verified in this review: 4460 lines by `wc -l`; 182 `ok(` call sites counted statically in scripts/rig/test.mjs; REVIEW.md:592 records \"rig 182/0\". Not verified: scripts/rig/test.mjs was not executed, so the 182/0 runtime result rests on the REVIEW record plus the static count. All other anchors, git figures, ADRs, REVIEW passes and guide citations named in the artifact were opened and checked.",
+     "suggestion": "如需把 182/0 升为实测，可在收口轮跑一次 `node scripts/rig/test.mjs` 并把结果写进 REVIEW。"
+    }
+   ],
+   "dispositions": [
+    {
+     "defect_id": "F1-anchor-count-conflict",
+     "action": "fixed",
+     "note": "verified main.js session-move lines: :1093 discovery branch, :1095 prompt copy, :1261 placeCodex branch, :1266 launchArgv resume call; unified artifact §3 table, §5 exemption and frame C3 to main.js:1093/:1095/:1261-1266."
+    },
+    {
+     "defect_id": "F2-commit-range-claims",
+     "action": "rejected",
+     "note": "coverage closed by orchestrator git execution (rev-list 97, numstat dc49730/d70b624, ADR dates in DESIGN.md) and rig run 182/0; artifact labels git-derived figures."
+    },
+    {
+     "defect_id": "F3-authority-docs-unchecked",
+     "action": "rejected",
+     "note": "coverage closed by orchestrator reads across rounds and prior hetero checks (optimization-recommendations 建议3/6/明确不建议; guide-harness line 48 fossil and sections; REVIEW Pass 91/106/116)."
+    },
+    {
+     "defect_id": "F4-other-file-anchors-unverified",
+     "action": "rejected",
+     "note": "coverage closed by orchestrator checks of wc -l (1992/462/688/4460), grep anchors in main.js/agent-menu/migrate.js (28/826/1093/1095/1261/1266/1577/1622; 324/368; 65/81/507/547/624/626), and cmp twin equality."
+    },
+    {
+     "defect_id": "F5-providers-anchors-verified",
+     "action": "rejected",
+     "note": "coverage note confirming providers.js anchors match d70b624; no artifact change required."
+    },
+    {
+     "defect_id": "het-r6-novel-1",
+     "action": "fixed",
+     "note": "verified applyOfficial :3242 is non-exported internal, officialLoginFact called only at :3290, only crossSourceClass/officialSessionRoot have UI call sites; rewrite distinguishes exported thin wrappers, internal function, hook via launchPool, and UI call sites."
+    },
+    {
+     "defect_id": "het-r6-novel-2",
+     "action": "fixed",
+     "note": "verified wrappers keep HARNESS[app] ?? claudeHarness fallback; documented preserved fallback semantics and limited (b) guarantee to scanned dispatch comparison literals (pass-through/switch/includes unregistered ids outside scan)."
+    },
+    {
+     "defect_id": "het-r6-novel-3",
+     "action": "fixed",
+     "note": "added panel :635/:845-846/:1783 and agent-menu :310-311 anchors; wording now '锚点及同文件其余 source 字面站点'."
+    },
+    {
+     "defect_id": "het-r6-novel-4",
+     "action": "fixed",
+     "note": "state that crossSourceClass's app-independent pool/official early returns stay in the module wrapper; strategy field handles only per-harness loopback endpoint classification; mapping updated."
+    },
+    {
+     "defect_id": "het-r6-novel-5",
+     "action": "fixed",
+     "note": "migration trigger row now says replace existing generic main.js:1065 refusal sentence with per-harness-aware refusal and explains why existing sentence is insufficient (conflates unsupported migration with unrecognized terminal)."
+    },
+    {
+     "defect_id": "het-r6-novel-6",
+     "action": "fixed",
+     "note": "reworded twin history to 'twin drift/mutation events only Pass 106' and noted other co-occurrences are mutation testing/anchor drift; retained not-individually-audited disclosure."
+    },
+    {
+     "defect_id": "het-r6-novel-7",
+     "action": "fixed",
+     "note": "verified DESIGN ADRs between 23 and 29 are 24-28; both §3 and §5 row now say ADR 24-28 (24/25 trim rounds, 26-28 local gateway rounds) are not new-leg rounds."
+    },
+    {
+     "defect_id": "het-coverage-1",
+     "action": "rejected",
+     "note": "coverage note accepted: orchestrator executed rig 182/0 (exit 0) with unchanged code; artifact labels 182 groups as REVIEW Pass 116 record and notes runtime not re-run by review leg."
+    }
+   ]
+  },
+  {
+   "round": 7,
+   "same_source_findings": 4,
+   "hetero_findings": 5,
+   "hetero_degraded": false,
+   "blockers": 0,
+   "verdict": "pass",
+   "findings": [
+    {
+     "defect_id": "F1-git-derived-growth-facts-unverified",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §2, C2",
+     "evidence": "Commit count, hashes, numstat, commit-range history not verifiable via Read/Grep/Glob (no git channel).",
+     "suggestion": "Verify in git-capable leg."
+    },
+    {
+     "defect_id": "F2-twin-byte-identity-and-rig-size-unverified",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §1/§2, C2",
+     "evidence": "cmp byte-identity and test.mjs 4460-line size not verified in pass; line counts 3321/1992/462/688 and ADR 29 rig 182/0 corroborated.",
+     "suggestion": "Run cmp and wc -l in shell-capable leg."
+    },
+    {
+     "defect_id": "F3-axiomatic-matrix-and-pass91-closures-unverified",
+     "severity": "coverage",
+     "kind": "coverage-gap",
+     "location": "docs/architecture-pattern-assessment.md §1, C5",
+     "evidence": "Axiomatic §3/§4/§7.1 matrix rows and Pass 91 closure attribution not spot-checked in this pass; header baseline and optimization 明确不建议 verified.",
+     "suggestion": "Spot-check cited rows and Pass 91 entries."
+    },
+    {
+     "defect_id": "F4-migrate-anchors-not-branch-sites",
+     "severity": "warning",
+     "kind": "citation-error",
+     "location": "docs/architecture-pattern-assessment.md §3 table row 会话迁移",
+     "evidence": "migrate.js:65/81/507/547/624 are per-harness function declarations, not app-dispatch comparisons; only app comparison is :626; table listed them under 分支面 without labels.",
+     "suggestion": "Label migrate.js anchors as per-harness touch-point functions or cite :626 for the comparison branch."
+    },
+    {
+     "defect_id": "het-novel-1-crosssource-codex-nonloopback-rule",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§5 建议第 1 条（line 81，「crossSourceClass 的两个 app 无关早退…」句）对照 §3 表「跨源分类」行（line 45）",
+     "evidence": "Doc line 81: \"`crossSourceClass` 的两个 app 无关早退（pool 卡、official 卡）留在模块级薄封装内，策略字段只负责 per-harness loopback 端点判定。\" Doc line 45 describes the face as \"official 卡提前返回；`codex`/`grok`/`pi` 各自的 loopback 端点槽 + claude `env.ANTHROPIC_BASE_URL` 兜底\". Source providers.js:3062-3064 (d70b624): `if (app === \"codex\") {` / `if (card.launchable === false || card.reason === \"router\") return \"manager\";` — a per-harness manager rule that is neither an app-independent early return nor a loopback endpoint check. The doc's two-bucket decomposition (wrapper keeps only the two app-independent early returns; strategy field handles only loopback endpoint determination) leaves this codex rule with no home, so implementing line 81 literally would either drop it or leave an `app === \"codex\"` comparison in the wrapper, against the line 79 premise \"无行为变化的小收紧\".",
+     "suggestion": "Name the codex `launchable === false || reason === \"router\"` → manager rule in both places and state which side of the split carries it."
+    },
+    {
+     "defect_id": "het-novel-2-s4-eliminate-claim-vs-applyofficial-allowance",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "§4 候选动作表第 4 行（line 68）对照 §5 建议第 1 条（line 81，模块级导出/薄分发保留句与豁免清单）",
+     "evidence": "Doc line 68 states the action's effect as \"消除散落 `if (app===…)` 与平行的 `HARNESS_AGENTS` 表（`APP_OF` 归迁移触发行，不在本轮）\". Doc line 81 (round-7 text) allows the opposite for applyOfficial: \"`applyOfficial` 是模块内非导出函数（唯一调用点 readProviders），可保留模块逻辑或读策略字段\", and its ledger keeps further comparisons in place (\"账目记录“迁移前允许留在原地的分支”\"; session-move `app === \"codex\"` at main.js:1093/:1095/:1261-1266, migrate.js:626; `bApp === \"pi\"` at panel main.js:1622 / agent-menu main.js:368). Source providers.js:3246 and :3254 — the module logic the doc permits keeping — read `if (app !== \"claude\" && bound && !card.current) {` and `card.official = app === \"claude\" ? (bound ? \"account-dir\" : \"plain\") : \"live-home\";`. So §4 promises elimination of scattered app comparisons while §5 lets at least applyOfficial's two and four UI/migrate comparisons remain, with only APP_OF exempted in §4.",
+     "suggestion": "Narrow §4's wording to the faces actually moved this round, or state that applyOfficial's comparisons may stay."
+    },
+    {
+     "defect_id": "het-novel-3-framework-row-has-no-follow-on-trigger",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§5 触发阈值路线表第 9 行（line 95）对照 结论（line 12）与 §6 第 1 条（line 99）",
+     "evidence": "Doc line 95: \"第 6 条 harness 或第 4 条源之前的框架级提案（DI/插件/store/事件总线） | 拒绝，理由见第 6 节\". Doc line 12 promises \"更重的架构动作应设触发阈值，而非现在落地\". Doc line 99 rejects the same proposals on scale-independent grounds: \"插件架构/DI 容器、事件总线、响应式 store：引入运行时隐式接线与时序耦合，直接冲突 L1「无 emergent coupling」「抽象层级适当」\". The row's trigger is a time window whose only action is a refusal: no row says what the 6th harness or the 4th source triggers, and §6's L1-based rejection gives no reason the refusal would end at that boundary. The heaviest actions the conclusion promises to gate therefore have no positive threshold anywhere in the table.",
+     "suggestion": "State what the 6th harness / 4th source triggers (e.g. a re-evaluation round), or drop the window and keep the L1-based refusal without an expiry."
+    },
+    {
+     "defect_id": "het-novel-4-split-trigger-unit-undefined",
+     "severity": "warning",
+     "kind": "structural-gap",
+     "location": "§5 触发阈值路线表第 4 行（line 90），并见 §7（line 107）",
+     "evidence": "Doc line 90: \"`providers.js` >4500 行，或单次功能需跨 `providers.js` 与 `main.js` 改 >6 个不相关方法\". The doc defines the other countable trigger explicitly (line 87: \"定义：分支点或 per-app 表项均计——Pi 轮 provider 行 7 面 = 5 处分支 `readMcps`/`launchAudit`/`launchPool`/`crossSourceClass`/`officialLoginFact` + 2 个表项 `HARNESS_AGENTS`/`cardNote`；UI 侧借用弹窗 Pi 文案分支另计 1 面，共 8 面\"), but gives no counting rule for \"不相关方法\": what counts as a method, what makes two methods \"不相关\", and whether the count is per file or across both. The second disjunct of the trigger for the heaviest structural action (splitting providers.js) cannot be evaluated as written.",
+     "suggestion": "Define the unit, e.g. distinct module-level functions touched by one change across the two files."
+    },
+    {
+     "defect_id": "het-novel-5-one-vs-two-meta-tests",
+     "severity": "warning",
+     "kind": "contradiction",
+     "location": "结论（一句话）（line 12）对照 §5 建议第 1 条（line 81，rig 元测试两条）",
+     "evidence": "Doc line 12: \"加一条注册表完整性元测试\". Doc line 81: \"rig 元测试两条：(a) 遍历 `Object.keys(HARNESS)` 断言必需字段存在且类型正确，可选钩子缺失不在 (a)/(b) 覆盖内；(b) 源码扫描 `providers.js`、`provider-menu/mods/provider-menu/main.js`、`agent-menu/mods/agent-menu/main.js`、`migrate.js` 中的**分派比较字面量**\". The headline commits to one meta-test; the body specifies two, (a) and (b).",
+     "suggestion": "Make the conclusion say 两条 (or 一组两条) to match §5."
+    }
+   ],
+   "dispositions": [
+    {
+     "defect_id": "F1-git-derived-growth-facts-unverified",
+     "action": "rejected",
+     "note": "coverage closed by orchestrator git execution: rev-list 97, git show --numstat dc49730/d70b624, hashes/ADR dates verified; artifact labels git-derived figures."
+    },
+    {
+     "defect_id": "F2-twin-byte-identity-and-rig-size-unverified",
+     "action": "rejected",
+     "note": "coverage closed by orchestrator cmp (identical) and wc -l test.mjs (4460), plus rig run 182/0; artifact states both."
+    },
+    {
+     "defect_id": "F3-axiomatic-matrix-and-pass91-closures-unverified",
+     "action": "rejected",
+     "note": "coverage closed by orchestrator reads of axiomatic §3/§4/§7.1 and REVIEW Pass 91 (titled optimization 建议2+3 (c) round; agent-menu consent gate + INFO_REQUIRED + pool audit + readFailureKind)."
+    },
+    {
+     "defect_id": "F4-migrate-anchors-not-branch-sites",
+     "action": "fixed",
+     "note": "verified migrate.js lines 65/81/507/547/624 are function declarations, comparison at :626; §3 table now labels them per-harness touch-point functions with app comparison at :626; frame C3 updated."
+    },
+    {
+     "defect_id": "het-novel-1-crosssource-codex-nonloopback-rule",
+     "action": "fixed",
+     "note": "verified providers.js:3062-3064 codex launchable===false||router→manager; §3 table row and §5 sentence/mapping now name codex rule as part of strategy field (wrapper keeps app-independent pool/official early returns only)."
+    },
+    {
+     "defect_id": "het-novel-2-s4-eliminate-claim-vs-applyofficial-allowance",
+     "action": "fixed",
+     "note": "§4 row 4 no longer claims eliminating all scattered app comparisons; now says eliminates parallel HARNESS_AGENTS table while applyOfficial may stay module-level and APP_OF/session-move/borrowDialog copy branches remain in exemption ledger."
+    },
+    {
+     "defect_id": "het-novel-3-framework-row-has-no-follow-on-trigger",
+     "action": "fixed",
+     "note": "added positive trigger row: harness reaches 6 or credential source reaches 4 -> ADR-level architecture re-review (no automatic framework); framework proposals remain default-rejected on L1 grounds; §7 updated."
+    },
+    {
+     "defect_id": "het-novel-4-split-trigger-unit-undefined",
+     "action": "fixed",
+     "note": "defined method-count unit: distinct top-level function/export function/UI class method names touched across providers.js+main.js, counted by identifier (no semantic relatedness judgment), excluding copy/comment-only sync; §5 row and §7 updated."
+    },
+    {
+     "defect_id": "het-novel-5-one-vs-two-meta-tests",
+     "action": "fixed",
+     "note": "conclusion now says a group of two registry-completeness meta-tests matching §5 (a)/(b)."
+    }
+   ]
+  }
+ ],
+ "substantive_converged": true,
+ "coverage": [
+  "core-claims-coverage: 7/7",
+  "cap=7, rounds=7",
+  "intake: narrow, span 4 claim domains, cap declared 7",
+  "operator intervention: 2026-12-16 round-7 hetero reconcile: artifact revised per novel-1..5 (all fixed): crossSourceClass codex router rule named and assigned to strategy field; §4 wording narrowed to permit applyOfficial/ledger branches; split trigger's method-count unit defined; 6th-harness/4th-source re-review trigger added with default-refusal row; conclusion says two meta-tests. Round 7 clean of blockers -> two consecutive clean rounds (r6, r7) reached; substantive convergence judged at run-end.",
+  "operator intervention: 2026-12-16 round-7 same-family reconcile: F4 migrate.js anchors labelled as per-harness touch-point functions with app comparison at :626 in §3 table and claim C3; F1-F3 coverage notes closed by orchestrator git/wc/cmp checks.",
+  "operator intervention: 2026-12-16 maintainer ruling (mid-run, after round 6): 解除轮次上限 — the cap is lifted; rounds may continue past the declared cap 7 (kept as declared in frame/run-start) until substantive convergence (two consecutive rounds without a new blocker) or escalation.",
+  "operator intervention: 2026-12-16 round-6 hetero reconcile: artifact revised per novel-1..7 + coverage-1 (7 fixed + coverage rejected): wrapper/UI-call-site statement precise (applyOfficial non-exported, officialLoginFact internal, poolLaunch via launchPool, fallback preserved, crossSourceClass app-independent early returns in wrapper); (b) scope stated; third-bus anchors extended; twin/ADR-parenthetical wording fixed; migration trigger reworded around existing generic refusal. Frame C5 refreshed.",
+  "operator intervention: 2026-12-16 round-6 same-family reconcile: F1 anchor range unified to main.js:1093/:1095/:1261-1266 across §3 table, §5 exemption and claim C3; F2-F5 coverage notes closed by orchestrator git/cmp/file checks.",
+  "operator intervention: 2026-12-16 round-5 hetero reconcile: artifact revised per r5-hetero-1..8 (all fixed/coverage noted); §7 trigger summary aligned to table; officialSessionRoot? null = default placement root; third-bus anchor list completed; exemption semantics = branch ledger not scan skip with migrate.js:626; field types audited; module-level thin dispatcher wrappers stated; undefined counting rule clause removed; twin-history full-negative softened. Frame C5 refreshed.",
+  "operator intervention: 2026-12-16 round-5 claims refresh (pre-spawn): C4 sourceDetect probe-object/tri-state wording aligned to reconciled artifact; prompt rebuilt.",
+  "operator intervention: 2026-12-16 round-4 round-end checkpoint fired (p0-hat 0.25 < 1/3). Orchestrator ruling: NO SPLIT — one ~150-line storyline; splitting would duplicate the seam and cost more than continuing inside the declared cap 7; blocker count fell 2→2→2→0, round 4 clean; continue to round 5 for the two-consecutive-clean-rounds prong within cap 7.",
+  "operator intervention: 2026-12-16 round-4 hetero reconcile: artifact revised per hetero-r4-01..13 (12 fixed, 1 coverage rejected); claims C3/C5 refreshed (8-face count, required-field set incl crossSourceClass/officialLoginFact, mcpColumn string|null, migrate? deferred, poolProvisionArgv trigger narrowed as assessment judgment).",
+  "operator intervention: 2026-12-16 round-4 same-family reconcile: F1 merged honest-migration-refusal into the session-copy trigger (item 2 removed; current copy unchanged); F2 exit-99 fossil replaced by argv assertions; F3 officialLoginFact mapping aligned with optional-hook blind spot; F4 sourceDetect tri-state ccswitch; F5 borrowDialog Pi-copy anchors 1622/368 separated from method anchors 1577/324; F6 Pass 91 attributed to suggestions 2+3; F7 cost-attribution labelled inference; F8 meta-test (b) narrowed to dispatch comparison literals with defined excluded vocabulary (grokbuild/cursor) and main.js:1095 exemption; F11 §7 trigger summary completed. Coverage F9/F10 closed by orchestrator git/cmp execution. Frame C5 refreshed.",
+  "operator intervention: 2026-12-16 round-3 hetero reconcile: artifact revised per r3-novel-1..9 (all fixed, no escalations); claims C5 refreshed (item-1 behavior-free vs item-2 copy-only; APP_OF OSC-7501 key; new-leg-round unit; meta-test scan scope/exemptions; guide-harness readMcps attribution).",
+  "operator intervention: 2026-12-16 round-3 same-family reconcile: F1 wording fixed (HARNESS_AGENTS grok [grok,cursor] vs grokHarness appTypes [grok,grokbuild] separated); F2-F4 coverage notes closed by orchestrator git/cmp/file checks (artifact unchanged for them).",
+  "operator intervention: 2026-12-16 round-2 hetero reconcile: artifact revised per r2-novel-1..7 (all fixed, no escalations); claims C2/C3/C4/C5 refreshed (ADR-date basis instead of commit timestamps; 7-face rule = 5 branch sites + 2 table entries; panelRows magpie-only literal; concrete HARNESS-field shape + meta-test spec; APP_OF deferred to migration trigger).",
+  "operator intervention: 2026-12-16 round-2 claims refresh (reconcile window): C4 split sourceDetect's hardcoded probes from the literal dispatch in activeSource/readCards/panelRows/sourceTabs; artifact also clarifies twin/rig-count provenance and separates result-kind single source from guard-framework rejection.",
+  "operator intervention: 2026-12-16 frame opened by the orchestrator session; artifact docs/architecture-pattern-assessment.md authored for this review; authority DESIGN.md working-tree snapshot taken at open; live code and git history are the factual oracle for all anchors (not infallible authority text).",
+  "operator intervention: 2026-12-16 round-1 reconcile: artifact revised per same-family F1-F3 and hetero novel-1..10 (all fixed; no escalations); claims C2/C3 refreshed to the reconciled artifact (git-show numstat figures, crossSourceClass shape, 7-face trigger satisfied); authority DESIGN.md unchanged.",
+  "run.json present — used as-is (a stale multi-session record would be coverage-disclosed here; single-session dirs never hit it)",
+  "cap provenance: declared 7, record cap 7; the frame's Run log carries the lift marker",
+  "leg counts (sidecar): same-family 7, hetero 7",
+  "transcription provenance: 0 kind remaps at this emission (the tool emits verbatim)",
+  "schema re-validated: OK"
+ ],
+ "stalemate": false,
+ "rightness": "human_confirm_required",
+ "cap": 7,
+ "core_claims": [
+  "C1: The artifact's structural premise holds: the current code already uses lightweight patterns at real variation points — the Strategy+Registry HARNESS map at provider-menu/mods/provider-menu/providers.js:2023 with four strategy objects (claudeHarness :512, codexHarness :1069, grokHarness :1321, piHarness :1606), thin dispatchers readProviders (:3259) and launchArgv (:3313), the unified card seam readCards (:2259, DESIGN.md ADR 16), the handoff channel adapter plantVia/plantSecret/handoffScript/handoffSourced (:155-193), the mandatory INFO_REQUIRED audit sentinel (:3312), and UI sections driven by Object.keys(HARNESS) — so a wholesale design-pattern/abstraction overhaul is not warranted by current structure.",
+  "C2: The growth evidence in the artifact is accurate at d70b624: 97 commits, providers.js 3321 lines, provider-menu main.js 1992, agent-menu main.js 462, migrate.js 688, rig test.mjs 4460 lines / 182 ok groups (REVIEW Pass 116); git-show numstat: grok commit dc49730 = providers.js +200/-7, panel main +30/-17, agent main +32/-6, rig +158/-0 (28 files +1773/-54); pi commit d70b624 = providers.js +349/-18, panel main +5/-3, agent main +2/-0, rig +375/-1 (15 files +1527/-102); ADR dates 2026-12-12 (ADR 23) and 2026-12-15 (ADR 29) show ~3 days between leg rounds, with a labelled inference (not a measured effort split) that per-leg cost is dominated by external fit-gate research/docs/rig rather than internal abstraction friction (commit timestamps not used for duration).",
+  "C3: The scattered per-app dispatch surface list and locations in the artifact are accurate: readMcps (:1663), launchAudit (:1922), cardNote (:2059), launchPool (:2691), crossSourceClass (:3058; includes official early return and claude env.ANTHROPIC_BASE_URL fallback), officialSessionRoot (:3105), officialLoginFact (:3143), applyOfficial (:3242), HARNESS_AGENTS (:2031), plus UI APP_OF (provider-menu/mods/provider-menu/main.js:28), session move (:1093, :1095, :1261-1266; migrate.js per-harness touch-point functions :65/:81/:507/:547/:624, app comparison at :626), and the mirrored borrowDialog (panel main.js:1577 / agent-menu main.js:324); the cited real miss history (grok crossSourceClass ADR 23 B1; Pi poolProvisionArgv handoffSourced shape, anthropic-messages double /v1, grok not-current login fact per ADR 29/REVIEW Pass 116) exists in the repo's records; Pi touched 7 provider faces (5 branch sites + 2 table entries) plus 1 UI borrowDialog Pi-copy branch = 8 faces, satisfying the >5-faces trigger under the defined face-count rule.",
+  "C4: Dual-source dispatch is hardcoded rather than registry-driven: sourceDetect (:2228) hardcodes the two probes and returns a probe object (ccswitch tri-state true/false/null, magpie boolean); activeSource (:2243) and readCards (:2259) branch on the 'cc-switch'/'magpie' literals; panelRows (:2978) tests only the 'magpie' literal with cc-switch as fall-through; panel main.js sourceTabs (:826) hardcodes two tabs; a third bus today would touch UI, presentation, read dispatch, detection and fallback chain, while Repository-style abstraction is not justified for the two existing sources.",
+  "C5: The artifact's recommendation set is coherent with the repo's own methodology record and L1 constitution: no plugin/DI/base-class/factory/DSL/Card-domain-model/Repository/event-bus/MVVM/bundler/guard-framework now; a targeted consolidation of peripheral per-harness faces directly into each HARNESS strategy object (required fields: title/appTypes/mergeCommon/classify/launch/agents/mcpColumn(string|null)/auditShape/notes/crossSourceClass/officialLoginFact; optional hooks with explicit defaults poolLaunch?/officialSessionRoot?/applyOfficial?; migrate? deferred to the migration trigger; HARNESS_AGENTS derived; APP_OF deferred) is a single item with no behavior change; the two-part rig meta-test (required fields over Object.keys(HARNESS) + source scan of dispatch comparison literals app ===/!==/bApp === across providers.js/main.js/agent-menu main.js/migrate.js against HARNESS keys, excluding appTypes/agent-key vocabulary, with explicit exemption ledger (branch ledger, not scan skips) for APP_OF/session-move/borrowDialog bApp copy; fields typed agents:string[], notes:Record<string,string>, auditShape:'codex'|'claude', mcpColumn:string|null; module-level exports remain thin HARNESS[app] dispatchers (crossSourceClass/officialSessionRoot UI call sites unchanged; officialLoginFact internal; applyOfficial module-internal non-export; poolLaunch hook dispatched via launchPool; wrappers keep ?? claudeHarness fallback; crossSourceClass pool/official early returns stay in wrapper); (b) covers unregistered comparison literals only; optional hook officialSessionRoot? null = default placement root) is explicit and its optional-hook defaults/blind spot are stated; explicit trigger thresholds: defined >5 app faces already met by Pi's 8 faces (provider 7 + UI copy 1), two consecutive new-leg rounds with review-caught misses already met (Grok ADR 23, Pi ADR 29), third bus (all source literal comparisons/presentation branches in both UIs), providers.js >4500 lines or cross-plane >6 unrelated methods, main.js >2500 lines or third dialog mirror, first grok/pi session copy (with APP_OF/harness-key resolution and honest refusal), next post-Pi poolProvisionArgv contract change (noting suggestion 6's trigger already touched). Verify against DESIGN.md ADRs and docs/optimization-recommendations.md's 明确不建议 section; flag any contradiction.",
+  "C6: The artifact's minor technical claims are accurate: poolProvisionArgv still regex-parses the launch handoff shape at providers.js:2872; panel and agent-menu borrowDialog are mirrored (panel main.js:1577 / agent-menu main.js:324); migrate.js and APP_OF still cover only claude/codex; the line anchors cited by the artifact match d70b624; the boundary statement (static analysis, thresholds speculative, line anchors rot) is honest.",
+  "C7: The artifact's decision framing is process-axis honest: it does not claim outcome-axis certainty, distinguishes current evidence from speculative thresholds, and its over-design list is justified by the repo's actual L1 red lines (appropriate abstraction level, naming reflects intent, no emergent coupling) and its security/audit/rig constraints rather than by generic style preference."
+ ],
+ "authority_ref": "/home/solosus/dev/ws-ai/herdr-provider-menu/DESIGN.md"
+}
