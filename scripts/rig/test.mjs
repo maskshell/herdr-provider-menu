@@ -29,12 +29,12 @@ process.env.PATH = ROOT + "/bin:" + process.env.PATH; // the codex stub
 // The mod sources exist only after the sync above, so their imports are
 // dynamic (static imports would resolve before the copies land).
 const {
-  slugOf, newId, MARKER, findClaudeSession, findCodexSession,
+  slugOf, newId, MARKER,
   buildManifest, markerManifest, readMarker, writeMarker, targetGate,
-  transferPlan, runTransfer, placeClaudeSession, placeCodexSession,
-  recodeCodexMeta, resumeArgs, targetPlatform, excludedPresent, defaultPrompt,
+  transferPlan, runTransfer, targetPlatform, excludedPresent, defaultPrompt,
   planWantsPack, verifyCopied, readGitBranch, countDrift, packPath, cleanupPacks, splitText,
 } = await import("./migrate.js");
+const prov = await import("./providers.js");
 
 let n = 0;
 const ok = (name) => console.log("ok " + ++n + " - " + name);
@@ -129,8 +129,10 @@ assert.equal(slugOf("/home/a/proj/"), "-home-a-proj");
 ok("slugOf");
 assert.match(newId(), /^hm-/);
 ok("newId shape");
-assert.deepEqual(resumeArgs("claude", "U", ""), ["--resume", "U", "continue"]);
-assert.deepEqual(resumeArgs("codex", "U", "hi there"), ["resume", "U", "hi there"]);
+assert.deepEqual(prov.HARNESS.claude.migrate.resumeArgs("U", ""), ["--resume", "U", "continue"]);
+assert.deepEqual(prov.HARNESS.codex.migrate.resumeArgs("U", "hi there"), ["resume", "U", "hi there"]);
+assert.deepEqual(prov.HARNESS.grok.migrate.resumeArgs("U", ""), ["--resume", "U", "continue"]);
+assert.deepEqual(prov.HARNESS.pi.migrate.resumeArgs("/tmp/s.jsonl", "hi"), ["--session", "/tmp/s.jsonl", "hi"]);
 ok("resumeArgs shapes");
 
 // --- session discovery ----------------------------------------------------
@@ -141,7 +143,7 @@ fs.writeFileSync(A + "/.claude/projects/" + slugOf(WS) + "/old.jsonl", '{"old":1
 fs.writeFileSync(A + "/.claude/projects/" + slugOf(WS) + "/live.jsonl", '{"live":1}\n');
 fs.utimesSync(A + "/.claude/projects/" + slugOf(WS) + "/old.jsonl", new Date(0), new Date(0));
 {
-  const s = await findClaudeSession("A", WS);
+  const s = await prov.HARNESS.claude.migrate.find("A", WS);
   assert.equal(s.uuid, "live");
   assert.equal(s.side, false);
   assert.ok(s.dir.includes(".claude/projects/" + slugOf(WS) + ""));
@@ -150,7 +152,7 @@ fs.utimesSync(A + "/.claude/projects/" + slugOf(WS) + "/old.jsonl", new Date(0),
 fs.mkdirSync(A + "/.claude/projects/" + slugOf(WS) + "/live", { recursive: true });
 fs.writeFileSync(A + "/.claude/projects/" + slugOf(WS) + "/live/ckpt.json", "{}");
 {
-  const s = await findClaudeSession("A", WS);
+  const s = await prov.HARNESS.claude.migrate.find("A", WS);
   assert.equal(s.side, true);
   ok("findClaudeSession side dir detected");
 }
@@ -161,7 +163,7 @@ fs.writeFileSync(A + "/.codex/sessions/2026/11/24/rollout-a.jsonl", codexMeta + 
 fs.writeFileSync(A + "/.codex/sessions/2026/11/24/rollout-b.jsonl", JSON.stringify({ payload: { cwd: "/elsewhere" } }) + "\n");
 fs.utimesSync(A + "/.codex/sessions/2026/11/24/rollout-b.jsonl", new Date(), new Date());
 {
-  const s = await findCodexSession("A", WS);
+  const s = await prov.HARNESS.codex.migrate.find("A", WS);
   assert.equal(s.rel, "./2026/11/24/rollout-a.jsonl");
   ok("findCodexSession matches cwd, skips others");
 }
@@ -286,14 +288,14 @@ await exec("sh", ["-c", 'head -c 300000 /dev/urandom > "$1"', "sh", WS + "/big.b
 
 // --- session placement ------------------------------------------------------
 {
-  await placeClaudeSession("A", await findClaudeSession("A", WS), "B", DST);
+  await prov.HARNESS.claude.migrate.place("A", await prov.HARNESS.claude.migrate.find("A", WS), "B", DST);
   const f = B + "/.claude/projects/" + slugOf(DST) + "/live.jsonl";
   assert.equal(fs.readFileSync(f, "utf8"), '{"live":1}\n');
   assert.equal(fs.readFileSync(B + "/.claude/projects/" + slugOf(DST) + "/live/ckpt.json", "utf8"), "{}");
   ok("claude session + side dir placed under target slug");
 }
 {
-  const id = await placeCodexSession("A", await findCodexSession("A", WS), "B", DST);
+  const id = await prov.HARNESS.codex.migrate.place("A", await prov.HARNESS.codex.migrate.find("A", WS), "B", DST);
   const text = fs.readFileSync(B + "/.codex/sessions/2026/11/24/rollout-a.jsonl", "utf8");
   const head = JSON.parse(text.split("\n")[0]);
   assert.equal(head.payload.cwd, DST);
@@ -301,11 +303,11 @@ await exec("sh", ["-c", 'head -c 300000 /dev/urandom > "$1"', "sh", WS + "/big.b
   assert.equal(head.payload.session_id, "cx1");
   assert.ok(text.endsWith("\n{}\n"));
   assert.equal(id, "cx1");
-  assert.deepEqual(resumeArgs("codex", id, "continue"), ["resume", "cx1", "continue"]);
+  assert.deepEqual(prov.HARNESS.codex.migrate.resumeArgs(id, "continue"), ["resume", "cx1", "continue"]);
   ok("codex rollout recoded (cwd/roots), rest intact; session id threaded to resume argv");
 }
 {
-  const rec = recodeCodexMeta('{"payload":{"cwd":"/a","keep":1}}\nline2\n', "/b");
+  const rec = prov.recodeCodexMeta('{"payload":{"cwd":"/a","keep":1}}\nline2\n', "/b");
   const j = JSON.parse(rec.split("\n")[0]);
   assert.equal(j.payload.cwd, "/b");
   assert.equal(j.payload.keep, 1);
@@ -320,7 +322,7 @@ await exec("sh", ["-c", 'head -c 300000 /dev/urandom > "$1"', "sh", WS + "/big.b
   fs.writeFileSync(A + "/.codex/sessions/2026/11/24/rollout-noid.jsonl",
     JSON.stringify({ payload: { cwd: WS } }) + "\n{}\n");
   let threw = null;
-  try { await placeCodexSession("A", { rel: "./2026/11/24/rollout-noid.jsonl" }, "B", DST); }
+  try { await prov.HARNESS.codex.migrate.place("A", { rel: "./2026/11/24/rollout-noid.jsonl" }, "B", DST); }
   catch (e) { threw = e; }
   assert.ok(threw && /no session id/.test(threw.message), "expected the honest no-id throw");
   assert.ok(fs.existsSync(B + "/.codex/sessions/2026/11/24/rollout-noid.jsonl"), "the session file is still placed");
@@ -823,9 +825,9 @@ ok("targetPlatform on this machine");
     "the fixture is one the unit-counted cut could not write");
   fs.mkdirSync(A + "/.codex/sessions/2026/11/24/", { recursive: true });
   fs.writeFileSync(A + "/.codex/sessions/2026/11/24/rollout-cjk.jsonl", rollout);
-  await placeCodexSession("A", { rel: "./2026/11/24/rollout-cjk.jsonl" }, "B", DST);
+  await prov.HARNESS.codex.migrate.place("A", { rel: "./2026/11/24/rollout-cjk.jsonl" }, "B", DST);
   const landed = fs.readFileSync(B + "/.codex/sessions/2026/11/24/rollout-cjk.jsonl", "utf8");
-  assert.equal(landed, recodeCodexMeta(rollout, DST), "the rollout lands byte for byte, recoded as before");
+  assert.equal(landed, prov.recodeCodexMeta(rollout, DST), "the rollout lands byte for byte, recoded as before");
   assert.equal(JSON.parse(landed.split("\n")[0]).payload.cwd, DST);
   ok("placeCodexSession: a CJK-dense rollout is placed whole (was: write failed)");
 
@@ -4498,6 +4500,7 @@ async function withDeadShm(tmpdir, run) {
       "no-api": "names no wire protocol (api) — add one to the Pi provider in cc-switch first.",
     },
   };
+  const expectedLabels = { claude: "claude session", codex: "codex rollout", grok: "grok session", pi: "pi session" };
   for (const app of keys) {
     const h = prov.HARNESS[app];
     assert.equal(typeof h.title, "string", app + ".title is a string");
@@ -4512,7 +4515,14 @@ async function withDeadShm(tmpdir, run) {
     assert(h.notes && typeof h.notes === "object" && !Array.isArray(h.notes) && Object.entries(h.notes).every(([k, v]) => typeof k === "string" && typeof v === "string"), app + ".notes is Record<string,string>");
     assert.equal(typeof h.crossSourceClass, "function", app + ".crossSourceClass is a function");
     assert.equal(typeof h.officialLoginFact, "function", app + ".officialLoginFact is a function");
-    for (const hook of ["poolLaunch", "officialSessionRoot", "applyOfficial"]) {
+    assert(h.migrate && typeof h.migrate === "object" && !Array.isArray(h.migrate), app + ".migrate is an object");
+    assert.equal(typeof h.migrate.label, "string", app + ".migrate.label is a string");
+    assert(h.migrate.label.length > 0, app + ".migrate.label is non-empty");
+    assert.equal(h.migrate.label, expectedLabels[app], app + ".migrate.label matches the contract");
+    for (const fn of ["find", "place", "resumeArgs"])
+      assert.equal(typeof h.migrate[fn], "function", app + ".migrate." + fn + " is a function");
+    assert.equal(typeof h.officialSessionRoot, "function", app + ".officialSessionRoot is a function");
+    for (const hook of ["poolLaunch", "applyOfficial"]) {
       if (hook in h) assert.equal(typeof h[hook], "function", app + "." + hook + " optional hook is a function when present");
     }
     assert.equal(h.title, expected[app].title, app + ".title matches the contract");
@@ -4522,8 +4532,35 @@ async function withDeadShm(tmpdir, run) {
     for (const [reason, sentence] of Object.entries(expectedNotes[app]))
       assert.equal(prov.cardNote({ name: "X", reason }, app), "X " + sentence, app + " cardNote renders " + reason + " verbatim");
   }
+  // Exact resume argv shapes for all four harnesses (prompt defaults to
+  // "continue"; each returns an argv fragment appended via launchArgv extra).
+  assert.deepEqual(prov.HARNESS.claude.migrate.resumeArgs("U", ""), ["--resume", "U", "continue"], "claude resume argv shape");
+  assert.deepEqual(prov.HARNESS.codex.migrate.resumeArgs("U", "hi there"), ["resume", "U", "hi there"], "codex resume argv shape");
+  assert.deepEqual(prov.HARNESS.grok.migrate.resumeArgs("G", ""), ["--resume", "G", "continue"], "grok resume argv shape");
+  assert.deepEqual(prov.HARNESS.pi.migrate.resumeArgs("/tmp/s.jsonl", "hi"), ["--session", "/tmp/s.jsonl", "hi"], "pi resume argv shape");
   // HARNESS_AGENTS is a derived view of HARNESS[app].agents (single source).
   assert.deepEqual(prov.HARNESS_AGENTS, Object.fromEntries(keys.map(app => [app, prov.HARNESS[app].agents])), "HARNESS_AGENTS derives from HARNESS[app].agents");
+  // OSC 7501 app mapping and the pure copy-start decision helper: every value
+  // is a registered HARNESS key with a migrate strategy; unknown/prototype
+  // app names refuse honestly without touching HARNESS prototype members.
+  assert.deepEqual(prov.APP_OF, { "claude-code": "claude", codex: "codex", "grok-build": "grok", grok: "grok", pi: "pi" }, "APP_OF is the exact OSC 7501 app → harness map");
+  for (const [raw, app] of Object.entries(prov.APP_OF)) {
+    assert(keys.includes(app), "APP_OF[" + raw + "] belongs to HARNESS keys");
+    assert(prov.HARNESS[app].migrate && typeof prov.HARNESS[app].migrate.find === "function", "APP_OF[" + raw + "] resolves a harness with a complete migrate strategy");
+  }
+  assert.deepEqual(prov.copyStartDecision("claude-code"), { app: "claude", note: "" }, "copyStartDecision maps claude-code");
+  assert.deepEqual(prov.copyStartDecision("codex"), { app: "codex", note: "" }, "copyStartDecision maps codex");
+  assert.deepEqual(prov.copyStartDecision("grok-build"), { app: "grok", note: "" }, "copyStartDecision maps grok-build");
+  assert.deepEqual(prov.copyStartDecision("grok"), { app: "grok", note: "" }, "copyStartDecision maps grok");
+  assert.deepEqual(prov.copyStartDecision("pi"), { app: "pi", note: "" }, "copyStartDecision maps pi");
+  assert.deepEqual(prov.copyStartDecision(undefined), { app: null, note: "Copy: the focused terminal is not an agent session." }, "copyStartDecision refuses a non-agent terminal");
+  assert.deepEqual(prov.copyStartDecision("  "), { app: null, note: "Copy: the focused terminal is not an agent session." }, "copyStartDecision treats a blank app report as non-agent");
+  const unsupported = prov.copyStartDecision("opencode");
+  assert.equal(unsupported.app, null, "copyStartDecision refuses an unsupported agent");
+  assert.equal(unsupported.note, "Copy: opencode sessions are not supported yet — Claude Code, Codex, Grok, and Pi can be copied.", "copyStartDecision names the unsupported agent honestly");
+  const proto = prov.copyStartDecision("toString");
+  assert.equal(proto.app, null, "copyStartDecision treats a prototype key as unsupported, not a harness");
+  assert(proto.note.includes("toString") && proto.note.includes("not supported yet"), "copyStartDecision names prototype-key unknown apps too");
   // cardNote renders every strategy note verbatim above; unknown apps/reasons
   // keep the shared fallback sentence.
   assert(prov.cardNote({ name: "X", reason: "mystery" }, "mystery-app").includes("not an env-form API card"), "unknown app/reason keeps the shared fallback sentence");
@@ -4591,12 +4628,9 @@ async function withDeadShm(tmpdir, run) {
   assert.deepEqual([...pvLits].sort(), ["claude", "claude"],
     "providers.js dispatch comparisons are exactly the applyOfficial default's two claude comparisons");
   const EXEMPT_BRANCH_LEDGER = {
-    "provider-menu/mods/provider-menu/main.js": {
-      snippets: ['const APP_OF = { "claude-code": "claude", codex: "codex" };', 'app === "codex"', 'bApp === "pi"'],
-      literals: ["codex", "codex", "codex", "pi"],
-    },
+    "provider-menu/mods/provider-menu/main.js": { snippets: ['bApp === "pi"'], literals: ["pi"] },
     "agent-menu/mods/agent-menu/main.js": { snippets: ['bApp === "pi"'], literals: ["pi"] },
-    "provider-menu/mods/provider-menu/migrate.js": { snippets: ['app === "codex"'], literals: ["codex"] },
+    "provider-menu/mods/provider-menu/migrate.js": { snippets: [], literals: [] },
   };
   for (const [rel, e] of Object.entries(EXEMPT_BRANCH_LEDGER)) {
     const src = fs.readFileSync(path.join(ROOT2, rel), "utf8");
@@ -4609,6 +4643,31 @@ async function withDeadShm(tmpdir, run) {
   }
   assert(scanDispatchLiterals('// app === "unregistered-in-comment"\n').length === 0,
     "the scanner ignores commented dispatch examples (no false positive from documentation)");
+  const panelSrc = fs.readFileSync(path.join(ROOT2, "provider-menu/mods/provider-menu/main.js"), "utf8");
+  assert(panelSrc.includes("copyStartDecision(focus?.app)"), "main.js maps the focused app through the exported copyStartDecision helper");
+  assert(panelSrc.includes("HARNESS[app].migrate.find") && panelSrc.includes("HARNESS[m.app].migrate"),
+    "main.js dispatches session find/place/resume through HARNESS[app].migrate");
+  assert(panelSrc.includes('"Copy: no " + HARNESS[app].migrate.label'), "main.js builds the no-session sentence from the strategy label");
+  assert(!panelSrc.includes("not a Claude Code or Codex session"), "the old generic Claude/Codex-only refusal sentence is gone");
+  // Grok/Pi officialSessionRoot: live-home resolves the leg home, keyed null.
+  {
+    const settingsFile = B + "/.cc-switch/settings.json";
+    fs.mkdirSync(B + "/.cc-switch", { recursive: true });
+    const old = fs.existsSync(settingsFile) ? fs.readFileSync(settingsFile, "utf8") : null;
+    fs.writeFileSync(settingsFile, JSON.stringify({ grok_config_dir: "~/grok-live", pi_config_dir: "/rig/pi-live" }));
+    assert.equal(await prov.officialSessionRoot({ official: "live-home" }, "grok", "B"), B + "/grok-live",
+      "grok officialSessionRoot uses the cc-switch override expansion");
+    assert.equal(await prov.officialSessionRoot({ official: "live-home" }, "pi", "B"), "/rig/pi-live",
+      "pi officialSessionRoot uses piLiveHome's cc-switch override");
+    assert.equal(await prov.officialSessionRoot({ settings: { api_key: "k" } }, "grok", "B"), null,
+      "grok keyed card officialSessionRoot is null (keyed default store)");
+    assert.equal(await prov.officialSessionRoot({ settings: {} }, "pi", "B"), null,
+      "pi keyed card officialSessionRoot is null (keyed default store)");
+    fs.writeFileSync(settingsFile, JSON.stringify({ pi_config_dir: "rel-pi" }));
+    assert.equal(await prov.officialSessionRoot({ official: "live-home" }, "pi", "B"), B + "/rel-pi",
+      "pi officialSessionRoot absolutizes a relative pi_config_dir override against the machine home (launch/pin agree)");
+    if (old === null) fs.rmSync(settingsFile, { force: true }); else fs.writeFileSync(settingsFile, old);
+  }
   // The thin module wrappers stay: crossSourceClass dispatches per strategy
   // after the app-independent pool/official early returns; unknown app falls
   // back to claudeHarness for readProviders/launchArgv/launchPool (behavior kept).
@@ -4636,4 +4695,244 @@ async function withDeadShm(tmpdir, run) {
   await assert.rejects(() => prov.launchAudit({ settings: {} }, "B", "A", "__rig_bad_audit__"), /invalid auditShape/, "launchAudit rejects an unknown auditShape loudly");
   delete prov.HARNESS.__rig_bad_audit__;
   ok("HARNESS-REG: strategy capability fields complete + typed with exact notes/titles, HARNESS_AGENTS derived, dispatch-literal scan (comment-stripped) + exact exemption ledger, prototype-key fallback, invalid auditShape rejection");
+}
+
+// --- Grok / Pi session copy (DESIGN.md ADR 31) -----------------------------
+// Every per-harness find/place/resume lives on HARNESS[app].migrate; keyed
+// Grok/Pi sessions use the mod-owned stable store while official legs keep
+// their live homes. Fixtures are fake homes A/B with real shell execution.
+{
+  const settingsFor = (home, extra) => {
+    fs.mkdirSync(home + "/.cc-switch", { recursive: true });
+    fs.writeFileSync(home + "/.cc-switch/settings.json", JSON.stringify(extra));
+  };
+  settingsFor(A, { grok_config_dir: A + "/grok-live", pi_config_dir: A + "/pi-live", codex_config_dir: A + "/codex-live" });
+  settingsFor(B, { grok_config_dir: B + "/grok-live", pi_config_dir: B + "/pi-live", codex_config_dir: B + "/codex-live" });
+
+  // --- Grok: agent-host sessions/<id>/ with meta.json + binary sqlite ---
+  const GWS = ROOT + "/grok-ws", GDST = ROOT + "/grok-dst", GDST2 = ROOT + "/grok-dst2";
+  const gLive = A + "/grok-live/agent-host/sessions";
+  const gStable = A + "/.herdr-provider-menu/grok/agent-host/sessions";
+  const mkGrok = (base, id, ws, updated) => {
+    const d = base + "/" + id;
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(d + "/meta.json", JSON.stringify({ schemaVersion: 1, sessionId: id, workspacePaths: [ws], updatedAtMs: updated, title: id }));
+    fs.writeFileSync(d + "/session.sqlite", Buffer.from([0, 1, 2, 3, 255, 254, 10, 13, 0]));
+    fs.writeFileSync(d + "/session.sqlite-wal", Buffer.from([9, 8, 7, 0, 255, 1]));
+    fs.writeFileSync(d + "/session.sqlite-shm", Buffer.from([4, 5, 6, 0, 254, 2]));
+    fs.writeFileSync(d + "/usage.json", JSON.stringify({ id }));
+    return d;
+  };
+  mkGrok(gLive, "g-old", GWS, 100);
+  mkGrok(gLive, "g-live", GWS, 200);
+  const gStableDir = mkGrok(gStable, "g-stable", GWS, 300);
+  mkGrok(gLive, "g-other", "/elsewhere", 999);
+  // corrupt and id-less meta must be skipped by find
+  fs.mkdirSync(gStable + "/g-corrupt", { recursive: true });
+  fs.writeFileSync(gStable + "/g-corrupt/meta.json", "{not json");
+  fs.mkdirSync(gStable + "/g-noid", { recursive: true });
+  fs.writeFileSync(gStable + "/g-noid/meta.json", JSON.stringify({ workspacePaths: [GWS], updatedAtMs: 999 }));
+  {
+    const found = await prov.HARNESS.grok.migrate.find("A", GWS);
+    assert.equal(found?.id, "g-stable", "grok find picks the newest matching session across live + stable stores, skipping other cwds/corrupt meta");
+    assert.equal(found?.dir, gStableDir, "grok find returns the source session dir");
+    assert.equal(await prov.HARNESS.grok.migrate.find("A", "/no-such-workspace"), null, "grok find returns null when no workspace matches");
+  }
+  {
+    const id = await prov.HARNESS.grok.migrate.place("A", await prov.HARNESS.grok.migrate.find("A", GWS), "B", GDST, null);
+    const dstDir = B + "/.herdr-provider-menu/grok/agent-host/sessions/g-stable";
+    const meta = JSON.parse(fs.readFileSync(dstDir + "/meta.json", "utf8"));
+    assert.equal(id, "g-stable", "grok place returns the session id");
+    assert.deepEqual(meta.workspacePaths, [GDST], "grok place rewrites meta.json workspacePaths to the target root");
+    assert.equal(meta.sessionId, "g-stable", "grok place keeps the session id");
+    assert.deepEqual([...fs.readFileSync(dstDir + "/session.sqlite")], [...fs.readFileSync(gStableDir + "/session.sqlite")],
+      "grok place copies the binary sqlite file byte-exactly");
+    assert.deepEqual([...fs.readFileSync(dstDir + "/session.sqlite-wal")], [...fs.readFileSync(gStableDir + "/session.sqlite-wal")],
+      "grok place copies a present sqlite WAL sidecar byte-exactly");
+    assert.deepEqual([...fs.readFileSync(dstDir + "/session.sqlite-shm")], [...fs.readFileSync(gStableDir + "/session.sqlite-shm")],
+      "grok place copies a present sqlite SHM sidecar byte-exactly");
+    assert.equal(fs.readFileSync(dstDir + "/usage.json", "utf8"), JSON.stringify({ id: "g-stable" }), "grok place copies sidecar files");
+    ok("grok session copy: keyed placement lands in the stable store with meta rewritten and binary files intact");
+  }
+  {
+    const id = await prov.HARNESS.grok.migrate.place("A", await prov.HARNESS.grok.migrate.find("A", GWS), "B", GDST2, B + "/grok-live");
+    const dstDir = B + "/grok-live/agent-host/sessions/g-stable";
+    const meta = JSON.parse(fs.readFileSync(dstDir + "/meta.json", "utf8"));
+    assert.equal(id, "g-stable", "grok official placement returns the session id");
+    assert.deepEqual(meta.workspacePaths, [GDST2], "grok official placement rewrites workspacePaths");
+    ok("grok session copy: official placement lands under the live home root");
+  }
+  {
+    // mismatch: meta id differs from directory id; descriptor id must also
+    // match the real directory basename; meta id must be path-safe.
+    fs.mkdirSync(gStable + "/g-mismatch", { recursive: true });
+    fs.writeFileSync(gStable + "/g-mismatch/meta.json", JSON.stringify({ sessionId: "other", workspacePaths: [GWS] }));
+    await assert.rejects(() => prov.HARNESS.grok.migrate.place("A", { id: "g-mismatch", dir: gStable + "/g-mismatch" }, "B", GDST, null),
+      /does not match/, "grok place refuses metadata whose sessionId differs from the directory id");
+    fs.mkdirSync(gStable + "/g-descmeta", { recursive: true });
+    fs.writeFileSync(gStable + "/g-descmeta/meta.json", JSON.stringify({ sessionId: "g-descmeta", workspacePaths: [GWS] }));
+    await assert.rejects(() => prov.HARNESS.grok.migrate.place("A", { id: "other", dir: gStable + "/g-descmeta" }, "B", GDST, null),
+      /descriptor id does not match its directory/, "grok place refuses a caller-supplied id that disagrees with the session directory basename");
+    fs.mkdirSync(gStable + "/bad id", { recursive: true });
+    fs.writeFileSync(gStable + "/bad id/meta.json", JSON.stringify({ sessionId: "bad id", workspacePaths: [GWS] }));
+    await assert.rejects(() => prov.HARNESS.grok.migrate.place("A", { dir: gStable + "/bad id" }, "B", GDST, null),
+      /not path-safe/, "grok place rejects an unsafe session id before building the destination path");
+    await assert.rejects(() => prov.HARNESS.grok.migrate.place("A", { id: "g-nometa", dir: gStable + "/g-nometa" }, "B", GDST, null),
+      /read failed/, "grok place refuses a session dir with no meta.json");
+    await assert.rejects(() => prov.HARNESS.grok.migrate.place("A", { id: "g-corrupt", dir: gStable + "/g-corrupt" }, "B", GDST, null),
+      /not JSON/, "grok place refuses malformed meta.json");
+    await assert.rejects(() => prov.HARNESS.grok.migrate.place("A", { id: "g-noid", dir: gStable + "/g-noid" }, "B", GDST, null),
+      /no session id/, "grok place refuses meta.json without a sessionId");
+    ok("grok session copy: corrupt/mismatched/unsafe metadata fails loudly");
+  }
+  {
+    // mtime fallback when a meta has no updatedAtMs: newest mtime wins among
+    // sessions of the same workspace.
+    const GWSM = ROOT + "/grok-ws-mtime";
+    const mOld = mkGrok(gStable, "g-m-old", GWSM, 0);
+    const mNew = mkGrok(gStable, "g-m-new", GWSM, 0);
+    for (const f of ["meta.json", "session.sqlite"]) {
+      fs.utimesSync(mOld + "/" + f, new Date(1000 * 1000), new Date(1000 * 1000));
+      fs.utimesSync(mNew + "/" + f, new Date(5000 * 1000), new Date(5000 * 1000));
+    }
+    // remove updatedAtMs from both meta files so the mtime fallback is used
+    for (const d of [mOld, mNew]) {
+      const m = JSON.parse(fs.readFileSync(d + "/meta.json", "utf8"));
+      delete m.updatedAtMs;
+      fs.writeFileSync(d + "/meta.json", JSON.stringify(m));
+      fs.utimesSync(d + "/meta.json", new Date((d === mOld ? 1000 : 5000) * 1000), new Date((d === mOld ? 1000 : 5000) * 1000));
+    }
+    const fallback = await prov.HARNESS.grok.migrate.find("A", GWSM);
+    assert.equal(fallback?.id, "g-m-new", "grok find falls back to meta.json mtime when updatedAtMs is absent");
+  }
+  {
+    const card = { name: "Rig Grok Copy", settings: { api_key: "sk-rig-grok", base_url: "http://127.0.0.1:3999", model: "grok-4.7" } };
+    const argv = await prov.launchArgv(card, [], "A", "grok", "A", {});
+    const script = String(argv[argv.length - 1]);
+    assert(script.includes('umask 077; mkdir -p "$HOME/.herdr-provider-menu/grok/agent-host/sessions" "$HOME/.herdr-provider-menu/grok/sessions"'),
+      "grok keyed launch creates the mod-owned stable session store with umask 077");
+    assert(script.includes('ln -s "$HOME/.herdr-provider-menu/grok/agent-host/sessions" "$h/agent-host/sessions"')
+      && script.includes('ln -s "$HOME/.herdr-provider-menu/grok/sessions" "$h/sessions"'),
+    "grok keyed launch links the scratch session dirs to the stable store");
+    assert(script.includes("grok session store failed"), "grok keyed launch dies loudly when the stable store cannot be prepared");
+    assert(!script.includes('$HOME/.grok/agent-host/sessions'), "the keyed launch never writes sessions into the live ~/.grok home");
+    const off = await prov.launchArgv({ name: "Rig Grok Official", official: "live-home", settings: {} }, [], "A", "grok", "A", {});
+    const offScript = String(off[off.length - 1]);
+    assert(!offScript.includes(".herdr-provider-menu"), "official grok launch does not touch the keyed stable store");
+    assert(offScript.includes("GROK_HOME='" + A + "/grok-live'"), "official grok launch pins the live home override");
+    ok("grok session copy: keyed launch wires scratch dirs to the stable session store; official launch stays live-home");
+  }
+
+  // --- Pi: JSONL header rewrite, stable flat store + official encoded dir ---
+  const PWS = ROOT + "/pi-ws", PDST = ROOT + "/pi-dst", PDST2 = ROOT + "/pi-dst2";
+  const piSlug = p => "--" + String(p).replace(/\/+$/, "").replace(/^[/\\]/, "").replace(/[/\\:]/g, "-") + "--";
+  const pStable = A + "/.herdr-provider-menu/pi/sessions";
+  const pLiveDir = A + "/pi-live/sessions/" + piSlug(PWS);
+  fs.mkdirSync(pStable, { recursive: true });
+  fs.mkdirSync(pLiveDir, { recursive: true });
+  const piFile = (dir, name, hdr, body) => {
+    const f = dir + "/" + name;
+    fs.writeFileSync(f, JSON.stringify(hdr) + "\n" + (body ?? "").join("\n") + (body?.length ? "\n" : ""));
+    return f;
+  };
+  const piOld = piFile(pStable, "2026-01-01T00-00-00-000Z_pi-old.jsonl",
+    { type: "session", version: 3, id: "pi-old-id", timestamp: "2026-01-01T00:00:00.000Z", cwd: PWS }, ['{"role":"user","content":"old"}']);
+  fs.utimesSync(piOld, new Date(1000 * 1000), new Date(1000 * 1000));
+  const piOther = piFile(pStable, "2026-01-01T00-00-00-001Z_pi-other.jsonl",
+    { type: "session", version: 3, id: "pi-other-id", timestamp: "2026-01-01T00:00:00.000Z", cwd: "/other" }, []);
+  fs.utimesSync(piOther, new Date(9999 * 1000), new Date(9999 * 1000));
+  const piStableFile = piFile(pStable, "2026-12-16T00-00-00-000Z_pi-stable.jsonl",
+    { type: "session", version: 3, id: "pi-stable-id", timestamp: "2026-12-16T00:00:00.000Z", cwd: PWS },
+    ['{"role":"user","content":"stable"}', '{"role":"assistant","content":"ok"}']);
+  fs.utimesSync(piStableFile, new Date(3000 * 1000), new Date(3000 * 1000));
+  const piLiveFile = piFile(pLiveDir, "2026-12-15T00-00-00-000Z_pi-live.jsonl",
+    { type: "session", version: 3, id: "pi-live-id", timestamp: "2026-12-15T00:00:00.000Z", cwd: PWS },
+    ['{"role":"user","content":"live"}']);
+  fs.utimesSync(piLiveFile, new Date(2000 * 1000), new Date(2000 * 1000));
+  fs.writeFileSync(pStable + "/broken.jsonl", "not json\n{}\n");
+  {
+    const found = await prov.HARNESS.pi.migrate.find("A", PWS);
+    assert.equal(found?.id, "pi-stable-id", "pi find picks the newest matching session across stable flat + official encoded dirs");
+    assert.equal(found?.file, piStableFile, "pi find returns the source session file path");
+    fs.utimesSync(piLiveFile, new Date(5000 * 1000), new Date(5000 * 1000));
+    const newest = await prov.HARNESS.pi.migrate.find("A", PWS);
+    assert.equal(newest?.id, "pi-live-id", "pi find also finds sessions in the official encoded-cwd dir");
+    fs.utimesSync(piLiveFile, new Date(2000 * 1000), new Date(2000 * 1000));
+    assert.equal(await prov.HARNESS.pi.migrate.find("A", "/no-such-pi-workspace"), null, "pi find returns null when no workspace matches");
+  }
+  {
+    const dest = await prov.HARNESS.pi.migrate.place("A", { id: "pi-stable-id", file: piStableFile }, "B", PDST, null);
+    assert.equal(dest, B + "/.herdr-provider-menu/pi/sessions/2026-12-16T00-00-00-000Z_pi-stable.jsonl",
+      "pi keyed placement lands flat in the stable session dir and returns the absolute path");
+    const lines = fs.readFileSync(dest, "utf8").split("\n");
+    const hdr = JSON.parse(lines[0]);
+    assert.equal(hdr.cwd, PDST, "pi place rewrites the header cwd to the target root");
+    assert.equal(hdr.id, "pi-stable-id", "pi place keeps the header id");
+    assert.equal(lines[1], '{"role":"user","content":"stable"}', "pi place preserves the transcript body");
+    assert.equal(lines[2], '{"role":"assistant","content":"ok"}', "pi place preserves trailing transcript lines");
+  }
+  {
+    const dest = await prov.HARNESS.pi.migrate.place("A", { id: "pi-live-id", file: piLiveFile }, "B", PDST2, B + "/pi-live");
+    assert.equal(dest, B + "/pi-live/sessions/" + piSlug(PDST2) + "/2026-12-15T00-00-00-000Z_pi-live.jsonl",
+      "pi official placement uses <live>/sessions/<encoded-cwd>/<basename>");
+    const hdr = JSON.parse(fs.readFileSync(dest, "utf8").split("\n")[0]);
+    assert.equal(hdr.cwd, PDST2, "pi official placement rewrites the header cwd too");
+  }
+  {
+    // >1 MiB transcript: base64 chunk path handles it (readTextFile would cap at 1 MiB)
+    const bigBody = "x".repeat(1200 * 1024) + "\n" + "中文尾行\n";
+    const bigText = JSON.stringify({ type: "session", version: 3, id: "pi-big-id", timestamp: "2026-12-16T00:00:00.000Z", cwd: PWS }) + "\n" + bigBody;
+    const bigFile = pStable + "/big.jsonl";
+    fs.writeFileSync(bigFile, bigText);
+    const bigDest = await prov.HARNESS.pi.migrate.place("A", { id: "pi-big-id", file: bigFile }, "B", PDST, null);
+    const bigOut = fs.readFileSync(bigDest, "utf8");
+    assert.equal(JSON.parse(bigOut.split("\n")[0]).cwd, PDST, "pi place rewrites the header of a >1 MiB session");
+    assert(bigOut.endsWith("中文尾行\n") && bigOut.length > 1024 * 1024, "pi place preserves a >1 MiB transcript whole (base64 path, no 1 MiB readTextFile cap)");
+  }
+  {
+    const bad = piFile(pStable, "bad-header.jsonl", {}, []);
+    fs.writeFileSync(bad, "not json\n{}\n");
+    await assert.rejects(() => prov.HARNESS.pi.migrate.place("A", { file: bad }, "B", PDST, null),
+      /header is not JSON/, "pi place refuses a malformed header");
+    const nocwd = piFile(pStable, "no-cwd.jsonl", { type: "session", id: "x" }, []);
+    await assert.rejects(() => prov.HARNESS.pi.migrate.place("A", { file: nocwd }, "B", PDST, null),
+      /carries no cwd/, "pi place refuses a header without cwd");
+    const noid = piFile(pStable, "no-id.jsonl", { type: "session", cwd: PWS }, []);
+    await assert.rejects(() => prov.HARNESS.pi.migrate.place("A", { file: noid }, "B", PDST, null),
+      /no session id/, "pi place refuses a header without an id");
+  }
+  {
+    const card = { name: "Rig Pi Copy", settings: { name: "Rig Pi Copy", baseUrl: "http://127.0.0.1:3999/v1", api: "openai-completions", apiKey: "sk-rig-pi", models: [{ id: "m1" }] } };
+    const argv = await prov.launchArgv(card, [], "A", "pi", "A", {});
+    const script = String(argv[argv.length - 1]);
+    assert(script.includes('(umask 077; mkdir -p "$HOME/.herdr-provider-menu/pi/sessions")'), "pi keyed launch creates the stable session dir with umask 077");
+    assert(script.includes('PI_CODING_AGENT_SESSION_DIR="$HOME/.herdr-provider-menu/pi/sessions"'), "pi keyed launch points session storage at the stable dir");
+    assert(script.includes("-u 'PI_CODING_AGENT_SESSION_DIR'") && script.indexOf("-u 'PI_CODING_AGENT_SESSION_DIR'") < script.indexOf('PI_CODING_AGENT_SESSION_DIR="$HOME/.herdr-provider-menu/pi/sessions"'),
+      "pi keyed launch clears ambient session dir before pinning the stable one");
+    assert(script.includes("pi session store failed"), "pi keyed launch dies loudly when the stable dir cannot be created");
+    const off = await prov.launchArgv({ name: "Rig Pi Official", official: "live-home", settings: {} }, [], "A", "pi", "A", {});
+    const offScript = String(off[off.length - 1]);
+    assert(!offScript.includes(".herdr-provider-menu"), "official pi launch does not touch the keyed stable store");
+    ok("pi session copy: keyed launch uses the stable session dir; official launch stays live-home");
+  }
+
+  // --- Codex keyed placement follows codex_config_dir (find + place) ------
+  {
+    const CWS = ROOT + "/codex-ws";
+    const ovA = A + "/codex-override";
+    fs.mkdirSync(ovA + "/sessions/2026/11/24", { recursive: true });
+    const rollout = JSON.stringify({ payload: { cwd: CWS, session_id: "cx-ov", runtime_workspace_roots: [CWS] } }) + "\n{}\n";
+    fs.writeFileSync(ovA + "/sessions/2026/11/24/rollout-ov.jsonl", rollout);
+    settingsFor(A, { grok_config_dir: A + "/grok-live", pi_config_dir: A + "/pi-live", codex_config_dir: ovA });
+    settingsFor(B, { grok_config_dir: B + "/grok-live", pi_config_dir: B + "/pi-live", codex_config_dir: "rel-codex" });
+    const found = await prov.HARNESS.codex.migrate.find("A", CWS);
+    assert.equal(found?.rel, "./2026/11/24/rollout-ov.jsonl", "codex find searches the codexLiveHome override sessions dir");
+    const id = await prov.HARNESS.codex.migrate.place("A", found, "B", PDST, null);
+    assert.equal(id, "cx-ov", "codex keyed place returns the rollout session id");
+    const landed = B + "/rel-codex/sessions/2026/11/24/rollout-ov.jsonl";
+    assert.equal(fs.readFileSync(landed, "utf8"), prov.recodeCodexMeta(rollout, PDST),
+      "codex keyed place writes under codexLiveHome's resolved override home (relative override path resolves from the machine home; AC6 pins the verbatim launch CODEX_HOME string)");
+    ok("codex session copy: find/place resolve through codexLiveHome (override + relative override)");
+  }
+  ok("session-copy: Grok/Pi find/place/resume, stable stores, metadata rewriting, failures, and launch wiring");
 }

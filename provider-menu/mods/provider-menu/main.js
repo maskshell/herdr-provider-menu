@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, run, shared, setShared, window, checking, props, openOverlay, closeOverlay, knownAgents, layout, agents, panes, hc, exec } from "herdr";
-import { panelRows, panelSource, poolStatus, launchArgv, launchPool, poolLaunchNote, localGatewayProbe, localGatewayDecision, sweepProvisionMemory, handoffAvailable, machinePlatform, poolProfiles, visiblePoolProfiles, isLocalGateway, guardedPools, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote, officialSessionRoot, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
+import { panelRows, panelSource, poolStatus, launchArgv, launchPool, poolLaunchNote, localGatewayProbe, localGatewayDecision, sweepProvisionMemory, handoffAvailable, machinePlatform, poolProfiles, visiblePoolProfiles, isLocalGateway, guardedPools, sourceDetect, activeSource, forgetPool, provisionState, provisionChoice, provisionFresh, rememberProvision, autoProvision, poolProvisionArgv, crossSourceClass, validPoolProfile, BORROW_OK, readFailureKind, managerRefusalNote, EXTRA, RC, SRC, SOURCE, POOLS, MCP, MCPONLY, HOOKS, HARNESS, HARNESS_AGENTS, harnessAgent, cardNote, officialSessionRoot, copyStartDecision, carryPreview, mcpPreviewWords, launchAudit, auditNote } from "./providers.js";
 
 /// A degraded synthesis still launches — this names WHY, so the panel note
 /// reads as information, not as a failure (Pi review: probe-miss and
@@ -13,7 +13,7 @@ const degradedNote = (p, why) =>
   p.name + " launched on a neutral model preamble — " +
   (why === "probe" ? "codex could not be probed on that machine" : "no official catalog entry for it on that machine");
 
-import { MOVE, EXCLUDE, findClaudeSession, findCodexSession, buildManifest, markerManifest, readMarker, writeMarker, targetGate, transferPlan, runTransfer, placeClaudeSession, placeCodexSession, resumeArgs, newId, targetPlatform, excludedPresent, defaultPrompt, verifyCopied, readGitBranch, countDrift, cleanupPacks, slugOf, planWantsPack } from "./migrate.js";
+import { MOVE, EXCLUDE, buildManifest, markerManifest, readMarker, writeMarker, targetGate, transferPlan, runTransfer, newId, targetPlatform, excludedPresent, defaultPrompt, verifyCopied, readGitBranch, countDrift, cleanupPacks, slugOf, planWantsPack } from "./migrate.js";
 
 /// shared() key for the last good read of one harness (instant open, re-check).
 const cacheKey = app => "provider-menu." + app;
@@ -23,9 +23,6 @@ const OPEN = "provider-menu.sections.open";
 /// The last agents each machine reported — the same cache the agent-menu
 /// clone keeps ("new-menu.agents"); the panel reads icons/tints from it.
 const KNOWN = "new-menu.agents";
-
-/// OSC 7501 app names → our harness keys (the focused-agent check).
-const APP_OF = { "claude-code": "claude", codex: "codex" };
 
 /// Run fn after this render settles (cx.spawn hands the body a fresh cx, so
 /// nothing retains the render's own context beyond its callback).
@@ -1060,11 +1057,12 @@ export default class ProviderMenu extends View {
       }
       let focus = null;
       try { focus = (await agents()).find(a => a.focused) ?? null; } catch { focus = null; }
-      const app = focus ? APP_OF[focus.app] : null;
-      if (!app) {
-        this.launchNote = "Copy: the focused terminal is not a Claude Code or Codex session.";
+      const pick = copyStartDecision(focus?.app);
+      if (!pick.app) {
+        this.launchNote = pick.note;
         cx.notify(); return;
       }
+      const app = pick.app;
       const space = spaces().find(s => s.id === focus.space);
       const machine = space?.machine ?? null;
       // The session's folder: the core that runs it lists the terminal's
@@ -1090,9 +1088,9 @@ export default class ProviderMenu extends View {
         this.launchNote = "Copy: could not read the session's folder.";
         cx.notify(); return;
       }
-      const session = app === "codex" ? await findCodexSession(machine, cwd) : await findClaudeSession(machine, cwd);
+      const session = await HARNESS[app].migrate.find(machine, cwd);
       if (!session) {
-        this.launchNote = "Copy: no " + (app === "codex" ? "codex rollout" : "claude session") + " under " + cwd + ".";
+        this.launchNote = "Copy: no " + HARNESS[app].migrate.label + " under " + cwd + ".";
         cx.notify(); return;
       }
       const marker = await readMarker(machine, cwd);
@@ -1257,13 +1255,12 @@ export default class ProviderMenu extends View {
         await writeMarker(src, m.root, { v: 1, id, at: Date.now(), manifest: markerManifest(manifest) });
         await writeMarker(dst, m.target.dir, { v: 1, id, at: Date.now(), manifest: markerManifest(manifest) });
         this.xstat = "placing the session…"; cx.notify();
-        let resumeId = m.session.uuid ?? m.session.id;
-        if (m.app === "codex") resumeId = await placeCodexSession(src, m.session, dst, m.target.dir, sessionRoot);
-        else await placeClaudeSession(src, m.session, dst, m.target.dir, sessionRoot);
+        const mig = HARNESS[m.app].migrate;
+        const resumeToken = await mig.place(src, m.session, dst, m.target.dir, sessionRoot);
         const space = spaces().find(s => s.active);
         const prompt = (m.prompt ?? "").trim() || "continue";
         const info = {};
-        const argv = await launchArgv(m.provider, resumeArgs(m.app, resumeId, prompt), dst, m.app, src, info);
+        const argv = await launchArgv(m.provider, mig.resumeArgs(resumeToken, prompt), dst, m.app, src, info);
         run("tab.new", { name: (harnessAgent(m.app, this.agents)?.name ?? HARNESS[m.app].title) + " (" + m.provider.name + ")", space: space?.id, argv });
         const mvNote = auditNote(info.audit, dst || "this machine");
         if (mvNote) this.notice = mvNote;

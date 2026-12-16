@@ -8,7 +8,7 @@
 
 在 [Herdr](https://github.com/herdrdev/herdr-app) 里启动 Claude Code、Codex、Grok 与 Pi。每次启动使用 [cc-switch](https://github.com/farion1231/cc-switch) 里的一个供应商身份。终端并行运行，互不影响。全局配置保持不变。一个终端跑 DeepSeek，旁边的终端跑 Kimi，都可以。会话也可以连同工作区移到另一台机器，以另一个供应商身份恢复。面板也可以从 magpie 网关取供应商。点一张网关卡，会话即对网关启动，使用网关自己的模型目录。尚未接入网关的机器从同一次点击接入。
 
-Claude Code 与 Codex 已在 sandbox 与真机（macOS、Linux）验证；Grok 已在 sandbox 验证，首次真机启动在下一轮验证；Pi 已在 sandbox rig 与真实 Pi 1.10.0 CLI 的本地 HTTP 探针上验证，首次真机启动在下一轮验证。跨机启动一并验证。网关源已在真机（Claude Code 与 Codex）验证。会话复制已在真机端到端验证。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态。[REVIEW.md](REVIEW.md) 记录验证过程。
+Claude Code 与 Codex 已在 sandbox 与真机（macOS、Linux）验证；Grok 已在 sandbox 验证，首次真机启动在下一轮验证；Pi 已在 sandbox rig 与真实 Pi 1.10.0 CLI 的本地 HTTP 探针上验证，首次真机启动在下一轮验证。跨机启动一并验证。网关源已在真机（Claude Code 与 Codex）验证。Claude Code 与 Codex 的会话复制已在真机端到端验证；Grok 与 Pi 的会话复制已实现并在 rig 验证，首次真机确认安排在下一轮验证。Windows 暂不支持。[DESIGN.md](DESIGN.md) 说明工作原理、设计决策与安全姿态。[REVIEW.md](REVIEW.md) 记录验证过程。
 
 <p><img src="agent-menu/preview.png" width="640" alt="带网关分节的 + 菜单"></p>
 
@@ -47,7 +47,7 @@ sh scripts/p1-install.sh    # 装入 mod、生成以你命名的 main 克隆、�
 - 每机一个 `mcp` 行：跨机启动时把本机为该 agent 勾选的 cc-switch MCP 一并带去。Claude、Codex 与 Pi 各自一个集合。`only mine` 让该会话只用携带集（对 Pi 而言，已信任项目的 `.pi/mcp.json` 仍由 Pi 自己加载）。同机启动不带。Pi 启动还会把目标机自己的 live MCP 服务器种进其 scratch agent dir，使目标机自有集合在 scratch 世界中继续生效。
 - `hooks` 行：默认，跨机启动会把卡片自带的 hooks 从 settings blob 里剥掉。打开则照带。
 - 每次跨机启动都带一次携带路径体检。体检不阻断启动。携带的路径在两台机器上做检查。目标机缺失的会在启动前点名。env 只报键名，永不显示值。
-- 面板最底一行 `COPY SESSION  STAGE ›`：暂存聚焦中的 Claude Code 或 Codex 会话。然后把工作区复制到另一台机器，以该 harness 中任意供应商身份恢复。
+- 面板最底一行 `COPY SESSION  STAGE ›`：暂存聚焦中的 Claude Code、Codex、Grok 或 Pi 会话。然后把工作区复制到另一台机器，以该 harness 中任意供应商身份恢复。其他 agent 终端会按名字拒绝；非 agent 终端则明说不是 agent 会话。
 
 面板记住上次刷新所用的机器。刷新按钮显示该机，并按当前 space 的机器重读。
 
@@ -71,7 +71,7 @@ claude() {
 
 面板底部的这一行把聚焦中的 agent 会话送上复制之路。同机复制同样可行。
 
-1. 聚焦一个 Claude Code 或 Codex 终端，点 `STAGE ›`。卡片标出来源机器与会话的工作区。
+1. 聚焦一个 Claude Code、Codex、Grok 或 Pi 终端，点 `STAGE ›`。卡片标出来源机器与会话的工作区。
 2. 切到目标机器的 space，在那里开一个 shell，`cd` 进一个空目录（首次复制）或上次复制得到的目录（增量更新）。
 3. 在卡片的列表里选中该目录，勾上复选框，点同一 harness 的一个供应商。工作区作为经校验的快照过境。可再生目录留下。其余文件随行，含 `.env` 与凭据。确认弹窗写明随行内容。transcript 落在目标机的 CLI 会找到的位置。会话以所点供应商的身份恢复。首条消息可在确认弹窗里编辑。
 4. 随后的模态窗裁决源端去向：保留，或停掉它的标签。按 Esc 视同保留。
@@ -117,12 +117,12 @@ herdr-app do layout.switch '{"name":"main"}'
 
 - Windows 暂不支持作为 GUI 机或启动目标。启动命令使用 `env`、`bash` 与 `/dev/shm`。从 Windows space 启动会显示解释弹窗。Windows 机器可以作为数据库源，读取它的 cc-switch.db 只需要 sqlite3。
 - 需要本地路由的格式仍只能经 cc-switch 本身运行：它们灰显并注明原因，本 mod 不启动它们。cc-switch 的官方账号卡可以启动——机器上有该账号时，绑定的卡以它自己的账号目录启动；机器上没有时，以一句如实的提示拒绝。
-- 本 mod 不自加 `--dangerously-skip-permissions` 等权限旗标；用户旗标只经记录的 `args` 行进入启动。mod 自建的 argv 词有：迁移恢复 argv、网关 codex 目录覆写、codex 卡 config.toml 覆写，以及 grok/pi 的 scratch 配置启动词。
+- 本 mod 不自加 `--dangerously-skip-permissions` 等权限旗标；用户旗标只经记录的 `args` 行进入启动。mod 自建的 argv 词有：迁移恢复 argv、网关 codex 目录覆写、codex 卡 config.toml 覆写，以及 grok/pi 的 scratch 配置与会话存储启动词。
 - 凭据经交接文件送达 CLI，绝不走命令行。文件为 0600。有 `/dev/shm` 的机器在 `/dev/shm` 下；没有的（macOS）用按用户的临时目录，终端一读即删。被记录的启动命令只含文件路径。向无 RAM 通道机器的跨机首次启动会按机器对弹窗确认。细节见 DESIGN.md §6。
 - 仅存在于 live 设置文件（`~/.claude/settings.json`）里的环境变量键会被逐次启动挡掉。`CLAUDE_CODE_*` 等调优键应配在各供应商上（cc-switch 里），而不是只写在 live 文件里。
-- 携带的 MCP 定义 env 里可含 token。它们与凭据走同一交接。Claude Code 与 Codex 的定义在启动进程存活期间停留在其命令行上，不留记录；Pi 的定义则落在 `$TMPDIR` 下 scratch agent dir 内 0600 的 `mcp.json` 中（与 session 一样在终端退出后留存到系统清理临时目录）。在目标机上，携带集与该机自有定义合并；同名时携带的定义在该会话胜出。
-- Pi 在每发新建的 scratch agent 目录（`$TMPDIR` 下的 `PI_CODING_AGENT_DIR`）中启动：卡片的 `models.json` provider 节点写在那里，key 以环境引用形式出现，会话落在那里，live `~/.pi/agent` 的 extensions、skills、prompts、themes、`AGENTS.md` 与 settings 不加载。MCP 服务器经目标机 live `mcp.json` 种子/携带集进入。按身份稳定的目录留待后续阶段。
-- 会话复制把工作区文件写到目标机磁盘，含 `.env` 与凭据。暂存包与落盘的会话记录按 0600 写入，其余由确认弹窗在运行前写明。复制运行期间，文件内容会短暂出现在接收机的进程列表里。
+- 携带的 MCP 定义 env 里可含 token。它们与凭据走同一交接。Claude Code 与 Codex 的定义在启动进程存活期间停留在其命令行上，不留记录；Pi 的定义则落在 `$TMPDIR` 下 scratch agent dir 内 0600 的 `mcp.json` 中（留存到系统清理临时目录）。在目标机上，携带集与该机自有定义合并；同名时携带的定义在该会话胜出。
+- Pi 在每发新建的 scratch agent 目录（`$TMPDIR` 下的 `PI_CODING_AGENT_DIR`）中启动：卡片的 `models.json` provider 节点写在那里，key 以环境引用形式出现，live `~/.pi/agent` 的 extensions、skills、prompts、themes、`AGENTS.md` 与 settings 不加载。MCP 服务器经目标机 live `mcp.json` 种子/携带集进入。keyed Pi 的会话住在 mod 自有的稳定目录 `$HOME/.herdr-provider-menu/pi/sessions`（`PI_CODING_AGENT_SESSION_DIR`，0700，仅会话），跨启动存活并可复制/恢复；keyed Grok 的会话同样住在 `$HOME/.herdr-provider-menu/grok`（由 scratch `GROK_HOME` 符号链接接入）。official Grok/Pi 仍用各自 live home；keyed 启动不触碰真实 `~/.grok` 与 `~/.pi/agent`。Grok 会话复制支持 2.0.15 的 `agent-host/sessions` 布局；更旧的 `sessions/<encoded-cwd>/<id>/` 目录尚未被发现。
+- 会话复制把工作区文件写到目标机磁盘，含 `.env` 与凭据。暂存包与落盘的会话记录按 0600 写入（Grok 会话目录复制会带上若存在的 sqlite WAL 侧车；运行中会话是尽力快照，条件允许时请在会话空闲时复制）。其余由确认弹窗在运行前写明。复制运行期间，文件内容会短暂出现在接收机的进程列表里。放置的会话载荷在读取时校验字节数、写入后回读比对；不一致会在恢复会话前使复制失败。
 - 无头机上，数据库由你自行解决。`scripts/seed-cc-switch-db.py` 是验证工具，不是建库方式。
 
 ## 延伸阅读

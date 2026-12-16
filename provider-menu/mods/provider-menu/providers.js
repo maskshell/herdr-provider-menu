@@ -99,6 +99,128 @@ function shellQuote(word) {
   return "'" + String(word).replace(/'/g, "'\\''") + "'";
 }
 
+/// ~/.claude/projects encodes the absolute working dir: every "/" becomes
+/// "-" (including the leading one). Observed, not documented — a claude
+/// upgrade that changes this breaks resume-by-slug, loudly.
+export function slugOf(path) {
+  return String(path ?? "").replace(/\/+$/, "").replace(/\//g, "-");
+}
+
+// ---------------------------------------------------------------------------
+// Low-level file transport (shared by session placement and workspace
+// transfer in migrate.js). Every payload rides base64 argv chunks; chunk
+// sizes are multiples of 4 so decode-appends stay aligned.
+
+/// One argv-safe base64 chunk of raw bytes (multiple of 4; MAX_ARG_STRLEN
+/// is 128KB per argument — stay well under with quoting overhead).
+export const B64_CHUNK = 96 * 1024;
+
+/// Which base64 decode flag a machine's base64 speaks, probed once per
+/// machine and cached: GNU/busybox accept -d, BSD traditionally only -D.
+/// Detection is by trying, never by platform name (a brew-installed GNU
+/// coreutils on macOS answers -d; stock BSD answers -D).
+const B64D = {};
+export async function b64dFlag(machine) {
+  const key = machine ?? "";
+  if (key in B64D) return B64D[key];
+  let flag = "-d";
+  for (const f of ["-d", "-D"]) {
+    const t = await exec("sh", ["-c", 'printf %s aGk= | base64 ' + f + ' >/dev/null 2>&1 && printf ok'], { on: machine });
+    if (t.code === 0 && t.stdout.trim() === "ok") { flag = f; break; }
+  }
+  B64D[key] = flag;
+  return flag;
+}
+
+/// Read one file on a machine as base64 (null when unreadable). path is
+/// absolute on that machine (or $HOME-relative — the shell expands it).
+/// Plain `base64 < file` everywhere — no -w0 (GNU only): whatever wrapping
+/// the platform inserts is stripped here, so chunk slicing stays aligned.
+export async function readB64(machine, path) {
+  const r = await exec("sh", ["-c", 'base64 < "$1"', "sh", path], { on: machine });
+  return r.code === 0 ? r.stdout.replace(/\s+/g, "") : null;
+}
+
+/// Write base64 content to one file on a machine (mkdir -p its dir, restore
+/// a non-default mode after).
+export async function writeB64(machine, path, b64, mode) {
+  const dflag = await b64dFlag(machine);
+  for (let i = 0; i === 0 || i < b64.length; i += B64_CHUNK) {
+    const chunk = b64.slice(i, i + B64_CHUNK);
+    const r = await exec("sh", ["-c",
+      'umask 077; d=${1%/*}; [ "$d" = "$1" ] || mkdir -p "$d";'
+      + ' printf %s "$2" | base64 ' + dflag + ' ' + (i === 0 ? ">" : ">>") + ' "$1"',
+      "sh", path, chunk], { on: machine });
+    if (r.code !== 0) throw new Error("write failed: " + path + " (" + (r.stderr || "exit " + r.code) + ")");
+  }
+  if (mode && mode !== "644")
+    await exec("sh", ["-c", 'chmod "$2" "$1"', "sh", path, mode], { on: machine });
+}
+
+/// Read a session payload with a source-size completeness check: the base64
+/// stdout must decode to exactly the file's on-disk byte count (a truncated
+/// exec read fails here instead of silently copying a prefix).
+async function readSessionB64(machine, path) {
+  const r = await exec("sh", ["-c", 's=$(wc -c < "$1" 2>/dev/null) || exit 1; printf "%s\t" "$s"; base64 < "$1"', "sh", path], { on: machine });
+  if (r.code !== 0) return null;
+  const i = r.stdout.indexOf("\t");
+  if (i < 0) throw new Error("could not verify source file size: " + path);
+  const size = Number(r.stdout.slice(0, i));
+  const b64 = r.stdout.slice(i + 1).replace(/\s+/g, "");
+  if (!Number.isFinite(size) || Buffer.from(b64, "base64").length !== size)
+    throw new Error("source read is incomplete: " + path);
+  return b64;
+}
+
+/// Write base64 content and read it back; a truncated or altered target
+/// payload fails loudly before a resume token is returned.
+async function writeVerifiedB64(machine, path, b64, mode) {
+  await writeB64(machine, path, b64, mode);
+  const back = await readB64(machine, path);
+  if (back !== b64) throw new Error("copy verification failed: " + path);
+}
+
+/// One quoted text chunk, counted in BYTES of its quoted form. The kernel
+/// caps a single argv string at MAX_ARG_STRLEN (131,072 on 4KB pages), and
+/// the sh -c script is one string: counted in UTF-16 units, 64K of CJK
+/// quoted to ~192KB and the write failed (review B1).
+const TEXT_CHUNK = 64 * 1024;
+
+/// Cut text into pieces whose shell-quoted form is at most TEXT_CHUNK bytes.
+/// Counted per code point, so a surrogate pair is never cut in two (each
+/// half would land as U+FFFD). Exported for tests.
+export function splitText(text) {
+  const pieces = [];
+  let start = 0, bytes = 0, i = 0;
+  while (i < text.length) {
+    const cp = text.codePointAt(i);
+    // what it costs inside shellQuote: an apostrophe grows to '\'' (4 bytes)
+    const cost = cp === 39 ? 4 : cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    if (2 + bytes + cost > TEXT_CHUNK) {   // the 2: the quotes shellQuote wraps around
+      pieces.push(text.slice(start, i));
+      start = i;
+      bytes = 0;
+    }
+    bytes += cost;
+    i += cp > 0xFFFF ? 2 : 1;
+  }
+  pieces.push(text.slice(start));
+  return pieces;
+}
+
+/// Write text to one file on a machine in quoted chunks (any bytes except
+/// NUL; JSON transcripts qualify), each under MAX_ARG_STRLEN once quoted.
+export async function writeTextChunked(machine, path, text) {
+  const pieces = splitText(text);
+  for (let i = 0; i < pieces.length; i++) {
+    const r = await exec("sh", ["-c",
+      'umask 077; d=${1%/*}; [ "$d" = "$1" ] || mkdir -p "$d";'
+      + ' printf %s ' + shellQuote(pieces[i]) + (i === 0 ? ">" : ">>") + ' "$1"',
+      "sh", path], { on: machine });
+    if (r.code !== 0) throw new Error("write failed: " + path + " (" + (r.stderr || "exit " + r.code) + ")");
+  }
+}
+
 // ---------------------------------------------------------------------------
 // RAM-only credential handoff (Phase 3, Pass 35/37). The launch command is
 // the only transport herdr offers (tab.new has no env channel), and the
@@ -297,6 +419,38 @@ async function ccOverrideDir(machine, key, fallbackName) {
   const raw = await ccSettingsRaw(machine, key);
   if (raw !== null) return expandOverridePath(machine, raw);
   return (await machineHome(machine)) + "/" + fallbackName;
+}
+
+/// Mod-owned stable session root for a keyed Grok/Pi launch:
+/// $HOME/.herdr-provider-menu/<app> (0700, sessions/history only; never
+/// credentials or launch config). Official legs keep their live homes.
+export async function stableSessionRoot(machine, app) {
+  return (await machineHome(machine)).replace(/\/+$/, "") + "/.herdr-provider-menu/" + app;
+}
+
+/// The Codex home the launch pins (cc-switch codex_config_dir override,
+/// else ~/.codex). Shared by keyed/official launch pins, officialSessionRoot,
+/// find and place so a session lands where the resumed launch reads; tilde
+/// forms are already expanded by ccOverrideDir, a relative override stays
+/// verbatim (the existing AC6 launch contract).
+async function codexLiveHome(machine) {
+  return (await ccOverrideDir(machine, "codex_config_dir", ".codex")).replace(/\/+$/, "");
+}
+
+/// The Grok home the official launch pins (cc-switch grok_config_dir
+/// override, else ~/.grok); same resolution shared by officialSessionRoot
+/// and find.
+async function grokLiveHome(machine) {
+  return (await ccOverrideDir(machine, "grok_config_dir", ".grok")).replace(/\/+$/, "");
+}
+
+/// Pi's default session-directory slug for a working directory:
+/// --<cwd without leading separator, / \ : replaced by ->--. Pi's
+/// getDefaultSessionDirPath runs resolvePath(cwd) first (node path.resolve,
+/// which strips a trailing slash); the trim here mirrors that normalization.
+function piSessionDirName(cwd) {
+  const root = String(cwd ?? "").replace(/\/+$/, "");
+  return "--" + root.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-") + "--";
 }
 
 /// The person's per-machine extra argv, appended after caller-given ones.
@@ -650,6 +804,55 @@ const claudeHarness = {
       return leg.dir ?? null;
     }
     return null;
+  },
+
+  /// Session copy strategy (DESIGN.md ADR 12/31): find/place/resumeArgs/label.
+  migrate: {
+    label: "claude session",
+
+    /// The live claude session for one workspace: the newest *.jsonl under
+    /// ~/.claude/projects/<slug>/ (the file being appended now). Returns
+    /// {uuid, dir, side} or null when the workspace has no session there.
+    async find(machine, root) {
+      const slug = slugOf(root);
+      const r = await exec("sh", ["-c",
+        'd="$HOME/.claude/projects/$1"; f=$(ls -t "$d"/*.jsonl 2>/dev/null | head -1);'
+        + ' [ -n "$f" ] || exit 1; b=$(basename "$f" .jsonl);'
+        + " printf '%s\\t%s' \"$(basename \"$f\" .jsonl)\" \"$d\";"
+        + ' [ -d "$d/$(basename "$f" .jsonl)" ] && printf "\\tside"' + "; exit 0",
+        "sh", slug], { on: machine });
+      if (r.code !== 0 || !r.stdout.trim()) return null;
+      const [uuid, dir, side] = r.stdout.trim().split("\t");
+      return uuid ? { uuid, dir, side: side === "side" } : null;
+    },
+
+    /// Place the transcript (and its checkpoint side dir, file by file) into
+    /// the target's slug dir under sessionRoot (official account-dir) or the
+    /// default ~/.claude. Returns the resume uuid.
+    async place(srcMachine, session, dstMachine, dstRoot, sessionRoot) {
+      const home = sessionRoot ?? (await machineHome(dstMachine)) + "/.claude";
+      const dstDir = home + "/projects/" + slugOf(dstRoot);
+      await exec("sh", ["-c", 'mkdir -p "$1"', "sh", dstDir], { on: dstMachine });
+      const b64 = await readSessionB64(srcMachine, session.dir + "/" + session.uuid + ".jsonl");
+      if (b64 === null) throw new Error("read failed: the session transcript");
+      await writeVerifiedB64(dstMachine, dstDir + "/" + session.uuid + ".jsonl", b64);
+      if (session.side) {
+        const list = await exec("sh", ["-c",
+          'cd "$1" || exit 1; find . -type f | sed "s|^\./||"', "sh", session.dir + "/" + session.uuid],
+          { on: srcMachine });
+        for (const rel of list.stdout.split("\n").filter(Boolean)) {
+          const data = await readSessionB64(srcMachine, session.dir + "/" + session.uuid + "/" + rel);
+          if (data !== null) await writeVerifiedB64(dstMachine, dstDir + "/" + session.uuid + "/" + rel, data);
+        }
+      }
+      return session.uuid;
+    },
+
+    /// claude: --resume <uuid> <prompt> (a prompt is required — a bare
+    /// --resume can refuse on some tail states, measured 2026-11-24).
+    resumeArgs(token, prompt) {
+      return ["--resume", token, String(prompt ?? "").trim() || "continue"];
+    },
   },
 };
 
@@ -1123,6 +1326,33 @@ async function codexLiveLogin(machine, liveHome) {
   return (typeof auth.OPENAI_API_KEY === "string" && auth.OPENAI_API_KEY.trim() !== "") || !!auth.tokens;
 }
 
+/// The session id a codex rollout's session_meta line carries
+/// (payload.session_id; null when absent). The copy keeps the id as-is —
+/// the resume argv is what needs it, and find only returns the path, so
+/// this is where the id is actually in hand.
+function codexSessionIdOf(rolloutText) {
+  const nl = rolloutText.indexOf("\n");
+  try {
+    const meta = JSON.parse(nl === -1 ? rolloutText : rolloutText.slice(0, nl));
+    const payload = meta?.payload && typeof meta.payload === "object" ? meta.payload : meta;
+    return typeof payload.session_id === "string" && payload.session_id ? payload.session_id : null;
+  } catch { return null; }
+}
+
+/// Rewrite a codex rollout's first line for the target root: cwd and
+/// runtime_workspace_roots move; everything else (id included) stays.
+export function recodeCodexMeta(rolloutText, dstRoot) {
+  const nl = rolloutText.indexOf("\n");
+  const head = nl === -1 ? rolloutText : rolloutText.slice(0, nl);
+  const rest = nl === -1 ? "" : rolloutText.slice(nl);
+  let meta;
+  try { meta = JSON.parse(head); } catch { throw new Error("codex session_meta is not JSON"); }
+  const payload = meta?.payload && typeof meta.payload === "object" ? meta.payload : meta;
+  payload.cwd = dstRoot;
+  if (Array.isArray(payload.runtime_workspace_roots)) payload.runtime_workspace_roots = [dstRoot];
+  return JSON.stringify(meta) + rest;
+}
+
 const codexHarness = {
   title: "Codex",
   appTypes: ["codex"],
@@ -1177,8 +1407,8 @@ const codexHarness = {
       // must never ride an official launch (an env surface can set but
       // never unset — the claude UNSET precedent).
       if (info) info.audit = await carryAudit(!sameMachine(machine, src) ? { settings: null, servers: null } : null, machine, src, undefined);
-      const live = await ccOverrideDir(machine, "codex_config_dir", ".codex");
-      const homeEnv = "export CODEX_HOME=" + shellQuote(live.replace(/\/+$/, "")) + "; ";
+      const live = await codexLiveHome(machine);
+      const homeEnv = "export CODEX_HOME=" + shellQuote(live) + "; ";
       const tail = extra.map(shellQuote).join(" ");
       const quoted = "env -u " + shellQuote(CODEX_KEY_ENV) + " codex --no-daemon" + (tail ? " " + tail : "");
       return rc
@@ -1195,7 +1425,7 @@ const codexHarness = {
     // relative override passes through, resolve_override_path semantics);
     // the file reads absolutize a relative value against the machine home,
     // the convention codexLiveLogin already established.
-    const resolvedHome = await ccOverrideDir(machine, "codex_config_dir", ".codex");
+    const resolvedHome = await codexLiveHome(machine);
     const liveHome = (resolvedHome.startsWith("/")
       ? resolvedHome
       : (await machineHome(machine)) + "/" + resolvedHome).replace(/\/+$/, "");
@@ -1309,8 +1539,52 @@ const codexHarness = {
   /// Codex live-home session root (cc-switch's CODEX_HOME override or default).
   async officialSessionRoot(card, machine) {
     if (card.official === "live-home")
-      return (await ccOverrideDir(machine, "codex_config_dir", ".codex")).replace(/\/+$/, "");
+      return await codexLiveHome(machine);
     return null;
+  },
+
+  /// Session copy strategy (DESIGN.md ADR 12/31): find/place/resumeArgs/label.
+  migrate: {
+    label: "codex rollout",
+
+    /// The live codex session for one workspace: the newest rollout whose
+    /// session_meta line carries cwd == root. Returns {rel} (the rollout's
+    /// path under <codexLiveHome>/sessions, shell-usable) or null.
+    async find(machine, root) {
+      const home = await codexLiveHome(machine);
+      const r = await exec("sh", ["-c",
+        'cd "$1/sessions" 2>/dev/null || exit 1;'
+        + " n=$(printf '\"cwd\":\"%s\"' \"$2\");"
+        + ' for f in $(find . -name "rollout-*.jsonl" -exec ls -t {} + 2>/dev/null); do'
+        + ' head -1 "$f" | grep -qF "$n" && { printf %s "$f"; exit 0; };'
+        + ' done; exit 1',
+        "sh", home, root], { on: machine });
+      if (r.code !== 0 || !r.stdout.trim()) return null;
+      return { rel: r.stdout.trim() };
+    },
+
+    /// Place a codex session on the target: read the rollout, rewrite its
+    /// first line for the target root, write it at the same relative path
+    /// under sessionRoot (official) or codexLiveHome (keyed). Returns the
+    /// session id the copy carries; a rollout with no usable id throws.
+    async place(srcMachine, session, dstMachine, dstRoot, sessionRoot) {
+      const srcHome = await codexLiveHome(srcMachine);
+      const srcPath = srcHome + "/sessions/" + session.rel.replace(/^\.\//, "");
+      const b64 = await readSessionB64(srcMachine, srcPath);
+      if (b64 === null) throw new Error("read failed: the session rollout");
+      const text = Buffer.from(b64, "base64").toString("utf8");
+      const home = sessionRoot ?? await codexLiveHome(dstMachine);
+      const abs = home + "/sessions/" + session.rel.replace(/^\.\//, "");
+      await writeVerifiedB64(dstMachine, abs, Buffer.from(recodeCodexMeta(text, dstRoot), "utf8").toString("base64"));
+      const id = codexSessionIdOf(text);
+      if (!id) throw new Error("the copied codex rollout carries no session id — the copy is complete but the resume step cannot be built");
+      return id;
+    },
+
+    /// codex: the resume subcommand shape, rig-checked.
+    resumeArgs(token, prompt) {
+      return ["resume", token, String(prompt ?? "").trim() || "continue"];
+    },
   },
 };
 
@@ -1323,8 +1597,9 @@ const codexHarness = {
 // measured one: a per-launch GROK_HOME scratch home (mktemp -d) with no
 // auth.json in it — the planted key is authoritative, the real ~/.grok is
 // never touched, and the scratch home's sessions outlive the terminal by
-// design (per-launch ephemeral worlds; the migration leg owes the stable
-// per-identity home). cc-switch rows for grok are hand-supplied today
+// design; keyed session data (agent-host/sessions + prompt history) is
+// symlinked into the mod-owned stable store $HOME/.herdr-provider-menu/grok,
+// so sessions survive across launches and copy/resume works. cc-switch rows for grok are hand-supplied today
 // (upstream refuses grok terminals, DESIGN.md §11): settings_config =
 // {api_key, base_url?, model?} — the key rides the handoff, the optional
 // base_url and model ride the measured env knob and -m.
@@ -1427,7 +1702,14 @@ async function grokLaunch(machine, key, endpoint, model, extra, rc, catalog) {
   const write = cfg
     ? "printf '%s\\n' " + shellQuote(cfg) + " > \"$h/config.toml\" || { echo 'grok config write failed — relaunch from the menu'; exit 1; }; "
     : "";
-  const body = home + " " + resolve + " " + gate + write + " exec env " + unset + ' GROK_HOME="$h" XAI_API_KEY="$s"'
+  // Keyed sessions live in a mod-owned stable store, never in live ~/.grok
+  // or the ephemeral TMPDIR scratch dir: the scratch config world stays
+  // per-launch, while sessions survive and can be found/copied/resumed.
+  const store = '(umask 077; mkdir -p "$HOME/.herdr-provider-menu/grok/agent-host/sessions" "$HOME/.herdr-provider-menu/grok/sessions" "$h/agent-host"'
+    + ' && ln -s "$HOME/.herdr-provider-menu/grok/agent-host/sessions" "$h/agent-host/sessions"'
+    + ' && ln -s "$HOME/.herdr-provider-menu/grok/sessions" "$h/sessions")'
+    + " || { echo 'grok session store failed — relaunch from the menu'; exit 1; }; ";
+  const body = home + " " + store + " " + resolve + " " + gate + write + " exec env " + unset + ' GROK_HOME="$h" XAI_API_KEY="$s"'
     + (endpoint && !cfg ? " GROK_XAI_API_BASE_URL=" + shellQuote(String(endpoint).trim()) : "")
     + ' "$b"' + (tail ? " " + tail : "");
   return handoffScript(planted.file, body);
@@ -1483,7 +1765,7 @@ const grokHarness = {
       // chain and the Cursor-CLI gate are the keyed leg's own (shared
       // consts) — same family command, same honest gate.
       if (info) info.audit = await carryAudit(!sameMachine(machine, src) ? { settings: null, servers: null } : null, machine, src, undefined);
-      const live = await ccOverrideDir(machine, "grok_config_dir", ".grok");
+      const live = await grokLiveHome(machine);
       const tail = extra.map(shellQuote).join(" ");
       return ["bash", "-c", GROK_RESOLVE + " " + GROK_GATE + " exec env " + GROK_UNSET_HYGIENE
         + " GROK_HOME=" + shellQuote(live) + ' "$b"' + (tail ? " " + tail : "")];
@@ -1526,6 +1808,99 @@ const grokHarness = {
         : { state: "unverified", label: "login unverified" };
     }
     return null;
+  },
+
+  /// Live-home session root (cc-switch grok_config_dir override or default).
+  async officialSessionRoot(card, machine) {
+    if (card.official === "live-home")
+      return await grokLiveHome(machine);
+    return null;
+  },
+
+  /// Session copy strategy (DESIGN.md ADR 12/31): find/place/resumeArgs/label.
+  migrate: {
+    label: "grok session",
+
+    /// Grok 2.0.15 agent-host store: the newest session whose meta.json
+    /// workspacePaths contains root, across the live home and the mod-owned
+    /// keyed store. Returns {id, dir} or null. Legacy sessions/<encoded>/<id>/
+    /// storage is deferred (no verified fixture).
+    async find(machine, root) {
+      const live = await grokLiveHome(machine);
+      const stable = await stableSessionRoot(machine, "grok");
+      const dirs = [live + "/agent-host/sessions", stable + "/agent-host/sessions"];
+      const want = String(root ?? "").replace(/\/+$/, "");
+      const r = await exec("sh", ["-c",
+        'for d in "$@"; do [ -d "$d" ] || continue;'
+        + ' for f in "$d"/*/meta.json; do [ -f "$f" ] || continue;'
+        + ' m=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0);'
+        + ' printf "%s\t%s\t" "$f" "$m"; base64 < "$f" | tr -d "\n"; printf "\n";'
+        + ' done; done; exit 0',
+        "sh", ...dirs], { on: machine });
+      if (r.code !== 0 || !r.stdout.trim()) return null;
+      const cands = [];
+      for (const line of r.stdout.split("\n")) {
+        if (!line) continue;
+        const i1 = line.indexOf("\t"), i2 = line.indexOf("\t", i1 + 1);
+        if (i1 < 0 || i2 < 0) continue;
+        const path = line.slice(0, i1), mtime = Number(line.slice(i1 + 1, i2)) || 0;
+        let meta;
+        try { meta = JSON.parse(Buffer.from(line.slice(i2 + 1), "base64").toString("utf8")); } catch { continue; }
+        if (!meta || typeof meta !== "object") continue;
+        const id = typeof meta.sessionId === "string" ? meta.sessionId : "";
+        const dir = path.slice(0, path.lastIndexOf("/"));
+        const dirId = dir.slice(dir.lastIndexOf("/") + 1);
+        if (!id || id !== dirId) continue;
+        const ws = Array.isArray(meta.workspacePaths)
+          ? meta.workspacePaths.map(p => String(p ?? "").replace(/\/+$/, "")) : [];
+        if (!ws.includes(want)) continue;
+        const score = Number(meta.updatedAtMs) > 0 ? Number(meta.updatedAtMs) : mtime * 1000;
+        cands.push({ id, dir, score });
+      }
+      cands.sort((a, b) => b.score - a.score);
+      return cands.length ? { id: cands[0].id, dir: cands[0].dir } : null;
+    },
+
+    /// Copy the whole session dir (binary-safe, including any sqlite WAL
+    /// sidecars present) under sessionRoot/agent-host/sessions/<id> or the
+    /// mod-owned keyed store; rewrite meta.json workspacePaths to dstRoot.
+    async place(srcMachine, session, dstMachine, dstRoot, sessionRoot) {
+      const dir = String(session.dir ?? "").replace(/\/+$/, "");
+      const metaB64 = await readSessionB64(srcMachine, dir + "/meta.json");
+      if (metaB64 === null) throw new Error("read failed: the grok session metadata");
+      let meta;
+      try { meta = JSON.parse(Buffer.from(metaB64, "base64").toString("utf8")); }
+      catch { throw new Error("the grok session metadata is not JSON"); }
+      const dirBase = dir.slice(dir.lastIndexOf("/") + 1);
+      if (session.id != null && String(session.id) !== dirBase)
+        throw new Error("the grok session descriptor id does not match its directory");
+      const id = typeof meta?.sessionId === "string" ? meta.sessionId : "";
+      if (!id) throw new Error("the grok session carries no session id — cannot build the resume step");
+      if (id !== dirBase) throw new Error("the grok session metadata id does not match its directory");
+      if (!/^[A-Za-z0-9._-]+$/.test(id) || id === "." || id === "..")
+        throw new Error("the grok session id is not path-safe");
+      meta.workspacePaths = [dstRoot];
+      const root = (sessionRoot ?? await stableSessionRoot(dstMachine, "grok")).replace(/\/+$/, "");
+      const dstDir = root + "/agent-host/sessions/" + id;
+      const list = await exec("sh", ["-c",
+        'cd "$1" || exit 1; find . -type f | sed "s|^\./||"', "sh", dir],
+        { on: srcMachine });
+      if (list.code !== 0) throw new Error("could not list the grok session files");
+      for (const rel of list.stdout.split("\n").filter(Boolean)) {
+        if (rel === "meta.json") continue;
+        const data = await readSessionB64(srcMachine, dir + "/" + rel);
+        if (data === null) throw new Error("read failed: " + rel);
+        await writeVerifiedB64(dstMachine, dstDir + "/" + rel, data);
+      }
+      await writeVerifiedB64(dstMachine, dstDir + "/meta.json", Buffer.from(JSON.stringify(meta), "utf8").toString("base64"));
+      return id;
+    },
+
+    /// grok: --resume <id> <prompt> (the prompt is a positional message;
+    /// measured on 2.0.15 against the agent-host session layout).
+    resumeArgs(token, prompt) {
+      return ["--resume", token, String(prompt ?? "").trim() || "continue"];
+    },
   },
 };
 
@@ -1686,14 +2061,18 @@ async function piLiveHome(machine) {
   // (pi_config_dir) → PI_CODING_AGENT_DIR env on the machine → ~/.pi/agent.
   // The env step is read on the target machine itself (a local read would
   // see the panel host's env, not the machine that will run pi).
+  const abs = async v => {
+    const p = await expandOverridePath(machine, v);
+    return (p.startsWith("/") ? p : (await machineHome(machine)) + "/" + p).replace(/\/+$/, "");
+  };
   const raw = await ccSettingsRaw(machine, "pi_config_dir");
-  if (raw !== null) return expandOverridePath(machine, raw);
+  if (raw !== null) return abs(raw);
   let envRaw = "";
   try {
     const r = await exec("sh", ["-c", 'printf %s "${PI_CODING_AGENT_DIR:-}"'], { on: machine, timeout: 5000 });
     if (r.code === 0) envRaw = (r.stdout ?? "").trim();
   } catch { envRaw = ""; }
-  if (envRaw) return expandOverridePath(machine, envRaw);
+  if (envRaw) return abs(envRaw);
   return (await machineHome(machine)) + "/.pi/agent";
 }
 
@@ -1725,10 +2104,16 @@ async function piLaunch(machine, node, key, model, extra, rc, mcp, extraAssignme
   const tail = extra.map(shellQuote).join(" ");
   const writes = 'printf \'%s\' "$PMD" > "$h/models.json" && chmod 600 "$h/models.json" || { echo \'pi models write failed — relaunch from the menu\'; exit 1; }; '
     + (mcpDoc ? 'printf \'%s\' "$PMJ" > "$h/mcp.json" && chmod 600 "$h/mcp.json" || { echo \'pi mcp write failed — relaunch from the menu\'; exit 1; }; ' : "");
+  // Sessions live in a mod-owned stable session dir (not the TMPDIR scratch
+  // agent dir, and never the live ~/.pi/agent): the config world stays
+  // per-launch, while sessions survive and are copyable/resumable.
+  const store = '(umask 077; mkdir -p "$HOME/.herdr-provider-menu/pi/sessions")'
+    + " || { echo 'pi session store failed — relaunch from the menu'; exit 1; }; ";
   const body = PI_RESOLVE
     + ' h="$(mktemp -d ' + PI_HOME_TMP + ')" || { echo \'pi scratch home failed (TMPDIR?) — relaunch from the menu\'; exit 1; }; '
     + writes
-    + 'exec env ' + PI_UNSET_HYGIENE + ' PI_CODING_AGENT_DIR="$h"'
+    + store
+    + 'exec env ' + PI_UNSET_HYGIENE + ' PI_CODING_AGENT_DIR="$h" PI_CODING_AGENT_SESSION_DIR="$HOME/.herdr-provider-menu/pi/sessions"'
     + (key ? ' HERDR_PI_KEY="$PI_KEY"' : "")
     + headerEnv
     + ' "$b" --provider ' + shellQuote(PI_PROVIDER) + ' --model ' + shellQuote(model)
@@ -1864,6 +2249,86 @@ const piHarness = {
         : { state: "unverified", label: "login unverified" };
     }
     return null;
+  },
+
+  /// Live-home session root (cc-switch pi_config_dir / target env / default).
+  async officialSessionRoot(card, machine) {
+    if (card.official === "live-home")
+      return await piLiveHome(machine);
+    return null;
+  },
+
+  /// Session copy strategy (DESIGN.md ADR 12/31): find/place/resumeArgs/label.
+  migrate: {
+    label: "pi session",
+
+    /// Newest Pi session for one workspace across the keyed stable store
+    /// (flat custom session dir) and the official live home (encoded-cwd
+    /// default dir). Returns {id, file} or null.
+    async find(machine, root) {
+      const stable = (await stableSessionRoot(machine, "pi")) + "/sessions";
+      const live = (await piLiveHome(machine)).replace(/\/+$/, "") + "/sessions/" + piSessionDirName(root);
+      const want = String(root ?? "").replace(/\/+$/, "");
+      const r = await exec("sh", ["-c",
+        'for d in "$@"; do [ -d "$d" ] || continue;'
+        + ' for f in "$d"/*.jsonl; do [ -f "$f" ] || continue;'
+        + ' m=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0);'
+        + ' printf "%s\t%s\t" "$f" "$m"; head -n 1 "$f" | base64 | tr -d "\n"; printf "\n";'
+        + ' done; done; exit 0',
+        "sh", stable, live], { on: machine });
+      if (r.code !== 0 || !r.stdout.trim()) return null;
+      const cands = [];
+      for (const line of r.stdout.split("\n")) {
+        if (!line) continue;
+        const i1 = line.indexOf("\t"), i2 = line.indexOf("\t", i1 + 1);
+        if (i1 < 0 || i2 < 0) continue;
+        const file = line.slice(0, i1), mtime = Number(line.slice(i1 + 1, i2)) || 0;
+        let hdr;
+        try { hdr = JSON.parse(Buffer.from(line.slice(i2 + 1), "base64").toString("utf8")); } catch { continue; }
+        if (!hdr || typeof hdr !== "object" || hdr.type !== "session") continue;
+        const id = typeof hdr.id === "string" ? hdr.id : "";
+        if (!id || typeof hdr.cwd !== "string") continue;
+        if (String(hdr.cwd).replace(/\/+$/, "") !== want) continue;
+        cands.push({ id, file, mtime });
+      }
+      cands.sort((a, b) => b.mtime - a.mtime || b.file.localeCompare(a.file));
+      return cands.length ? { id: cands[0].id, file: cands[0].file } : null;
+    },
+
+    /// Copy the .jsonl session, rewriting only the first header line's cwd
+    /// to dstRoot; official targets place under <root>/sessions/<encoded>/
+    /// and keyed targets under the stable sessions dir (flat). Returns the
+    /// target absolute path used by resumeArgs.
+    async place(srcMachine, session, dstMachine, dstRoot, sessionRoot) {
+      const srcFile = String(session.file ?? "");
+      const b64 = await readSessionB64(srcMachine, srcFile);
+      if (b64 === null) throw new Error("read failed: the pi session file");
+      const text = Buffer.from(b64, "base64").toString("utf8");
+      const nl = text.indexOf("\n");
+      const head = nl === -1 ? text : text.slice(0, nl);
+      const rest = nl === -1 ? "" : text.slice(nl);
+      let hdr;
+      try { hdr = JSON.parse(head); } catch { throw new Error("the pi session header is not JSON"); }
+      if (!hdr || typeof hdr !== "object" || typeof hdr.cwd !== "string")
+        throw new Error("the pi session header carries no cwd");
+      const id = typeof hdr.id === "string" ? hdr.id : "";
+      if (!id) throw new Error("the pi session carries no session id — cannot build the resume step");
+      hdr.cwd = dstRoot;
+      const base = srcFile.split("/").pop();
+      if (!base || base === "." || base === "..") throw new Error("the pi session file path is invalid");
+      const destDir = sessionRoot
+        ? String(sessionRoot).replace(/\/+$/, "") + "/sessions/" + piSessionDirName(dstRoot)
+        : (await stableSessionRoot(dstMachine, "pi")) + "/sessions";
+      const dest = destDir + "/" + base;
+      await writeVerifiedB64(dstMachine, dest, Buffer.from(JSON.stringify(hdr) + rest, "utf8").toString("base64"));
+      return dest;
+    },
+
+    /// pi: --session <absolute path> <prompt> (explicit path keeps the file
+    /// as the session's storage target; measured against Pi 1.10.0 source).
+    resumeArgs(token, prompt) {
+      return ["--session", token, String(prompt ?? "").trim() || "continue"];
+    },
   },
 };
 
@@ -2256,6 +2721,31 @@ function harnessFor(app) {
 
 function harnessOwn(app) {
   return Object.prototype.hasOwnProperty.call(HARNESS, app) ? HARNESS[app] : null;
+}
+
+/// OSC 7501 `app` report names → our harness keys (the focused-agent check).
+/// Distinct key space from HARNESS_AGENTS (harness → herdr agent-table keys)
+/// and from cc-switch app_type spellings; grok-build is herdr's program match
+/// name for Grok, grok kept as the CLI's own spelling alias, pi is Pi's
+/// reported app. Every value must be a HARNESS key with a migrate strategy.
+export const APP_OF = {
+  "claude-code": "claude",
+  codex: "codex",
+  "grok-build": "grok",
+  grok: "grok",
+  pi: "pi",
+};
+
+/// Pure focus-app decision for the panel's copy-session row: returns the
+/// harness key and a refusal note for the focused terminal's app report.
+/// Own-property lookup keeps prototype keys ("toString") from misresolving.
+export function copyStartDecision(focusApp) {
+  const raw = typeof focusApp === "string" ? focusApp.trim() : "";
+  if (!raw) return { app: null, note: "Copy: the focused terminal is not an agent session." };
+  const app = Object.prototype.hasOwnProperty.call(APP_OF, raw) ? APP_OF[raw] : null;
+  if (!app)
+    return { app: null, note: "Copy: " + raw + " sessions are not supported yet — Claude Code, Codex, Grok, and Pi can be copied." };
+  return { app, note: "" };
 }
 
 /// The app agent-table entries each harness unifies. herdr's agent table is
@@ -3270,8 +3760,8 @@ export function crossSourceClass(card, app) {
 /// resolver (claudeAccountLeg) serves both this and the launch leg — the
 /// id-space logic exists once.
 export async function officialSessionRoot(card, app, machine) {
-  // Optional hook: absent (grok/pi/unknown app) defaults to null = default
-  // placement root.
+  // Per-harness hook (required on every shipped leg); an unknown app (or a
+  // leg whose official root is the default placement root) returns null.
   const harness = harnessOwn(app);
   if (harness && typeof harness.officialSessionRoot === "function")
     return harness.officialSessionRoot(card, machine);

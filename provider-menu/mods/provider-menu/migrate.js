@@ -17,7 +17,8 @@
 // Machine paths reach shells as sh -c "$1"-style arguments — no quoting
 // puzzles, spaces included.
 import { exec, readTextFile } from "herdr";
-import { machineHome } from "./providers.js";
+import { readB64, writeB64, writeTextChunked, b64dFlag, slugOf, splitText, B64_CHUNK } from "./providers.js";
+export { slugOf, splitText };
 
 /// shared() key for the in-flight move (the panel's staging card): the
 /// staged source session plus the chosen target, null-ish fields until set.
@@ -33,63 +34,13 @@ export const EXCLUDE = ["node_modules", "target", "dist", "build", "out", ".next
   ".output", ".svelte-kit", ".venv", "venv", "__pycache__", ".cache", ".mypy_cache",
   ".pytest_cache", ".turbo", "coverage", ".DS_Store"];
 
-/// One argv-safe base64 chunk of raw bytes (multiple of 4 so consecutive
-/// decode-appends stay aligned). MAX_ARG_STRLEN is 128KB per argument; stay
-/// well under with quoting overhead.
-const CHUNK = 96 * 1024;
-
 function shellQuote(word) {
   return "'" + String(word).replace(/'/g, "'\\''") + "'";
-}
-
-/// ~/.claude/projects encodes the absolute working dir: every "/" becomes
-/// "-" (including the leading one). Observed, not documented — a claude
-/// upgrade that changes this breaks resume-by-slug, loudly.
-export function slugOf(path) {
-  return String(path ?? "").replace(/\/+$/, "").replace(/\//g, "-");
 }
 
 /// A fresh lineage id for a first move (both ends get stamped with it).
 export function newId() {
   return "hm-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-}
-
-// ---------------------------------------------------------------------------
-// Session discovery.
-
-/// The live claude session for one workspace on one machine: the newest
-/// *.jsonl under ~/.claude/projects/<slug>/ (the file being appended now).
-/// Returns {uuid, side, dir} — dir is the shell-usable slug dir path on the
-/// SOURCE machine, side marks the checkpoint dir next to the transcript —
-/// or null when the workspace has no session there.
-export async function findClaudeSession(machine, root) {
-  const slug = slugOf(root);
-  const r = await exec("sh", ["-c",
-    'd="$HOME/.claude/projects/$1"; f=$(ls -t "$d"/*.jsonl 2>/dev/null | head -1);'
-    + ' [ -n "$f" ] || exit 1; b=$(basename "$f" .jsonl);'
-    + " printf '%s\\t%s' \"$(basename \"$f\" .jsonl)\" \"$d\";"
-    + ' [ -d "$d/$(basename "$f" .jsonl)" ] && printf "\\tside"' + "; exit 0",
-    "sh", slug], { on: machine });
-  if (r.code !== 0 || !r.stdout.trim()) return null;
-  const [uuid, dir, side] = r.stdout.trim().split("\t");
-  return uuid ? { uuid, dir, side: side === "side" } : null;
-}
-
-/// The live codex session for one workspace: the newest rollout whose
-/// session_meta line carries cwd == root. Returns {rel} (the rollout's path
-/// under ~/.codex/sessions, shell-usable) or null.
-export async function findCodexSession(machine, root) {
-  const r = await exec("sh", ["-c",
-    'cd "$HOME/.codex/sessions" 2>/dev/null || exit 1;'
-    + " n=$(printf '\"cwd\":\"%s\"' \"$1\");"
-    // No find -printf here (or below): it is a GNU extension. ls -t on the
-    // whole batch is the portable newest-first order.
-    + ' for f in $(find . -name "rollout-*.jsonl" -exec ls -t {} + 2>/dev/null); do'
-    + ' head -1 "$f" | grep -qF "$n" && { printf %s "$f"; exit 0; };'
-    + ' done; exit 1',
-    "sh", root], { on: machine });
-  if (r.code !== 0 || !r.stdout.trim()) return null;
-  return { rel: r.stdout.trim() };
 }
 
 // ---------------------------------------------------------------------------
@@ -237,89 +188,6 @@ export function transferPlan(srcManifest, targetMarker) {
 // Transfer. Every payload rides base64 argv chunks; decode-appends stay
 // aligned because chunk sizes are multiples of 4.
 
-/// Which base64 decode flag a machine's base64 speaks, probed once per
-/// machine and cached: GNU/busybox accept -d, BSD traditionally only -D.
-/// Detection is by trying, never by platform name (a brew-installed GNU
-/// coreutils on macOS answers -d; stock BSD answers -D).
-const B64D = {};
-async function b64dFlag(machine) {
-  const key = machine ?? "";
-  if (key in B64D) return B64D[key];
-  let flag = "-d";
-  for (const f of ["-d", "-D"]) {
-    const t = await exec("sh", ["-c", 'printf %s aGk= | base64 ' + f + ' >/dev/null 2>&1 && printf ok'], { on: machine });
-    if (t.code === 0 && t.stdout.trim() === "ok") { flag = f; break; }
-  }
-  B64D[key] = flag;
-  return flag;
-}
-
-/// Read one file on a machine as base64 (null when unreadable). path is
-/// absolute on that machine (or $HOME-relative — the shell expands it).
-/// Plain `base64 < file` everywhere — no -w0 (GNU only): whatever wrapping
-/// the platform inserts is stripped here, so chunk slicing stays aligned.
-async function readB64(machine, path) {
-  const r = await exec("sh", ["-c", 'base64 < "$1"', "sh", path], { on: machine });
-  return r.code === 0 ? r.stdout.replace(/\s+/g, "") : null;
-}
-
-/// Write base64 content to one file on a machine (mkdir -p its dir, restore
-/// a non-default mode after).
-async function writeB64(machine, path, b64, mode) {
-  const dflag = await b64dFlag(machine);
-  for (let i = 0; i === 0 || i < b64.length; i += CHUNK) {
-    const chunk = b64.slice(i, i + CHUNK);
-    const r = await exec("sh", ["-c",
-      'umask 077; d=${1%/*}; [ "$d" = "$1" ] || mkdir -p "$d";'
-      + ' printf %s "$2" | base64 ' + dflag + ' ' + (i === 0 ? ">" : ">>") + ' "$1"',
-      "sh", path, chunk], { on: machine });
-    if (r.code !== 0) throw new Error("write failed: " + path + " (" + (r.stderr || "exit " + r.code) + ")");
-  }
-  if (mode && mode !== "644")
-    await exec("sh", ["-c", 'chmod "$2" "$1"', "sh", path, mode], { on: machine });
-}
-
-/// One quoted text chunk, counted in BYTES of its quoted form. The kernel
-/// caps a single argv string at MAX_ARG_STRLEN (131,072 on 4KB pages), and
-/// the sh -c script is one string: counted in UTF-16 units, 64K of CJK
-/// quoted to ~192KB and the write failed (review B1).
-const TEXT_CHUNK = 64 * 1024;
-
-/// Cut text into pieces whose shell-quoted form is at most TEXT_CHUNK bytes.
-/// Counted per code point, so a surrogate pair is never cut in two (each
-/// half would land as U+FFFD). Exported for tests.
-export function splitText(text) {
-  const pieces = [];
-  let start = 0, bytes = 0, i = 0;
-  while (i < text.length) {
-    const cp = text.codePointAt(i);
-    // what it costs inside shellQuote: an apostrophe grows to '\'' (4 bytes)
-    const cost = cp === 39 ? 4 : cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-    if (2 + bytes + cost > TEXT_CHUNK) {   // the 2: the quotes shellQuote wraps around
-      pieces.push(text.slice(start, i));
-      start = i;
-      bytes = 0;
-    }
-    bytes += cost;
-    i += cp > 0xFFFF ? 2 : 1;
-  }
-  pieces.push(text.slice(start));
-  return pieces;
-}
-
-/// Write text to one file on a machine in quoted chunks (any bytes except
-/// NUL; JSON transcripts qualify), each under MAX_ARG_STRLEN once quoted.
-async function writeTextChunked(machine, path, text) {
-  const pieces = splitText(text);
-  for (let i = 0; i < pieces.length; i++) {
-    const r = await exec("sh", ["-c",
-      'umask 077; d=${1%/*}; [ "$d" = "$1" ] || mkdir -p "$d";'
-      + ' printf %s ' + shellQuote(pieces[i]) + (i === 0 ? ">" : ">>") + ' "$1"',
-      "sh", path], { on: machine });
-    if (r.code !== 0) throw new Error("write failed: " + path + " (" + (r.stderr || "exit " + r.code) + ")");
-  }
-}
-
 /// Round trips cost far more than bytes on this channel — each file pays a
 /// read exec plus write execs — so a plan past either threshold travels as
 /// ONE tarball: tar on the source (argv-safe batches, appended), raw dd
@@ -438,10 +306,10 @@ async function runPacked(srcMachine, srcRoot, dstMachine, dstRoot, plan, onProgr
       // Not writeB64: it truncates on its first slice (one file per call);
       // here only the very first append of the very first chunk may create.
       const b64 = r.stdout.replace(/\s+/g, "");
-      for (let j = 0; j === 0 || j < b64.length; j += CHUNK) {
+      for (let j = 0; j === 0 || j < b64.length; j += B64_CHUNK) {
         const w = await exec("sh", ["-c",
           'umask 077; printf %s "$2" | base64 ' + dflag + ((i === 0 && j === 0) ? " > " : " >> ") + '"$1"',
-          "sh", dstTmp, b64.slice(j, j + CHUNK)], { on: dstMachine });
+          "sh", dstTmp, b64.slice(j, j + B64_CHUNK)], { on: dstMachine });
         if (w.code !== 0) throw new Error("pack write failed at chunk " + (i + 1));
       }
       if (onProgress) onProgress(i + 1, total);
@@ -493,82 +361,6 @@ export async function runTransfer(srcMachine, srcRoot, manifest, dstMachine, dst
   return done;
 }
 
-// ---------------------------------------------------------------------------
-// Session placement + resume args.
-
-/// Place a claude session on the target machine for the target workspace:
-/// the transcript (and its checkpoint side dir, file by file) into the
-/// target's slug dir. Session comes from findClaudeSession on the source.
-/// sessionRoot (optional) is officialSessionRoot's result for the chosen
-/// card: an official account-dir launch reads the transcript under its own
-/// pinned config dir, so the copy lands there (<root>/projects/<slug>) —
-/// null (every keyed card, and the plain official leg) keeps the default
-/// home, byte-identical to the pre-official placement.
-export async function placeClaudeSession(srcMachine, session, dstMachine, dstRoot, sessionRoot) {
-  const home = sessionRoot ?? (await machineHome(dstMachine)) + "/.claude";
-  const dstDir = home + "/projects/" + slugOf(dstRoot);
-  await exec("sh", ["-c", 'mkdir -p "$1"', "sh", dstDir], { on: dstMachine });
-  const b64 = await readB64(srcMachine, session.dir + "/" + session.uuid + ".jsonl");
-  if (b64 === null) throw new Error("read failed: the session transcript");
-  await writeB64(dstMachine, dstDir + "/" + session.uuid + ".jsonl", b64);
-  if (session.side) {
-    const list = await exec("sh", ["-c",
-      'd="$1"; find "$d" -type f | sed "s|^$d/||"', "sh", session.dir + "/" + session.uuid],
-      { on: srcMachine });
-    for (const rel of list.stdout.split("\n").filter(Boolean)) {
-      const data = await readB64(srcMachine, session.dir + "/" + session.uuid + "/" + rel);
-      if (data !== null) await writeB64(dstMachine, dstDir + "/" + session.uuid + "/" + rel, data);
-    }
-  }
-}
-
-/// The session id a codex rollout's session_meta line carries
-/// (payload.session_id; null when absent). The copy keeps the id as-is —
-/// the resume argv is what needs it, and findCodexSession only returns the
-/// path, so this is where the id is actually in hand.
-function codexSessionIdOf(rolloutText) {
-  const nl = rolloutText.indexOf("\n");
-  try {
-    const meta = JSON.parse(nl === -1 ? rolloutText : rolloutText.slice(0, nl));
-    const payload = meta?.payload && typeof meta.payload === "object" ? meta.payload : meta;
-    return typeof payload.session_id === "string" && payload.session_id ? payload.session_id : null;
-  } catch { return null; }
-}
-
-/// Place a codex session on the target: read the rollout as text, rewrite
-/// its first line for the target root, write it at the same relative path.
-/// Returns the session id the copy carries — the caller builds the resume
-/// argv from it. Throws when the rollout has no usable session id: the
-/// session file itself is placed, but a resume without an id is exactly
-/// the broken argv this used to produce silently. sessionRoot (optional)
-/// moves the copy under the chosen official card's live home (the CODEX_HOME
-/// its launch pins — <root>/sessions/<rel>); null keeps the default
-/// ~/.codex, byte-identical.
-export async function placeCodexSession(srcMachine, session, dstMachine, dstRoot, sessionRoot) {
-  const text = await readTextFile(session.rel.replace(/^\./, ".codex/sessions"), { on: srcMachine });
-  if (text == null) throw new Error("read failed: the session rollout");
-  const home = sessionRoot ?? (await machineHome(dstMachine)) + "/.codex";
-  const abs = home + "/sessions/" + session.rel.replace(/^\.\//, "");
-  await writeTextChunked(dstMachine, abs, recodeCodexMeta(text, dstRoot));
-  const id = codexSessionIdOf(text);
-  if (!id) throw new Error("the copied codex rollout carries no session id — the copy is complete but the resume step cannot be built");
-  return id;
-}
-
-/// Rewrite a codex rollout's first line for the target root: cwd and
-/// runtime_workspace_roots move; everything else (id included) stays.
-export function recodeCodexMeta(rolloutText, dstRoot) {
-  const nl = rolloutText.indexOf("\n");
-  const head = nl === -1 ? rolloutText : rolloutText.slice(0, nl);
-  const rest = nl === -1 ? "" : rolloutText.slice(nl);
-  let meta;
-  try { meta = JSON.parse(head); } catch { throw new Error("codex session_meta is not JSON"); }
-  const payload = meta?.payload && typeof meta.payload === "object" ? meta.payload : meta;
-  payload.cwd = dstRoot;
-  if (Array.isArray(payload.runtime_workspace_roots)) payload.runtime_workspace_roots = [dstRoot];
-  return JSON.stringify(meta) + rest;
-}
-
 /// The target machine's platform word for the resume prompt ("linux",
 /// "macOS", or the raw uname when unexpected; "" when unprobed). Cached
 /// per machine.
@@ -614,16 +406,6 @@ export function defaultPrompt(dir, platform, excluded) {
   // not an unknown dotfile to clean: it is load-bearing for later copies.
   s += "; " + MARKER + " is this copy's manifest — keep it, later copies delta by it";
   return s;
-}
-
-/// The extra argv that turns a normal provider launch into the resumed one.
-/// claude: --resume <uuid> <prompt> (a prompt is required — a bare --resume
-/// can refuse on some tail states, measured 2026-11-24). codex: the resume
-/// subcommand shape, rig-checked; the id is threaded from the copied
-/// rollout's session_meta by placeCodexSession.
-export function resumeArgs(app, id, prompt) {
-  const text = String(prompt ?? "").trim() || "continue";
-  return app === "codex" ? ["resume", id, text] : ["--resume", id, text];
 }
 
 /// The branch name (or short sha when detached) of a workspace on one
